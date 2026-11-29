@@ -101,10 +101,10 @@ export const decryptMessage = (message, key) => {
 
 };
 
-export const logEvent = (source, message, level) => {
+export const logEvent = (source, message, level, debugEnabled = false) => {
   if (
     level !== 'debug' ||
-    true // config.debug would go here
+    debugEnabled === true
   ) {
 
     const date = new Date(),
