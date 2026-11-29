@@ -3,6 +3,37 @@ import { generateClientId, encryptMessage, decryptMessage, logEvent, isString, i
 
 export const MAX_WS_MESSAGE_BYTES = 512 * 1024;
 
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  "object-src 'none'",
+  "script-src 'self' https://static.cloudflareinsights.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' data: https://fonts.gstatic.com",
+  "img-src 'self' data: blob:",
+  "media-src 'self' data: blob:",
+  "connect-src 'self' wss: ws: https://cdn.jsdelivr.net https://cloudflareinsights.com"
+].join('; ');
+
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': CONTENT_SECURITY_POLICY,
+  'Permissions-Policy': 'accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()',
+  'Referrer-Policy': 'no-referrer',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY'
+};
+
+export function withSecurityHeaders(response) {
+  const cloned = new Response(response.body, response);
+  for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
+    cloned.headers.set(key, value);
+  }
+  return cloned;
+}
+
 function isLoopbackHostname(hostname) {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
 }
@@ -43,7 +74,7 @@ export default {
     const upgradeHeader = request.headers.get('Upgrade');
     if (upgradeHeader && upgradeHeader.toLowerCase() === 'websocket') {
       if (!isAllowedWebSocketOrigin(request, url)) {
-        return new Response('Forbidden WebSocket Origin', { status: 403 });
+        return withSecurityHeaders(new Response('Forbidden WebSocket Origin', { status: 403 }));
       }
       const id = env.CHAT_ROOM.idFromName('chat-room');
       const stub = env.CHAT_ROOM.get(id);
@@ -52,12 +83,14 @@ export default {
 
     // 处理API请求
     if (url.pathname.startsWith('/api/')) {
-      // ...API 逻辑...
-      return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
+      return withSecurityHeaders(
+        new Response(JSON.stringify({ ok: true }), { headers: { 'Content-Type': 'application/json' } })
+      );
     }
 
     // 其余全部交给 ASSETS 处理（自动支持 hash 文件名和 SPA fallback）
-    return env.ASSETS.fetch(request);
+    const assetResponse = await env.ASSETS.fetch(request);
+    return withSecurityHeaders(assetResponse);
   }
 };
 

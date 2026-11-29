@@ -191,4 +191,32 @@ describe('ChatRoom & Worker WebSocket security', () => {
 		expect(room.clients[clientId].channel).toBe('top-secret-room-name');
 		expect(JSON.stringify(logSpy.mock.calls)).not.toContain('top-secret-room-name');
 	});
+
+	it('injects strict security headers and CSP onto ASSETS responses', async () => {
+		const env = {
+			CHAT_ROOM: {
+				idFromName: () => 'id-1',
+				get: () => ({ fetch: async () => new Response('ok') })
+			},
+			ASSETS: {
+				fetch: async () =>
+					new Response('<!DOCTYPE html><html><body>NodeCrypt</body></html>', {
+						status: 200,
+						headers: { 'Content-Type': 'text/html; charset=utf-8' }
+					})
+			}
+		};
+
+		const res = await worker.fetch(makeWorkerRequest('https://privacy.curvlabs.xyz/'), env, {});
+		expect(res.status).toBe(200);
+		expect(res.headers.get('x-frame-options')).toBe('DENY');
+		expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+		expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+		expect(res.headers.get('strict-transport-security')).toContain('max-age=31536000');
+		expect(res.headers.get('permissions-policy')).toContain('camera=()');
+		const csp = res.headers.get('content-security-policy') || '';
+		expect(csp).toContain("frame-ancestors 'none'");
+		expect(csp).toContain("script-src 'self'");
+		expect(csp).not.toContain("script-src 'self' 'unsafe-inline'");
+	});
 });
