@@ -2,6 +2,8 @@ name = "nodecrypt"
 main = "worker/index.js"
 compatibility_date = "2024-09-23"
 compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
 
 # 配置静态资源
 [assets]

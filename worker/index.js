@@ -1,12 +1,81 @@
+import { Buffer } from 'node:buffer';
 import { generateClientId, encryptMessage, decryptMessage, logEvent, isString, isObject, getTime } from './utils.js';
+
+export const MAX_WS_MESSAGE_BYTES = 512 * 1024;
+
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  "object-src 'none'",
+  "script-src 'self' https://static.cloudflareinsights.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' data: https://fonts.gstatic.com",
+  "img-src 'self' data: blob:",
+  "media-src 'self' data: blob:",
+  "connect-src 'self' wss: ws: https://cdn.jsdelivr.net https://cloudflareinsights.com"
+].join('; ');
+
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': CONTENT_SECURITY_POLICY,
+  'Permissions-Policy': 'accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()',
+  'Referrer-Policy': 'no-referrer',
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY'
+};
+
+export function withSecurityHeaders(response) {
+  const cloned = new Response(response.body, response);
+  for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
+    cloned.headers.set(key, value);
+  }
+  return cloned;
+}
+
+function isLoopbackHostname(hostname) {
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
+}
+
+export function isAllowedWebSocketOrigin(request, url = new URL(request.url)) {
+  const originHeader = request.headers.get('Origin');
+  if (originHeader === null || originHeader.trim() === '') {
+    return true;
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(originHeader);
+  } catch {
+    return false;
+  }
+
+  if (parsed.origin === `https://${url.host}`) {
+    return true;
+  }
+
+  if (
+    isLoopbackHostname(parsed.hostname) &&
+    (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+    (isLoopbackHostname(url.hostname) || parsed.origin === url.origin)
+  ) {
+    return true;
+  }
+
+  return false;
+}
 
 export default {
   async fetch(request, env, _ctx) {
     const url = new URL(request.url);
 
-    // 处理WebSocket请求
+    // Handle WebSocket upgrade requests
     const upgradeHeader = request.headers.get('Upgrade');
-    if (upgradeHeader && upgradeHeader === 'websocket') {
+    if (upgradeHeader && upgradeHeader.toLowerCase() === 'websocket') {
+      if (!isAllowedWebSocketOrigin(request, url)) {
+        return withSecurityHeaders(new Response('Forbidden WebSocket Origin', { status: 403 }));
+      }
       const id = env.CHAT_ROOM.idFromName('chat-room');
       const stub = env.CHAT_ROOM.get(id);
       return stub.fetch(request);
@@ -14,12 +83,14 @@ export default {
 
     // 处理API请求
     if (url.pathname.startsWith('/api/')) {
-      // ...API 逻辑...
-      return new Response(JSON.stringify({ ok: true }), { headers: { "Content-Type": "application/json" } });
+      return withSecurityHeaders(
+        new Response(JSON.stringify({ ok: true }), { headers: { 'Content-Type': 'application/json' } })
+      );
     }
 
     // 其余全部交给 ASSETS 处理（自动支持 hash 文件名和 SPA fallback）
-    return env.ASSETS.fetch(request);
+    const assetResponse = await env.ASSETS.fetch(request);
+    return withSecurityHeaders(assetResponse);
   }
 };
 
@@ -34,9 +105,15 @@ export class ChatRoom {  constructor(state, _env) {
       seenTimeout: 60000,
       debug: false
     };
-    
-    // Initialize RSA key pair
-    this.initRSAKeyPair();
+
+    // Serialize cold-start RSA key pair initialization across concurrent upgrades
+    if (this.state && typeof this.state.blockConcurrencyWhile === 'function') {
+      this.state.blockConcurrencyWhile(async () => {
+        await this.initRSAKeyPair();
+      });
+    } else {
+      this.initPromise = this.initRSAKeyPair();
+    }
   }
 
   async initRSAKeyPair() {
@@ -107,10 +184,20 @@ export class ChatRoom {  constructor(state, _env) {
   }
 
   async fetch(request) {
+    const url = new URL(request.url);
     // Check for WebSocket upgrade
     const upgradeHeader = request.headers.get('Upgrade');
-    if (!upgradeHeader || upgradeHeader !== 'websocket') {
+    if (!upgradeHeader || upgradeHeader.toLowerCase() !== 'websocket') {
       return new Response('Expected WebSocket Upgrade', { status: 426 });
+    }
+
+    if (!isAllowedWebSocketOrigin(request, url)) {
+      return new Response('Forbidden WebSocket Origin', { status: 403 });
+    }
+
+    if (this.initPromise) {
+      await this.initPromise;
+      this.initPromise = null;
     }
 
     // Ensure RSA keys are initialized
@@ -167,6 +254,10 @@ export class ChatRoom {  constructor(state, _env) {
         return;
       }
 
+      if (message.length > MAX_WS_MESSAGE_BYTES || Buffer.byteLength(message, 'utf8') > MAX_WS_MESSAGE_BYTES) {
+        return;
+      }
+
       this.clients[clientId].seen = getTime();
 
       if (message === 'ping') {
@@ -174,9 +265,26 @@ export class ChatRoom {  constructor(state, _env) {
         return;
       }
 
-      logEvent('message', [clientId, message], 'debug');      // Handle key exchange
+      // Handle key exchange
       if (!this.clients[clientId].shared && message.length < 2048) {
         try {
+          const clientPublicKeyHex = message;
+          if (
+            !clientPublicKeyHex ||
+            typeof clientPublicKeyHex !== 'string' ||
+            clientPublicKeyHex.length % 2 !== 0 ||
+            !/^[0-9a-fA-F]+$/.test(clientPublicKeyHex)
+          ) {
+            this.closeConnection(connection);
+            return;
+          }
+
+          const hexPairs = clientPublicKeyHex.match(/.{1,2}/g);
+          if (!hexPairs) {
+            this.closeConnection(connection);
+            return;
+          }
+
           // Generate ECDH key pair using P-384 curve (equivalent to secp384r1)
           const keys = await crypto.subtle.generateKey(
             {
@@ -199,8 +307,7 @@ export class ChatRoom {  constructor(state, _env) {
           );
 
           // Convert hex string to Uint8Array for client public key
-          const clientPublicKeyHex = message;
-          const clientPublicKeyBytes = new Uint8Array(clientPublicKeyHex.match(/.{1,2}/g).map(byte => parseInt(byte, 16)));
+          const clientPublicKeyBytes = new Uint8Array(hexPairs.map(byte => parseInt(byte, 16)));
           
           // Import client's public key
           const clientPublicKey = await crypto.subtle.importKey(
@@ -237,7 +344,7 @@ export class ChatRoom {  constructor(state, _env) {
       }
 
       // Handle encrypted messages
-      if (this.clients[clientId].shared && message.length <= (8 * 1024 * 1024)) {
+      if (this.clients[clientId].shared && message.length <= MAX_WS_MESSAGE_BYTES) {
         this.processEncryptedMessage(clientId, message);
       }
     });    // Handle connection close
@@ -283,8 +390,6 @@ export class ChatRoom {  constructor(state, _env) {
 
     try {
       decrypted = decryptMessage(message, this.clients[clientId].shared);
-
-      logEvent('message-decrypted', [clientId, decrypted], 'debug');
 
       if (!isObject(decrypted) || !isString(decrypted.a)) {
         return;
