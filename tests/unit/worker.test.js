@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import worker, { ChatRoom, isAllowedWebSocketOrigin, MAX_WS_MESSAGE_BYTES } from '../../worker/index.js';
-import { decryptMessage, encryptMessage, isArray, isObject, isString, logEvent } from '../../worker/utils.js';
+import worker, { ChatRoom, isAllowedWebSocketOrigin } from '../../worker/index.js';
+import { MAX_WS_MESSAGE_BYTES, decryptMessage, encryptMessage, isArray, isObject, isString, logEvent } from '../../worker/utils.js';
 
 function createMockSocket() {
 	const listeners = new Map();
@@ -218,5 +218,7 @@ describe('ChatRoom & Worker WebSocket security', () => {
 		expect(csp).toContain("frame-ancestors 'none'");
 		expect(csp).toContain("script-src 'self'");
 		expect(csp).not.toContain("script-src 'self' 'unsafe-inline'");
+		expect(csp).not.toContain("script-src 'self' blob:");
+		expect(csp).toContain("worker-src 'self' blob:");
 	});
 });

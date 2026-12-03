@@ -1,7 +1,14 @@
 import { Buffer } from 'node:buffer';
-import { generateClientId, encryptMessage, decryptMessage, logEvent, isString, isObject, getTime } from './utils.js';
-
-export const MAX_WS_MESSAGE_BYTES = 512 * 1024;
+import {
+  MAX_WS_MESSAGE_BYTES,
+  generateClientId,
+  encryptMessage,
+  decryptMessage,
+  logEvent,
+  isString,
+  isObject,
+  getTime
+} from './utils.js';
 
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
@@ -10,6 +17,7 @@ const CONTENT_SECURITY_POLICY = [
   "frame-ancestors 'none'",
   "object-src 'none'",
   "script-src 'self' https://static.cloudflareinsights.com",
+  "worker-src 'self' blob:",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   "img-src 'self' data: blob:",
