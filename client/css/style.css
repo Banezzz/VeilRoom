@@ -1309,12 +1309,75 @@ body {
 
 .member .member-info {
 	flex: 1;
+	min-width: 0;
 }
 
 .member .member-name {
 	font-weight: 500;
 	font-size: 14px;
 	color: var(--text-primary);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.member .member-fingerprint {
+	margin-top: 2px;
+	font-size: 10.5px;
+	line-height: 1.3;
+	color: var(--text-tertiary);
+	font-family: var(--font-mono);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	letter-spacing: 0.02em;
+}
+
+.member .member-pq-badge {
+	color: var(--accent-600);
+	font-weight: 600;
+}
+
+[data-theme="dark"] .member .member-pq-badge {
+	color: var(--accent-400);
+}
+
+.member-verify-btn {
+	margin-left: 6px;
+	flex-shrink: 0;
+	width: 28px;
+	height: 28px;
+	border-radius: 7px;
+	border: 1px solid var(--border-primary);
+	background: var(--bg-tertiary);
+	color: var(--text-secondary);
+	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	transition: background-color var(--duration-fast) var(--ease-out),
+		border-color var(--duration-fast) var(--ease-out),
+		color var(--duration-fast) var(--ease-out),
+		transform var(--duration-fast) var(--ease-out);
+}
+
+.member-verify-btn:hover,
+.member-verify-btn:focus-visible {
+	border-color: var(--accent-500);
+	background: var(--accent-50);
+	color: var(--accent-600);
+}
+
+[data-theme="dark"] .member-verify-btn:hover,
+[data-theme="dark"] .member-verify-btn:focus-visible {
+	border-color: var(--accent-400);
+	background: rgba(249, 115, 22, 0.14);
+	color: var(--accent-400);
+}
+
+.member-verify-btn:active {
+	transform: scale(0.94);
 }
 
 .member .member-status {
@@ -2591,7 +2654,9 @@ body.welcome-active .flip-card {
 	border-radius: 12px;
 	padding: 24px;
 	width: 90%;
-	max-width: 380px;
+	max-width: 460px;
+	max-height: 85vh;
+	overflow-y: auto;
 	box-shadow: var(--shadow-xl);
 	border: 1px solid var(--border-primary);
 	transform: scale(0.95) translateY(10px);
@@ -2661,6 +2726,309 @@ body.welcome-active .flip-card {
 	font-size: 0.8rem;
 	color: var(--text-secondary);
 	line-height: 1.4;
+}
+
+.security-architecture-layers {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin-bottom: 14px;
+}
+
+.security-layer-card {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 12px;
+	background: var(--bg-tertiary);
+	border-radius: 8px;
+	border: 1px solid var(--border-primary);
+}
+
+.security-layer-header {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.security-layer-header strong {
+	font-size: 0.9rem;
+	color: var(--text-primary);
+	font-family: var(--font-mono);
+}
+
+.security-layer-tag {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 7px;
+	border-radius: 4px;
+	font-size: 10px;
+	font-weight: 700;
+	font-family: var(--font-mono);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	flex-shrink: 0;
+}
+
+.security-layer-tag-pq {
+	background: var(--accent-500);
+	color: #ffffff;
+}
+
+.security-layer-tag-relay {
+	background: var(--gray-700);
+	color: #ffffff;
+}
+
+[data-theme="dark"] .security-layer-tag-relay {
+	background: var(--gray-600);
+}
+
+.security-layer-card small {
+	font-size: 0.8rem;
+	color: var(--text-secondary);
+	line-height: 1.45;
+}
+
+/* === Safety Number Verification Modal / 安全码验证模态框 === */
+.safety-number-modal {
+	position: fixed;
+	inset: 0;
+	z-index: 10002;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	opacity: 0;
+	visibility: hidden;
+	transition: opacity var(--duration-normal) var(--ease-out),
+		visibility var(--duration-normal) var(--ease-out);
+}
+
+.safety-number-modal.show {
+	opacity: 1;
+	visibility: visible;
+}
+
+.safety-number-modal.closing {
+	opacity: 0;
+}
+
+.safety-number-bg {
+	position: absolute;
+	inset: 0;
+	background: var(--bg-overlay);
+	backdrop-filter: blur(5px);
+}
+
+.safety-number-card {
+	position: relative;
+	background: var(--bg-elevated);
+	border-radius: 14px;
+	padding: 24px;
+	width: 92%;
+	max-width: 440px;
+	max-height: 88vh;
+	overflow-y: auto;
+	box-shadow: var(--shadow-xl);
+	border: 1px solid var(--border-primary);
+	transform: scale(0.95) translateY(10px);
+	transition: transform var(--duration-normal) var(--ease-spring);
+}
+
+.safety-number-modal.show .safety-number-card {
+	transform: scale(1) translateY(0);
+}
+
+.safety-number-card::before {
+	content: '';
+	position: absolute;
+	top: -1px;
+	left: 20%;
+	right: 20%;
+	height: 2px;
+	background: linear-gradient(90deg, transparent, var(--accent-500), transparent);
+	border-radius: 2px;
+	opacity: 0.7;
+}
+
+.safety-number-close {
+	position: absolute;
+	top: 12px;
+	right: 12px;
+	background: none;
+	border: none;
+	font-size: 1.5rem;
+	line-height: 1;
+	color: var(--text-muted);
+	cursor: pointer;
+	padding: 4px 8px;
+	border-radius: 6px;
+	transition: background-color var(--duration-fast) var(--ease-out),
+		color var(--duration-fast) var(--ease-out);
+}
+
+.safety-number-close:hover {
+	background: var(--hover-bg);
+	color: var(--accent-500);
+}
+
+.safety-number-title {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0 28px 14px 0;
+	color: var(--text-primary);
+	font-family: var(--font-mono);
+	font-size: 1.1rem;
+}
+
+.safety-number-title svg {
+	color: var(--accent-500);
+	flex-shrink: 0;
+}
+
+.safety-number-meta {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-bottom: 14px;
+}
+
+.safety-number-peer {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 10px;
+	font-size: 0.9rem;
+}
+
+.safety-number-meta-label {
+	color: var(--text-tertiary);
+	font-size: 0.8rem;
+	font-family: var(--font-mono);
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+}
+
+.safety-number-peer-name {
+	color: var(--text-primary);
+	font-weight: 600;
+	word-break: break-word;
+	text-align: right;
+}
+
+.safety-number-cipher {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	padding: 6px 10px;
+	border-radius: 8px;
+	background: var(--accent-50);
+	border: 1px solid var(--accent-200);
+	color: var(--accent-700);
+	font-family: var(--font-mono);
+	font-size: 0.76rem;
+	font-weight: 500;
+	line-height: 1.3;
+	flex-wrap: wrap;
+}
+
+[data-theme="dark"] .safety-number-cipher {
+	background: rgba(249, 115, 22, 0.12);
+	border-color: rgba(249, 115, 22, 0.3);
+	color: var(--accent-300);
+}
+
+.safety-number-pq-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 1px 6px;
+	border-radius: 4px;
+	background: var(--accent-500);
+	color: #ffffff;
+	font-size: 10px;
+	font-weight: 700;
+	letter-spacing: 0.05em;
+}
+
+.safety-number-grid {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 8px;
+	padding: 14px;
+	margin: 14px 0;
+	background: var(--bg-tertiary);
+	border: 1px solid var(--border-primary);
+	border-radius: 10px;
+	font-family: var(--font-mono);
+}
+
+.safety-number-group {
+	text-align: center;
+	padding: 9px 4px;
+	border-radius: 6px;
+	background: var(--bg-elevated);
+	border: 1px solid var(--border-primary);
+	font-size: 0.95rem;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	color: var(--text-primary);
+	user-select: all;
+}
+
+.safety-number-instructions {
+	margin: 0 0 16px;
+	font-size: 0.84rem;
+	line-height: 1.55;
+	color: var(--text-secondary);
+}
+
+.safety-number-actions {
+	display: flex;
+	justify-content: flex-end;
+}
+
+.safety-number-copy-btn {
+	width: 100%;
+	padding: 10px 16px;
+	border: none;
+	border-radius: 10px;
+	background: linear-gradient(145deg, var(--accent-500), var(--accent-600));
+	color: #ffffff;
+	font-size: 0.9rem;
+	font-weight: 600;
+	font-family: var(--font-mono);
+	cursor: pointer;
+	transition: transform var(--duration-fast) var(--ease-out),
+		box-shadow var(--duration-fast) var(--ease-out),
+		background var(--duration-fast) var(--ease-out);
+}
+
+.safety-number-copy-btn:hover {
+	background: linear-gradient(145deg, var(--accent-600), var(--accent-700));
+	box-shadow: var(--shadow-glow);
+	transform: translateY(-1px);
+}
+
+.safety-number-copy-btn:active {
+	transform: translateY(0);
+}
+
+@media (max-width: 480px) {
+	.safety-number-card {
+		padding: 18px;
+	}
+
+	.safety-number-grid {
+		gap: 6px;
+		padding: 10px;
+	}
+
+	.safety-number-group {
+		font-size: 0.84rem;
+		padding: 7px 2px;
+	}
 }
 
 /* === Sidebar Security Button / 侧边栏安全按钮 === */
