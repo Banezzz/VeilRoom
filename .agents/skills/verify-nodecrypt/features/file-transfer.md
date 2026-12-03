@@ -40,4 +40,4 @@ Preconditions:
 - Receiver `.file-download-btn` stays hidden until `file_complete` arrives AND a 200 ms fade-out delay finishes (`util.file.js`); poll for `getComputedStyle(btn).display !== 'none' && !btn.disabled` rather than clicking immediately after `file_start`.
 - Senders intentionally never see `.file-download-btn` on their own sent file bubbles; only receivers get the download button.
 - Multi-file archives trigger staggered sequential downloads (100 ms apart); wait for every manifest file to settle on disk before computing hashes.
-- Exiting a room clears `window.fileTransfers` for that room (`cleanupRoomFileTransfers`), so verify downloads before exiting the room.
+- Exiting a room or selecting `Clear Chat & Cache` clears `window.fileTransfers` for that room (`cleanupRoomFileTransfers`), so verify downloads before clearing or exiting the room.

@@ -97,7 +97,7 @@ What the core harness drives through real user UI controls:
 4. Multi-volume file (~350 KB incompressible random binary, spanning 4 x 96 KB volumes) upload, chunked relay within the 512 KB Worker frame cap, Bob's download click, decompression, and SHA-256 byte-for-byte match.
 5. Zero app `securitypolicyviolation` / CSP console errors and zero uncaught runtime exceptions across both tabs.
 
-For feature-specific user journeys beyond the core automated run, follow the user-POV Feature Map in [features/README.md](features/README.md):
+For feature-specific user journeys beyond the core automated run—including login/modal password visibility toggle (`.password-toggle-btn`), random `room-xxxxxx` generation (`#randomNodeBtn`), locked share-link toggle hiding, and multi-room controls—follow the user-POV Feature Map in [features/README.md](features/README.md):
 - [features/join-and-messaging.md](features/join-and-messaging.md)
 - [features/file-transfer.md](features/file-transfer.md)
 - [features/share-link-and-privacy.md](features/share-link-and-privacy.md)
