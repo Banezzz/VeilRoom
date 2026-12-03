@@ -28,9 +28,10 @@ cd server && npm install && node server.js
 
 ```
 CLIENT (client/js/)
-  ├── NodeCrypt.js      # Core crypto engine (ECDH, AES-256, ChaCha20, RSA)
+  ├── crypto.pq.js      # Post-quantum hybrid E2EE primitives (X25519 + ML-KEM-768, PBKDF2-SHA256, HKDF-SHA256, AES-256-GCM, Safety Number)
+  ├── NodeCrypt.js      # Core protocol & WebSocket engine (P2P PQ hybrid E2EE v2 + relay signaling RSA-2048/ECDH P-384/AES-256-CBC)
   ├── main.js           # App bootstrap, module orchestration
-  ├── ui.js             # UI rendering, forms, modals
+  ├── ui.js             # UI rendering, forms, Safety Number & Security Architecture modals
   ├── chat.js           # Message handling & display
   ├── room.js           # Room management
   └── util.*.js         # Utilities (i18n, theme, settings, file, emoji, etc.)
@@ -40,26 +41,31 @@ SERVER (two deployment options)
   └── server/server.js  # Node.js WebSocket server (alternative)
 ```
 
-### Security Model (3-Layer Encryption)
+### Security Model (Post-Quantum Hybrid E2EE v2)
 
-1. **RSA-2048**: Server identity authentication
-2. **ECDH-P384/Curve25519**: Key negotiation between clients
-3. **AES-256-CBC + ChaCha20**: Symmetric message encryption
+NodeCrypt strictly separates peer-to-peer content encryption from relay signaling:
 
-Room password creates isolated encryption: `ECDH_shared_key XOR SHA256(password)`
+1. **Peer-to-Peer E2EE (Post-Quantum Hybrid — `client/js/crypto.pq.js`)**:
+   - **Hybrid Key Exchange**: `X25519 + ML-KEM-768 (FIPS 203)` ephemeral key agreement protects against both classical and harvest-now-decrypt-later quantum adversaries.
+   - **Room Password KDF**: `PBKDF2-SHA256` (210,000 iterations) derives room-isolated secret material from the room password.
+   - **Transcript-Bound Key Schedule**: `HKDF-SHA256` binds the handshake transcript and room secret into directional send/receive keys plus a 256-bit (8 × 4 uppercase hex) **Safety Number** for out-of-band MITM verification.
+   - **Authenticated Encryption**: `AES-256-GCM` AEAD with directional anti-replay counters encrypts all peer-to-peer messages, images, and file volumes.
+2. **Relay Signaling Layer**:
+   - `TLS 1.3 + RSA-2048 / ECDH P-384 / AES-256-CBC` protects client-to-server signaling and carries only routing metadata and E2EE ciphertexts; the relay server remains cryptographically zero-knowledge.
 
 ### Key Design Principles
 
-- Server is cryptographically blind - only relays encrypted data
-- No persistent storage - memory-only, ephemeral rooms
-- Forward secrecy through no message history
-- Room-based isolation via password-derived keys
+- Server is cryptographically blind — only relays routing metadata and E2EE ciphertexts
+- No persistent storage — memory-only, ephemeral rooms
+- Ephemeral forward secrecy via fresh per-session hybrid keys and zero message history
+- Room-based cryptographic isolation via PBKDF2-SHA256 + HKDF-SHA256 key binding
+- Out-of-band MITM verification via peer Safety Numbers (`X25519 + ML-KEM-768 · AES-256-GCM`)
 
 ## Build Configuration
 
 - **Vite** builds client from `client/` to `dist/`
 - **wrangler.toml** configures Cloudflare Workers with Durable Objects binding
-- Manual chunk splitting: `crypto-libs` (aes-js, elliptic, chacha20, sha256)
+- Manual chunk splitting: `crypto-libs` (`@noble/post-quantum`, `@noble/curves`, `@noble/ciphers`, `@noble/hashes`, `aes-js`, `js-sha256`)
 - Source maps disabled for privacy
 
 ## Cloudflare Workers Specifics
@@ -93,13 +99,14 @@ For full real-browser verification procedures and user-POV journeys (including `
 | `worker/index.js` only exports handler functions/classes (`default.fetch` + Durable Object/helper functions); constants live in `worker/utils.js` (workerd entrypoint safety) | `npm run verify:contract` — Gate A (`scripts/check-worker-contract.mjs`) |
 | When `client/js/` imports async `fflate` (`deflate`/`inflate`), Worker CSP includes `worker-src 'self' blob:` while `script-src` excludes `'unsafe-inline'` and `blob:` | `npm run verify:contract` — Gate B (`scripts/check-worker-contract.mjs`), `tests/unit/worker.test.js`, `npm run verify:e2e` |
 | Client file volume size fits inside Worker WS frame cap (`Math.ceil(DEFAULT_VOLUME_SIZE * 2.5) <= MAX_WS_MESSAGE_BYTES`) and multi-peer batches stay `<= 512 KB` | `npm run verify:contract` — Gate C (`scripts/check-worker-contract.mjs`), `tests/unit/fileTransfer.test.js` |
+| Post-quantum hybrid E2EE enforced (`@noble/post-quantum`, `@noble/curves`, `@noble/ciphers`, `@noble/hashes` in `package.json`; `client/js/crypto.pq.js` imports `ml_kem768`/`x25519`/`gcm`/`hkdf`; `client/js/NodeCrypt.js` imports `./crypto.pq.js`) and legacy `elliptic` / `js-chacha20` banned | `npm run verify:contract` — Gate D (`scripts/check-worker-contract.mjs`) |
 | Durable Object RSA cold-start serialized via `blockConcurrencyWhile`, WebSocket `Origin` checked, malformed handshakes/oversized frames rejected without logging secrets | `npm test` (`tests/unit/worker.test.js`) |
-| End-to-end room join, encrypted messaging, small + multi-volume (350 KB random) file relay & SHA-256 download integrity with 0 CSP/runtime errors | `npm run verify:e2e` (`.agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs`) |
+| End-to-end room join, PQ Safety Number parity (`checks.pqSafetyNumberParity`), encrypted messaging, small + multi-volume (350 KB random) file relay & SHA-256 download integrity with 0 CSP/runtime errors | `npm run verify:e2e` (`.agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs`) |
 
 ## Development Notes
 
 - Client is vanilla ES6+ JavaScript (no framework)
-- All crypto libraries are pure JS (aes-js, elliptic, js-chacha20, js-sha256)
+- Peer-to-peer E2EE uses audited `@noble/*` pure-JS packages (`@noble/post-quantum`, `@noble/curves`, `@noble/ciphers`, `@noble/hashes`); relay signaling retains `aes-js` and `js-sha256`
 - HTML sanitization via DOMPurify
 - Global config available at `window.config = { wsAddress, debug }`
 - Unit tests use Vitest (`tests/unit/*.test.js`); real-browser E2E checks live in `.agents/skills/verify-nodecrypt/`
