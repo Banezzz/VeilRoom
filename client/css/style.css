@@ -3144,7 +3144,78 @@ body.welcome-active .flip-card {
 	}
 }
 
-/* === Quick-Create Secure Room Button / 随机安全节点按钮 === */
+/* === Quick-Create Secure Room Button / 随机安全房间按钮 === */
+.login-container .input-group input,
+.login-modal-card .input-group input,
+.input-group.password-input-group input {
+	width: 100%;
+	box-sizing: border-box;
+}
+
+.input-group.password-input-group input {
+	padding-right: 44px;
+}
+
+.input-group.password-input-group input[readonly] {
+	padding-right: 16px;
+}
+
+.input-group.password-input-group input::-ms-reveal,
+.input-group.password-input-group input::-ms-clear {
+	display: none;
+}
+
+.password-toggle-btn {
+	position: absolute;
+	right: 8px;
+	top: 50%;
+	transform: translateY(-50%);
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	border: none;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--text-tertiary);
+	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	z-index: 2;
+	transition: color var(--duration-fast) var(--ease-out),
+		background-color var(--duration-fast) var(--ease-out);
+}
+
+.password-toggle-btn:hover {
+	color: var(--accent-500);
+	background: rgba(249, 115, 22, 0.1);
+}
+
+[data-theme="dark"] .password-toggle-btn:hover {
+	color: var(--accent-400);
+	background: rgba(249, 115, 22, 0.15);
+}
+
+.password-toggle-btn[aria-pressed="true"] {
+	color: var(--accent-500);
+}
+
+[data-theme="dark"] .password-toggle-btn[aria-pressed="true"] {
+	color: var(--accent-400);
+}
+
+.password-toggle-btn:focus-visible {
+	outline: 2px solid var(--border-focus);
+	outline-offset: 1px;
+}
+
+.password-toggle-btn svg {
+	width: 18px;
+	height: 18px;
+	display: block;
+	pointer-events: none;
+}
+
 .login-btn-group {
 	display: flex;
 	flex-direction: column;

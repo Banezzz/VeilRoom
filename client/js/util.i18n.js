@@ -34,6 +34,8 @@ const LANGUAGES = {
 			'ui.anonymous': 'Anonymous',
 			'ui.start_private_chat': 'Select for private chat',
 			'ui.random_node': 'Generate Random Room',
+			'ui.show_password': 'Show password',
+			'ui.hide_password': 'Hide password',
 
 			// Connection status
 			'status.connecting': 'Connecting...',
@@ -238,6 +240,8 @@ const LANGUAGES = {
 			'ui.anonymous': '匿名用户',
 			'ui.start_private_chat': '选择用户开始私信',
 			'ui.random_node': '随机生成安全房间',
+			'ui.show_password': '显示密码',
+			'ui.hide_password': '隐藏密码',
 
 			// Connection status
 			'status.connecting': '连接中...',
