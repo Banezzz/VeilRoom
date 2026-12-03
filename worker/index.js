@@ -214,6 +214,14 @@ export class ChatRoom {
       await this.keyRotationPromise;
     }
 
+    // Clean up stale connections and finish any pending RSA key rotation BEFORE
+    // returning 101 / accepting the new WebSocket so message listeners attach synchronously.
+    await this.cleanupOldConnections();
+
+    if (this.keyRotationPromise) {
+      await this.keyRotationPromise;
+    }
+
     // Ensure RSA keys are initialized
     if (!this.keyPair) {
       await this.initRSAKeyPair();
@@ -222,7 +230,7 @@ export class ChatRoom {
     const webSocketPair = new WebSocketPair();
     const [client, server] = Object.values(webSocketPair);
 
-    // Accept the WebSocket connection
+    // Accept the WebSocket connection and synchronously register event listeners
     this.handleSession(server);
 
     return new Response(null, {
@@ -232,19 +240,8 @@ export class ChatRoom {
   }
 
   // WebSocket connection event handler
-  async handleSession(connection) {
+  handleSession(connection) {
     connection.accept();
-
-    // Clean up stale connections before registering the new session
-    await this.cleanupOldConnections();
-
-    if (this.keyRotationPromise) {
-      await this.keyRotationPromise;
-    }
-
-    if (!this.keyPair) {
-      await this.initRSAKeyPair();
-    }
 
     const clientId = generateClientId();
 
@@ -253,7 +250,8 @@ export class ChatRoom {
       return;
     }
 
-    logEvent('connection', clientId, 'debug');    // Store client information
+    logEvent('connection', clientId, 'debug');
+    // Store client information
     this.clients[clientId] = {
       connection: connection,
       seen: getTime(),
@@ -262,16 +260,7 @@ export class ChatRoom {
       channel: null
     };
 
-    // Send RSA public key
-    try {
-      logEvent('sending-public-key', clientId, 'debug');
-      this.sendMessage(connection, JSON.stringify({
-        type: 'server-key',
-        key: this.keyPair.rsaPublic
-      }));
-    } catch (error) {
-      logEvent('sending-public-key', error, 'error');
-    }    // Handle messages
+    // Register WebSocket listeners synchronously right after accept() so no early frame can be dropped
     connection.addEventListener('message', async (event) => {
       const message = event.data;
 
@@ -391,6 +380,19 @@ export class ChatRoom {
       logEvent('error', [clientId, event], 'error');
       this.removeClient(clientId, { closeSocket: true });
     });
+
+    // Send RSA public key after all listeners are attached synchronously
+    try {
+      logEvent('sending-public-key', clientId, 'debug');
+      if (this.keyPair && this.keyPair.rsaPublic) {
+        this.sendMessage(connection, JSON.stringify({
+          type: 'server-key',
+          key: this.keyPair.rsaPublic
+        }));
+      }
+    } catch (error) {
+      logEvent('sending-public-key', error, 'error');
+    }
   }
   // Process encrypted messages
   processEncryptedMessage(clientId, message) {

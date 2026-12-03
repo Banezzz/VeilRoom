@@ -377,4 +377,116 @@ describe('ChatRoom & Worker WebSocket security', () => {
 		expect(workerMod.ChatRoom).toBe(ChatRoom);
 		expect('MAX_WS_MESSAGE_BYTES' in workerMod).toBe(false);
 	});
+
+	it('attaches message listener synchronously before fetch returns 101 even when stale cleanup triggers RSA rotation', async () => {
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		const store = new Map();
+		const barriers = [];
+		const state = {
+			barriers,
+			blockConcurrencyWhile: vi.fn((fn) => {
+				const p = Promise.resolve().then(fn);
+				barriers.push(p);
+				return p;
+			}),
+			waitUntil: vi.fn(),
+			storage: {
+				get: vi.fn(async (key) => {
+					await new Promise((r) => setTimeout(r, 10));
+					return store.get(key);
+				}),
+				put: vi.fn(async (key, val) => {
+					store.set(key, val);
+				}),
+				delete: vi.fn(async (key) => {
+					store.delete(key);
+				})
+			}
+		};
+
+		const origPair = globalThis.WebSocketPair;
+		const origResponse = globalThis.Response;
+		globalThis.WebSocketPair = function MockWebSocketPair() {
+			const listeners = new Map();
+			const serverSent = [];
+			let accepted = false;
+			const server = {
+				readyState: 1,
+				accept() {
+					accepted = true;
+				},
+				send(data) {
+					serverSent.push(data);
+				},
+				close() {},
+				addEventListener(type, fn) {
+					const arr = listeners.get(type) || [];
+					arr.push(fn);
+					listeners.set(type, arr);
+				},
+				async _deliver(data) {
+					const arr = listeners.get('message') || [];
+					for (const fn of arr) {
+						await fn({ data });
+					}
+					return arr.length;
+				}
+			};
+			this[0] = {
+				sendToServer(data) {
+					if (!accepted) throw new Error('WebSocket not accepted');
+					return server._deliver(data);
+				},
+				serverSent
+			};
+			this[1] = server;
+		};
+		globalThis.Response = class MockUpgradeResponse {
+			constructor(_body, init = {}) {
+				this.status = init.status ?? 200;
+				this.webSocket = init.webSocket;
+			}
+		};
+
+		try {
+			const room = new ChatRoom(state, {});
+			await Promise.all(barriers);
+
+			// Seed a stale client + pendingKeyRotation to force async rotation on next upgrade
+			room.clients.stale_1 = {
+				connection: { readyState: 1, send() {}, close() {} },
+				seen: Date.now() - 70000,
+				key: null,
+				shared: null,
+				channel: null
+			};
+			await state.storage.put('pendingKeyRotation', true);
+
+			const res = await room.fetch(
+				makeWorkerRequest('https://privacy.curvlabs.xyz/', {
+					Upgrade: 'websocket',
+					Origin: 'https://privacy.curvlabs.xyz'
+				})
+			);
+			expect(res.status).toBe(101);
+			// Server public key should already be queued and listener attached synchronously
+			expect(res.webSocket.serverSent.length).toBeGreaterThanOrEqual(1);
+
+			const clientKeys = await crypto.subtle.generateKey(
+				{ name: 'ECDH', namedCurve: 'P-384' },
+				false,
+				['deriveBits']
+			);
+			const pubHex = Buffer.from(await crypto.subtle.exportKey('raw', clientKeys.publicKey)).toString('hex');
+			const listenerCount = await res.webSocket.sendToServer(pubHex);
+			expect(listenerCount).toBe(1);
+
+			const activeClients = Object.values(room.clients);
+			expect(activeClients).toHaveLength(1);
+			expect(Boolean(activeClients[0].shared)).toBe(true);
+		} finally {
+			globalThis.WebSocketPair = origPair;
+			globalThis.Response = origResponse;
+		}
+	});
 });
