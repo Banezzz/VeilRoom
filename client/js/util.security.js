@@ -10,38 +10,60 @@
 
 // Track if screenshot protection is active
 let isProtectionActive = false;
+// Opt-in flag for keyboard shortcut interception (disabled by default to avoid breaking DevTools & OS shortcuts)
+let isShortcutInterceptionActive = false;
 
 /**
  * Initialize screenshot protection measures
  * 初始化截图保护措施
+ * @param {Object} [options]
+ * @param {boolean} [options.interceptShortcuts=false] - Opt-in keyboard shortcut interception
  */
-export function initScreenshotProtection() {
-	if (isProtectionActive) return;
-	isProtectionActive = true;
+export function initScreenshotProtection(options = {}) {
+	const interceptShortcuts = Boolean(options && options.interceptShortcuts);
 
-	// Disable common screenshot keyboard shortcuts
-	// 禁用常见的截图键盘快捷键
-	document.addEventListener('keydown', handleKeyboardShortcuts);
+	if (!isProtectionActive) {
+		isProtectionActive = true;
 
-	// Detect when page loses focus (potential screenshot)
-	// 检测页面失去焦点（可能的截图行为）
-	document.addEventListener('visibilitychange', handleVisibilityChange);
+		// Detect when page loses focus (blur/hide private messages)
+		document.addEventListener('visibilitychange', handleVisibilityChange);
 
-	// Disable drag and drop of images
-	// 禁用图片拖放
-	document.addEventListener('dragstart', handleDragStart);
+		// Disable drag and drop of images in chat area
+		document.addEventListener('dragstart', handleDragStart);
 
-	// Add print protection
-	// 添加打印保护
-	window.addEventListener('beforeprint', handleBeforePrint);
-	window.addEventListener('afterprint', handleAfterPrint);
+		// Add print protection
+		window.addEventListener('beforeprint', handleBeforePrint);
+		window.addEventListener('afterprint', handleAfterPrint);
 
-	console.log('[Security] Screenshot protection initialized');
+		if (typeof window !== 'undefined' && window.config?.debug) {
+			console.log('[Security] Screenshot protection initialized');
+		}
+	}
+
+	// Keep shortcut interception strictly opt-in so F12 / Cmd+Shift+S / Cmd+Shift+3/4 are never hijacked by default
+	if (interceptShortcuts && !isShortcutInterceptionActive) {
+		isShortcutInterceptionActive = true;
+		document.addEventListener('keydown', handleKeyboardShortcuts);
+	}
 }
 
 /**
- * Handle keyboard shortcuts that could be used for screenshots
- * 处理可能用于截图的键盘快捷键
+ * Enable or disable opt-in keyboard shortcut interception
+ * @param {boolean} enabled
+ */
+export function setShortcutInterception(enabled) {
+	if (enabled && !isShortcutInterceptionActive) {
+		isShortcutInterceptionActive = true;
+		document.addEventListener('keydown', handleKeyboardShortcuts);
+	} else if (!enabled && isShortcutInterceptionActive) {
+		isShortcutInterceptionActive = false;
+		document.removeEventListener('keydown', handleKeyboardShortcuts);
+	}
+}
+
+/**
+ * Handle opt-in keyboard shortcuts when explicitly enabled
+ * 处理显式启用的键盘快捷键拦截
  */
 function handleKeyboardShortcuts(e) {
 	// PrintScreen key
@@ -52,33 +74,10 @@ function handleKeyboardShortcuts(e) {
 	}
 
 	// Ctrl/Cmd + P (Print)
-	if ((e.ctrlKey || e.metaKey) && e.key === 'p') {
+	if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
 		e.preventDefault();
 		showSecurityNotice('print');
 		return false;
-	}
-
-	// Ctrl/Cmd + Shift + S (Some screenshot tools)
-	if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 's') {
-		e.preventDefault();
-		showSecurityNotice('screenshot');
-		return false;
-	}
-
-	// Ctrl/Cmd + Shift + 3/4 (macOS screenshot)
-	if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === '3' || e.key === '4')) {
-		e.preventDefault();
-		showSecurityNotice('screenshot');
-		return false;
-	}
-
-	// F12 (DevTools - can be used to inspect/copy content)
-	if (e.key === 'F12') {
-		// Allow in development, block in production
-		if (window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
-			e.preventDefault();
-			return false;
-		}
 	}
 }
 
@@ -220,16 +219,18 @@ function showSecurityNotice(type) {
 		document.body.appendChild(toast);
 	}
 
-	const messages = {
-		screenshot: 'Screenshot protection active',
-		print: 'Print function disabled'
-	};
+	let noticeMessage = 'Security protection active';
+	if (type === 'screenshot') {
+		noticeMessage = 'Screenshot protection active';
+	} else if (type === 'print') {
+		noticeMessage = 'Print function disabled';
+	}
 
 	toast.innerHTML = `
 		<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 			<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
 		</svg>
-		${messages[type] || 'Security protection active'}
+		${noticeMessage}
 	`;
 
 	toast.style.opacity = '1';
@@ -268,12 +269,15 @@ export function disableScreenshotProtection() {
 	window.removeEventListener('afterprint', handleAfterPrint);
 
 	isProtectionActive = false;
-	console.log('[Security] Screenshot protection disabled');
+	isShortcutInterceptionActive = false;
+	if (typeof window !== 'undefined' && window.config?.debug) {
+		console.log('[Security] Screenshot protection disabled');
+	}
 }
 
-// Auto-initialize when DOM is ready
+// Auto-initialize when DOM is ready (without hijacking keyboard shortcuts)
 if (document.readyState === 'loading') {
-	document.addEventListener('DOMContentLoaded', initScreenshotProtection);
+	document.addEventListener('DOMContentLoaded', () => initScreenshotProtection());
 } else {
 	initScreenshotProtection();
 }
