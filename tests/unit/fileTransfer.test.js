@@ -2,6 +2,16 @@ import crypto from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NodeCrypt, MAX_SERVER_FRAME_BYTES } from '../../client/js/NodeCrypt.js';
 import {
+	CIPHER_SUITE_LABEL,
+	createInitiatorKeys,
+	respondToInitiator,
+	completeInitiatorHandshake,
+	derivePeerSessionKeys,
+	deriveRoomPasswordKey,
+	encryptPeerMessage,
+	decryptPeerMessage
+} from '../../client/js/crypto.pq.js';
+import {
 	DEFAULT_VOLUME_SIZE,
 	MAX_FILE_SIZE,
 	setupFileSend,
@@ -66,9 +76,49 @@ function createMockDoState() {
 	};
 }
 
-function createSenderWithPeers(peerSpecs) {
+function establishPqSessionPair(channelHash, initiatorId, responderId, initPwKey, respPwKey = initPwKey) {
+	const initKeys = createInitiatorKeys();
+	const initXPub = new Uint8Array(initKeys.x25519Public);
+	const initMPub = new Uint8Array(initKeys.mlkemPublic);
+
+	const resp = respondToInitiator(initXPub, initMPub);
+	const respXPub = new Uint8Array(resp.x25519Public);
+	const mlkemCt = new Uint8Array(resp.mlkemCipherText);
+
+	const respSession = derivePeerSessionKeys({
+		channelHash,
+		initiatorId,
+		responderId,
+		initiatorX25519Pub: initXPub,
+		responderX25519Pub: respXPub,
+		initiatorMlkemPub: initMPub,
+		mlkemCipherText: mlkemCt,
+		x25519Shared: resp.x25519Shared,
+		mlkemShared: resp.mlkemShared,
+		passwordKey: respPwKey
+	});
+
+	const initShared = completeInitiatorHandshake(initKeys, respXPub, mlkemCt);
+	const initSession = derivePeerSessionKeys({
+		channelHash,
+		initiatorId,
+		responderId,
+		initiatorX25519Pub: initXPub,
+		responderX25519Pub: respXPub,
+		initiatorMlkemPub: initMPub,
+		mlkemCipherText: mlkemCt,
+		x25519Shared: initShared.x25519Shared,
+		mlkemShared: initShared.mlkemShared,
+		passwordKey: initPwKey
+	});
+
+	return { initSession, respSession };
+}
+
+function createSenderWithPeers(peerSpecs, senderId = 'sender_0') {
 	const sentFrames = [];
 	const sender = new NodeCrypt({ debug: false });
+	sender.clientId = senderId;
 	sender.serverShared = crypto.randomBytes(32);
 	sender.connection = {
 		readyState: 1,
@@ -78,8 +128,17 @@ function createSenderWithPeers(peerSpecs) {
 	};
 	for (const peer of peerSpecs) {
 		sender.channel[peer.id] = {
+			state: 'established',
+			role: 'initiator',
+			initKeys: null,
 			username: peer.username,
-			shared: peer.clientShared
+			sendKey: peer.sendKey,
+			recvKey: peer.recvKey,
+			sendSeq: 0,
+			lastRecvSeq: 0,
+			safetyNumber: peer.safetyNumber || '4F8A 9C21 B7E0 3D56 81A4 2E09 F5B3 6C1D',
+			cipherSuite: CIPHER_SUITE_LABEL,
+			decryptFailedNotified: false
 		};
 	}
 	return { sender, sentFrames };
@@ -103,6 +162,7 @@ describe('File transfer chunk sizing & multi-peer frame batching', () => {
 		await Promise.all(state.barriers);
 
 		const channelHash = 'room-file-transfer-test';
+		const passwordKey = await deriveRoomPasswordKey('transfer-secret', channelHash);
 		const senderServerKey = crypto.randomBytes(32);
 		const senderSocket = createMockSocket();
 		await room.handleSession(senderSocket);
@@ -117,15 +177,24 @@ describe('File transfer chunk sizing & multi-peer frame batching', () => {
 			await room.handleSession(socket);
 			const id = Object.keys(room.clients).find((cid) => room.clients[cid].connection === socket);
 			const serverShared = crypto.randomBytes(32);
-			const clientShared = crypto.randomBytes(32);
+			const { initSession, respSession } = establishPqSessionPair(channelHash, senderId, id, passwordKey);
 			room.clients[id].shared = serverShared;
 			room.clients[id].channel = channelHash;
 			room.channels[channelHash].push(id);
 			socket.sent.length = 0; // ignore initial server-key frame
-			peers.push({ id, username: `peer_${i}`, socket, serverShared, clientShared });
+			peers.push({
+				id,
+				username: `peer_${i}`,
+				socket,
+				serverShared,
+				sendKey: initSession.initToRespKey,
+				recvKey: initSession.respToInitKey,
+				peerRecvKey: respSession.initToRespKey,
+				safetyNumber: initSession.safetyNumber
+			});
 		}
 
-		const { sender, sentFrames } = createSenderWithPeers(peers);
+		const { sender, sentFrames } = createSenderWithPeers(peers, senderId);
 		sender.serverShared = senderServerKey;
 
 		// Full DEFAULT_VOLUME_SIZE (96 KB) volume encoded as base64
@@ -150,7 +219,7 @@ describe('File transfer chunk sizing & multi-peer frame batching', () => {
 			await senderSocket.emitMessage(frame);
 		}
 
-		// Every peer must receive and decrypt the exact volume payload via ChatRoom
+		// Every peer must receive and decrypt the exact PQ AEAD volume payload via ChatRoom
 		const verifier = new NodeCrypt({ debug: false });
 		for (const peer of peers) {
 			expect(peer.socket.sent).toHaveLength(1);
@@ -158,18 +227,47 @@ describe('File transfer chunk sizing & multi-peer frame batching', () => {
 			expect(serverDecrypted.a).toBe('c');
 			expect(serverDecrypted.c).toBe(senderId);
 
-			const clientDecrypted = verifier.decryptClientMessage(serverDecrypted.p, peer.clientShared);
-			expect(clientDecrypted.a).toBe('m');
-			expect(clientDecrypted.t).toBe('file_volume');
-			expect(clientDecrypted.d.volumeData).toBe(volumeBase64);
+			const clientResult = decryptPeerMessage(serverDecrypted.p, {
+				key: peer.peerRecvKey,
+				expectedSenderId: senderId,
+				expectedRecipientId: peer.id,
+				lastRecvSeq: 0
+			});
+			expect(clientResult).not.toBeNull();
+			expect(clientResult.seq).toBe(1);
+			expect(clientResult.payload.a).toBe('m');
+			expect(clientResult.payload.t).toBe('file_volume');
+			expect(clientResult.payload.d.volumeData).toBe(volumeBase64);
 		}
+
+		// Also verify private 96 KB file volume via sendPrivateMessage increments seq monotonically
+		const privStartCount = sentFrames.length;
+		expect(sender.sendPrivateMessage(peers[0].id, 'file_volume_private', volumeMsg)).toBe(true);
+		expect(sentFrames.length).toBe(privStartCount + 1);
+		const privFrame = sentFrames.at(-1);
+		expect(Buffer.byteLength(privFrame, 'utf8')).toBeLessThanOrEqual(MAX_WS_MESSAGE_BYTES);
+		await senderSocket.emitMessage(privFrame);
+
+		expect(peers[0].socket.sent).toHaveLength(2);
+		const privServerDec = verifier.decryptServerMessage(peers[0].socket.sent[1], peers[0].serverShared);
+		const privClientRes = decryptPeerMessage(privServerDec.p, {
+			key: peers[0].peerRecvKey,
+			expectedSenderId: senderId,
+			expectedRecipientId: peers[0].id,
+			lastRecvSeq: 1
+		});
+		expect(privClientRes).not.toBeNull();
+		expect(privClientRes.seq).toBe(2);
+		expect(privClientRes.payload.t).toBe('file_volume_private');
+		expect(privClientRes.payload.d.volumeData).toBe(volumeBase64);
 	});
 
 	it('keeps small multi-recipient text messages in a single WebSocket frame', () => {
 		const peers = [0, 1, 2].map((i) => ({
 			id: `peer_${i}`,
 			username: `user_${i}`,
-			clientShared: crypto.randomBytes(32)
+			sendKey: new Uint8Array(crypto.randomBytes(32)),
+			recvKey: new Uint8Array(crypto.randomBytes(32))
 		}));
 		const { sender, sentFrames } = createSenderWithPeers(peers);
 
@@ -178,16 +276,28 @@ describe('File transfer chunk sizing & multi-peer frame batching', () => {
 		expect(Buffer.byteLength(sentFrames[0], 'utf8')).toBeLessThanOrEqual(MAX_WS_MESSAGE_BYTES);
 	});
 
-	it('refuses to send any frame when a single recipient payload exceeds MAX_SERVER_FRAME_BYTES', () => {
+	it('refuses to send any frame and preserves sendSeq when a single recipient payload exceeds MAX_SERVER_FRAME_BYTES', () => {
 		const peers = [
-			{ id: 'peer_0', username: 'user_0', clientShared: crypto.randomBytes(32) },
-			{ id: 'peer_1', username: 'user_1', clientShared: crypto.randomBytes(32) }
+			{
+				id: 'peer_0',
+				username: 'user_0',
+				sendKey: new Uint8Array(crypto.randomBytes(32)),
+				recvKey: new Uint8Array(crypto.randomBytes(32))
+			},
+			{
+				id: 'peer_1',
+				username: 'user_1',
+				sendKey: new Uint8Array(crypto.randomBytes(32)),
+				recvKey: new Uint8Array(crypto.randomBytes(32))
+			}
 		];
 		const { sender, sentFrames } = createSenderWithPeers(peers);
 
 		const hugePayload = 'X'.repeat(350 * 1024); // expands > 512 KB after double encryption+base64
 		expect(sender.sendChannelMessage('text', hugePayload)).toBe(false);
 		expect(sentFrames).toHaveLength(0);
+		expect(sender.channel['peer_0'].sendSeq).toBe(0);
+		expect(sender.channel['peer_1'].sendSeq).toBe(0);
 	});
 });
 
@@ -408,38 +518,46 @@ describe('NodeCrypt password mismatch detection and drop deduplication', () => {
 
 		alice.setCredentials('alice', 'shared-room', 'password-correct');
 		bob.setCredentials('bob', 'shared-room', 'password-WRONG');
+		const alicePwKey = await alice.ensurePasswordKey();
+		const bobPwKey = await bob.ensurePasswordKey();
 
 		const aliceServerKey = crypto.randomBytes(32);
+		alice.clientId = 'alice_0';
 		alice.serverShared = aliceServerKey;
 		alice.connection = { readyState: 1, send: vi.fn(), close: vi.fn() };
 
-		const alicePair = alice.clientEc.genKeyPair();
-		const bobPair = bob.clientEc.genKeyPair();
-
-		// Derive peer keys with mismatched room passwords (same as NodeCrypt handshake)
-		const aliceShared = Buffer.from(
-			alice.xorHex(
-				alicePair.derive(bobPair.getPublic()).toString('hex').padEnd(64, '8').slice(0, 64),
-				alice.credentials.password
-			),
-			'hex'
-		);
-		const bobShared = Buffer.from(
-			bob.xorHex(
-				bobPair.derive(alicePair.getPublic()).toString('hex').padEnd(64, '8').slice(0, 64),
-				bob.credentials.password
-			),
-			'hex'
+		const { initSession: aliceSession, respSession: bobSession } = establishPqSessionPair(
+			alice.credentials.channel,
+			'alice_0',
+			'bob_1',
+			alicePwKey,
+			bobPwKey
 		);
 
 		alice.channel['bob_1'] = {
+			state: 'established',
+			role: 'initiator',
+			initKeys: null,
 			username: null,
-			keys: alicePair,
-			shared: aliceShared
+			sendKey: aliceSession.initToRespKey,
+			recvKey: aliceSession.respToInitKey,
+			sendSeq: 0,
+			lastRecvSeq: 0,
+			safetyNumber: aliceSession.safetyNumber,
+			cipherSuite: CIPHER_SUITE_LABEL,
+			decryptFailedNotified: false
 		};
 
-		// Bob sends his username handshake encrypted with bobShared
-		const bobPayload1 = bob.encryptClientMessage({ a: 'u', p: 'bob' }, bobShared);
+		// Bob sends his username handshake encrypted with Bob's mismatched PQ key
+		const bobPayload1 = encryptPeerMessage(
+			{ a: 'u', p: 'bob' },
+			{
+				key: bobSession.respToInitKey,
+				seq: 1,
+				senderId: 'bob_1',
+				recipientId: 'alice_0'
+			}
+		);
 		const serverFrame1 = alice.encryptServerMessage({ a: 'c', c: 'bob_1', p: bobPayload1 }, aliceServerKey);
 
 		await alice.onMessage({ data: serverFrame1 });
@@ -448,7 +566,15 @@ describe('NodeCrypt password mismatch detection and drop deduplication', () => {
 		expect(alice.channel['bob_1'].decryptFailedNotified).toBe(true);
 
 		// Subsequent undecryptable message from the same peer must NOT fire again
-		const bobPayload2 = bob.encryptClientMessage({ a: 'm', t: 'text', d: 'hello' }, bobShared);
+		const bobPayload2 = encryptPeerMessage(
+			{ a: 'm', t: 'text', d: 'hello' },
+			{
+				key: bobSession.respToInitKey,
+				seq: 2,
+				senderId: 'bob_1',
+				recipientId: 'alice_0'
+			}
+		);
 		const serverFrame2 = alice.encryptServerMessage({ a: 'c', c: 'bob_1', p: bobPayload2 }, aliceServerKey);
 
 		await alice.onMessage({ data: serverFrame2 });
