@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 
+export const MAX_WS_MESSAGE_BYTES = 512 * 1024;
+
 // Generate a new RSA key pair using Node.js crypto API
 export const generateRSAKeyPair = async () => {
   try {
