@@ -387,7 +387,8 @@ export class ChatRoom {
       if (this.keyPair && this.keyPair.rsaPublic) {
         this.sendMessage(connection, JSON.stringify({
           type: 'server-key',
-          key: this.keyPair.rsaPublic
+          key: this.keyPair.rsaPublic,
+          clientId
         }));
       }
     } catch (error) {
@@ -515,6 +516,7 @@ export class ChatRoom {
         if (this.isClientInChannel(client, channel)) {
           const messageObj = {
             a: 'l',
+            s: member,
             p: members.filter((value) => {
               return (value !== member ? true : false);
             })

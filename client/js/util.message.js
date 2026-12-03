@@ -22,8 +22,7 @@ export function sendEncryptedMessage(rd, messageType, messageContent, options = 
 	const type = isPrivate ? `${messageType}_private` : messageType;
 
 	if (isPrivate && rd.privateChatTargetId) {
-		const targetClient = rd.chat.channel[rd.privateChatTargetId];
-		if (!targetClient?.shared) {
+		if (typeof rd.chat.isPeerSecured !== 'function' || !rd.chat.isPeerSecured(rd.privateChatTargetId)) {
 			return {
 				success: false,
 				error: 'user_not_connected',
@@ -31,17 +30,26 @@ export function sendEncryptedMessage(rd, messageType, messageContent, options = 
 			};
 		}
 
-		// Encrypt for private chat
-		const clientPayload = { a: 'm', t: type, d: messageContent };
-		const encryptedClient = rd.chat.encryptClientMessage(clientPayload, targetClient.shared);
-		const serverPayload = { a: 'c', p: encryptedClient, c: rd.privateChatTargetId };
-		const encryptedServer = rd.chat.encryptServerMessage(serverPayload, rd.chat.serverShared);
-		rd.chat.sendMessage(encryptedServer);
+		const sent = Boolean(rd.chat.sendPrivateMessage(rd.privateChatTargetId, type, messageContent));
+		if (!sent) {
+			return {
+				success: false,
+				error: 'send_failed',
+				message: t('system.send_failed', 'Message failed to send. It may be too large or the connection was lost.')
+			};
+		}
 
 		return { success: true };
 	} else if (!isPrivate) {
 		// Public channel message
-		rd.chat.sendChannelMessage(messageType, messageContent);
+		const sent = Boolean(rd.chat.sendChannelMessage(messageType, messageContent));
+		if (!sent) {
+			return {
+				success: false,
+				error: 'send_failed',
+				message: t('system.send_failed', 'Message failed to send. It may be too large or the connection was lost.')
+			};
+		}
 		return { success: true };
 	}
 
@@ -56,6 +64,5 @@ export function sendEncryptedMessage(rd, messageType, messageContent, options = 
  */
 export function isPrivateChatAvailable(rd) {
 	if (!rd?.privateChatTargetId || !rd?.chat) return false;
-	const targetClient = rd.chat.channel[rd.privateChatTargetId];
-	return !!(targetClient?.shared);
+	return typeof rd.chat.isPeerSecured === 'function' && rd.chat.isPeerSecured(rd.privateChatTargetId);
 }

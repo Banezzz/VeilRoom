@@ -1,6 +1,6 @@
 // 导入 NodeCrypt 模块（加密功能模块）
 // Import the NodeCrypt module (used for encryption)
-import { MAX_SERVER_FRAME_BYTES } from './NodeCrypt.js';
+import './NodeCrypt.js';
 
 // 导入全局错误处理（自动注册全局监听器）
 // Import global error handling (auto-registers global listeners)
@@ -262,8 +262,7 @@ window.addEventListener('DOMContentLoaded', () => {
 	function sendPrivatePayload(rd, msgType, data, isFile = false, targetOverride = null) {
 		const targetId = targetOverride ? targetOverride.targetId : rd.privateChatTargetId;
 		const targetName = targetOverride ? targetOverride.targetName : rd.privateChatTargetName;
-		const targetClient = targetId ? rd.chat.channel[targetId] : null;
-		if (!targetClient || !targetClient.shared) {
+		if (!targetId || typeof rd.chat.isPeerSecured !== 'function' || !rd.chat.isPeerSecured(targetId)) {
 			const failedPrefix = isFile
 				? t('system.private_file_failed', 'Cannot send private file to')
 				: t('system.private_message_failed', 'Cannot send private message to');
@@ -271,31 +270,7 @@ window.addEventListener('DOMContentLoaded', () => {
 			return false;
 		}
 
-		const clientMessagePayload = {
-			a: 'm',
-			t: msgType,
-			d: data
-		};
-		const encryptedClientMessage = rd.chat.encryptClientMessage(clientMessagePayload, targetClient.shared);
-		if (!encryptedClientMessage) {
-			if (!isFile) {
-				addSystemMsg(t('system.send_failed', 'Message failed to send. It may be too large or the connection was lost.'));
-			}
-			return false;
-		}
-		const serverRelayPayload = {
-			a: 'c',
-			p: encryptedClientMessage,
-			c: targetId
-		};
-		const encryptedMessageForServer = rd.chat.encryptServerMessage(serverRelayPayload, rd.chat.serverShared);
-		if (!encryptedMessageForServer || encryptedMessageForServer.length > MAX_SERVER_FRAME_BYTES) {
-			if (!isFile) {
-				addSystemMsg(t('system.send_failed', 'Message failed to send. It may be too large or the connection was lost.'));
-			}
-			return false;
-		}
-		const sent = Boolean(rd.chat.sendMessage(encryptedMessageForServer));
+		const sent = Boolean(rd.chat.sendPrivateMessage(targetId, msgType, data));
 		if (!sent && !isFile) {
 			addSystemMsg(t('system.send_failed', 'Message failed to send. It may be too large or the connection was lost.'));
 		}

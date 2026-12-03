@@ -92,7 +92,7 @@ npm run verify:e2e -- --evidence-dir /tmp/verify-nodecrypt-proof
 
 What the core harness drives through real user UI controls:
 1. First-visit Welcome wizard (`#welcome-modal` -> language selection -> `#welcome-continue`) and room login (`#userName`, `#roomName`, `#password`, `#login-form .login-btn`).
-2. Mutual peer Curve25519 + room-password handshake completion (observable via `#member-list .member-name` in both tabs) and encrypted public messaging (`.input-message-input`, `.send-message-btn`).
+2. Mutual peer Post-Quantum Hybrid (`X25519 + ML-KEM-768 · AES-256-GCM`) handshake completion (observable via `#member-list .member-name` and `data-safety-number` in both tabs), strict Safety Number parity (`aliceSeesBob === bobSeesAlice`), `.member-verify-btn` -> `.safety-number-modal` open/close without toggling private mode, and encrypted public messaging (`.input-message-input`, `.send-message-btn`).
 3. Small file (~2 KB random binary) upload via `.chat-attach-btn` -> `#file-upload-input` (`DOM.setFileInputFiles`) -> `.file-upload-send-btn`, encrypted relay, Bob's `.file-download-btn` click, `fflate` blob-worker decompression, real browser file download to disk, and Node SHA-256 byte-for-byte match.
 4. Multi-volume file (~350 KB incompressible random binary, spanning 4 x 96 KB volumes) upload, chunked relay within the 512 KB Worker frame cap, Bob's download click, decompression, and SHA-256 byte-for-byte match.
 5. Zero app `securitypolicyviolation` / CSP console errors and zero uncaught runtime exceptions across both tabs.
@@ -107,7 +107,7 @@ For feature-specific user journeys beyond the core automated run, follow the use
 
 Pass `--evidence-dir <dir>` to persist objective verification artifacts that survive cleanup:
 
-- `<dir>/report.json`: structured results covering `doctor` (HTTP status, `/api/health`, CSP directives, security headers, PID ownership), `checks.joinAndTextMessage`, `checks.smallFileTransfer` (byte count, volume count, exact SHA-256), `checks.multiVolumeFileTransfer` (byte count, volume count, exact SHA-256), `checks.cspViolations`, `checks.runtimeExceptions`, and `cleanup` status.
+- `<dir>/report.json`: structured results covering `doctor` (HTTP status, `/api/health`, CSP directives, security headers, PID ownership), `checks.joinAndTextMessage`, `checks.pqSafetyNumberParity` (strictly matched 8-group PQ Safety Number), `checks.smallFileTransfer` (byte count, volume count, exact SHA-256), `checks.multiVolumeFileTransfer` (byte count, volume count, exact SHA-256), `checks.cspViolations`, `checks.runtimeExceptions`, and `cleanup` status.
 - `<dir>/alice.png`: full-window (1280x900) PNG screenshot of Alice's Chrome tab.
 - `<dir>/bob.png`: full-window (1280x900) PNG screenshot of Bob's Chrome tab.
 
@@ -141,5 +141,5 @@ ls -la /tmp/verify-nodecrypt-proof
 | Helper | Purpose | Example |
 | --- | --- | --- |
 | `.agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs` | Full Launch -> Doctor -> Drive -> Evidence -> Cleanup CDP harness (also supports `--doctor-only` and `--url`) | `node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs --evidence-dir /tmp/verify-nodecrypt-proof` |
-| `scripts/check-worker-contract.mjs` (`npm run verify:contract`) | Static contract gate enforcing Workerd entrypoint exports (Gate A), CSP `worker-src blob:` vs `fflate` (Gate B), and chunk size vs WS frame cap (Gate C) | `npm run verify:contract` |
+| `scripts/check-worker-contract.mjs` (`npm run verify:contract`) | Static contract gate enforcing Workerd entrypoint exports (Gate A), CSP `worker-src blob:` vs `fflate` (Gate B), chunk size vs WS frame cap (Gate C), and Post-Quantum Hybrid E2EE / deprecated crypto ban (Gate D) | `npm run verify:contract` |
 | `npm test` (`vitest run`) | Unit tests for Worker DO/origin/CSP, client multi-peer frame batching, room bounds, and utilities | `npm test` |

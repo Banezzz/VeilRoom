@@ -344,6 +344,92 @@ describe('multi-room file reception, roomId cleanup, and connection lifecycle', 
 		);
 	});
 
+	it('preserves safetyNumber, cipherSuite, and selfId across handleClientSecured and handleClientList', () => {
+		roomModule.joinRoom('alice', 'room-pq', 'pw');
+		const rd = roomModule.roomsData[0];
+		const client = createdClients[0];
+		const safetyNumber = '4F8A 9C21 B7E0 3D56 81A4 2E09 F5B3 6C1D';
+		const cipherSuite = 'X25519 + ML-KEM-768 · AES-256-GCM';
+
+		client.callbacks.onClientSecured({
+			clientId: 'peer-bob',
+			username: 'Bob',
+			safetyNumber,
+			cipherSuite
+		});
+
+		expect(rd.userMap['peer-bob']).toMatchObject({
+			clientId: 'peer-bob',
+			username: 'Bob',
+			safetyNumber,
+			cipherSuite
+		});
+		expect(rd.userList[0]).toMatchObject({
+			clientId: 'peer-bob',
+			username: 'Bob',
+			safetyNumber,
+			cipherSuite
+		});
+
+		// Subsequent client list with selfId preserves PQ metadata even if list item omits it
+		client.callbacks.onClientList([{ clientId: 'peer-bob', username: 'Bob' }], 'self-alice');
+		expect(rd.myId).toBe('self-alice');
+		expect(rd.userMap['peer-bob']).toMatchObject({
+			clientId: 'peer-bob',
+			username: 'Bob',
+			safetyNumber,
+			cipherSuite
+		});
+		expect(rd.userList[0]).toMatchObject({
+			clientId: 'peer-bob',
+			username: 'Bob',
+			safetyNumber,
+			cipherSuite
+		});
+
+		// Explicit updated values in handleClientList also populate userMap/userList
+		const carolSafety = 'A1B2 C3D4 E5F6 0718 293A 4B5C 6D7E 8F90';
+		client.callbacks.onClientList(
+			[
+				{ clientId: 'peer-bob', username: 'Bob', safetyNumber, cipherSuite },
+				{ clientId: 'peer-carol', username: 'Carol', safetyNumber: carolSafety, cipherSuite }
+			],
+			'self-alice'
+		);
+		expect(rd.userMap['peer-carol']).toMatchObject({
+			clientId: 'peer-carol',
+			username: 'Carol',
+			safetyNumber: carolSafety,
+			cipherSuite
+		});
+	});
+
+	it('routes util.message.js private/public sends through isPeerSecured and sendPrivateMessage', async () => {
+		const { sendEncryptedMessage, isPrivateChatAvailable } = await import('../../client/js/util.message.js');
+		const rd = roomModule.getNewRoomData();
+		rd.privateChatTargetId = 'peer-bob';
+		rd.privateChatTargetName = 'Bob';
+		rd.chat = {
+			isPeerSecured: vi.fn((id) => id === 'peer-bob'),
+			sendPrivateMessage: vi.fn(() => true),
+			sendChannelMessage: vi.fn(() => true)
+		};
+
+		expect(isPrivateChatAvailable(rd)).toBe(true);
+		expect(sendEncryptedMessage(rd, 'text', 'secret hi', { isPrivate: true })).toEqual({ success: true });
+		expect(rd.chat.sendPrivateMessage).toHaveBeenCalledWith('peer-bob', 'text_private', 'secret hi');
+
+		expect(sendEncryptedMessage(rd, 'text', 'public hi', { isPrivate: false })).toEqual({ success: true });
+		expect(rd.chat.sendChannelMessage).toHaveBeenCalledWith('text', 'public hi');
+
+		rd.chat.isPeerSecured = vi.fn(() => false);
+		expect(isPrivateChatAvailable(rd)).toBe(false);
+		expect(sendEncryptedMessage(rd, 'text', 'blocked', { isPrivate: true })).toMatchObject({
+			success: false,
+			error: 'user_not_connected'
+		});
+	});
+
 	it('defines every i18n key referenced by room.js in both en and zh dictionaries', async () => {
 		const fs = await import('node:fs');
 		const path = await import('node:path');

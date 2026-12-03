@@ -729,6 +729,8 @@ async function dismissWelcomeAndJoin(page, { userName, roomName, password, timeo
 	);
 }
 
+const SAFETY_NUMBER_REGEX = /^[0-9A-F]{4}( [0-9A-F]{4}){7}$/;
+
 async function waitForPeerJoined(page, peerName, timeoutMs) {
 	await page.waitFor(
 		`Array.from(document.querySelectorAll('#member-list .member-name')).some(el => el.textContent.includes(${JSON.stringify(
@@ -736,6 +738,27 @@ async function waitForPeerJoined(page, peerName, timeoutMs) {
 		)}))`,
 		timeoutMs,
 		`peer "${peerName}" secured in #member-list`
+	);
+}
+
+async function waitForPeerSafetyNumber(page, peerName, timeoutMs) {
+	await page.waitFor(
+		`(() => {
+			const rows = Array.from(document.querySelectorAll('#member-list .member:not(.me)'));
+			const row = rows.find(r => r.querySelector('.member-name')?.textContent.includes(${JSON.stringify(peerName)}));
+			return Boolean(row && (row.getAttribute('data-safety-number') || '').trim());
+		})()`,
+		timeoutMs,
+		`peer "${peerName}" data-safety-number in #member-list`
+	);
+
+	return page.eval(
+		`(() => {
+			const rows = Array.from(document.querySelectorAll('#member-list .member:not(.me)'));
+			const row = rows.find(r => r.querySelector('.member-name')?.textContent.includes(${JSON.stringify(peerName)}));
+			return row ? (row.getAttribute('data-safety-number') || '').trim() : '';
+		})()`,
+		{ userGesture: false }
 	);
 }
 
@@ -928,6 +951,7 @@ async function main() {
 		doctor: null,
 		checks: {
 			joinAndTextMessage: null,
+			pqSafetyNumberParity: null,
 			smallFileTransfer: null,
 			multiVolumeFileTransfer: null,
 			cspViolations: [],
@@ -1020,6 +1044,78 @@ async function main() {
 			waitForPeerJoined(alice, bobName, opts.timeoutMs),
 			waitForPeerJoined(bob, aliceName, opts.timeoutMs)
 		]);
+
+		// Verify PQ Hybrid Safety Number format, parity, and verification modal UX
+		const [aliceSeesBob, bobSeesAlice] = await Promise.all([
+			waitForPeerSafetyNumber(alice, bobName, opts.timeoutMs),
+			waitForPeerSafetyNumber(bob, aliceName, opts.timeoutMs)
+		]);
+
+		if (!SAFETY_NUMBER_REGEX.test(aliceSeesBob)) {
+			throw new Error(
+				`Alice's Safety Number for ${bobName} has invalid format: ${JSON.stringify(aliceSeesBob)} (expected 8x4 uppercase hex groups)`
+			);
+		}
+		if (!SAFETY_NUMBER_REGEX.test(bobSeesAlice)) {
+			throw new Error(
+				`Bob's Safety Number for ${aliceName} has invalid format: ${JSON.stringify(bobSeesAlice)} (expected 8x4 uppercase hex groups)`
+			);
+		}
+		if (aliceSeesBob !== bobSeesAlice) {
+			throw new Error(
+				`PQ Safety Number parity mismatch: Alice sees ${JSON.stringify(aliceSeesBob)} for ${bobName}, while Bob sees ${JSON.stringify(bobSeesAlice)} for ${aliceName}`
+			);
+		}
+
+		// Click Alice's verify shield button for Bob -> opens .safety-number-modal without toggling private chat
+		await alice.eval(`((peerName) => {
+			const rows = Array.from(document.querySelectorAll('#member-list .member:not(.me)'));
+			const row = rows.find(r => r.querySelector('.member-name')?.textContent.includes(peerName));
+			const btn = row?.querySelector('.member-verify-btn');
+			if (!btn) throw new Error('Missing .member-verify-btn for ' + peerName);
+			btn.click();
+		})(${JSON.stringify(bobName)})`);
+
+		await alice.waitFor(
+			`Boolean(document.querySelector('.safety-number-modal[role="dialog"] .safety-number-grid'))`,
+			opts.timeoutMs,
+			'Alice Safety Number verification modal open'
+		);
+
+		const modalCheck = await alice.eval(`(() => {
+			const modal = document.querySelector('.safety-number-modal');
+			const grid = modal?.querySelector('.safety-number-grid');
+			const groups = Array.from(modal?.querySelectorAll('.safety-number-group') || []).map(el => el.textContent.trim());
+			const privateModeActive = Boolean(document.querySelector('.chat-input-area.private-mode'));
+			return {
+				dataSafetyNumber: grid?.getAttribute('data-safety-number') || '',
+				joinedGroups: groups.join(' '),
+				groupCount: groups.length,
+				privateModeActive
+			};
+		})()`, { userGesture: false });
+
+		if (modalCheck.privateModeActive) {
+			throw new Error('Clicking .member-verify-btn unexpectedly activated private chat mode');
+		}
+		if (modalCheck.groupCount !== 8 || modalCheck.joinedGroups !== aliceSeesBob || modalCheck.dataSafetyNumber !== aliceSeesBob) {
+			throw new Error(
+				`Safety Number modal mismatch: expected ${JSON.stringify(aliceSeesBob)}, got ${JSON.stringify(modalCheck)}`
+			);
+		}
+
+		await alice.eval(`document.querySelector('.safety-number-modal .safety-number-close')?.click()`);
+		await alice.waitFor(
+			`!document.querySelector('.safety-number-modal')`,
+			opts.timeoutMs,
+			'Alice Safety Number verification modal close'
+		);
+
+		report.checks.pqSafetyNumberParity = {
+			passed: true,
+			safetyNumber: aliceSeesBob
+		};
+		console.log(`  [PASS] PQ Safety Number parity & verification modal verified (${aliceSeesBob})`);
 
 		const testMessage = `Encrypted hello from Alice (${runId})`;
 		await alice.eval(`((msg) => {

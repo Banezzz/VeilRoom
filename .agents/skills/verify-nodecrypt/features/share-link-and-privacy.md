@@ -7,7 +7,8 @@ Share links and privacy controls let users generate AES-GCM encrypted room invit
 - `share-link-generate`: Selecting `Share` from the room header menu encrypts room name and password with AES-GCM into the URL fragment (`#r=...&p=...`, never sent to HTTP servers/logs) and copies the invite URL.
 - `share-link-autofill`: Opening a `#r=...&p=...` (or legacy `?r=...&p=...`) link decrypts credentials into `#roomName` and `#password`, marks both fields `readOnly`, and strips both hash and query params via `window.history.replaceState`.
 - `share-link-legacy-warning`: Opening an older plaintext `?node=...&pwd=...` link still populates and locks the fields (yellow tint) while displaying a legacy security warning.
-- `security-architecture-modal`: Clicking `Security` in the sidebar opens an accessible dialog explaining zero-knowledge relay, memory-only storage, and forward secrecy.
+- `pq-safety-number-modal`: Clicking a peer's verify shield button (`.member-verify-btn`) in `#member-list` opens `.safety-number-modal` (`role="dialog"`) without toggling private chat, showing the cipher suite (`X25519 + ML-KEM-768 · AES-256-GCM`), full 8-group 2x4 monospace Safety Number, out-of-band MITM verification guidance, and a one-click Copy Fingerprint button.
+- `security-architecture-modal`: Clicking `Security` in the sidebar opens an accessible dialog explaining the two-layer separation: Post-Quantum Hybrid Peer-to-Peer E2EE (`X25519 + ML-KEM-768 (FIPS 203)`, `PBKDF2-SHA256` 210k, `HKDF-SHA256`, `AES-256-GCM` AEAD with directional anti-replay counters, Safety Number verification) and the zero-knowledge Relay Signaling Layer (`TLS 1.3 + RSA-2048 / ECDH P-384 / AES-256-CBC`), plus memory-only storage and ephemeral forward secrecy.
 - `http-csp-and-headers`: Every Worker asset and `/api/*` response carries strict `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, and `Strict-Transport-Security`.
 - `ws-origin-guard`: Cross-origin or HTTPS->HTTP downgraded WebSocket upgrade requests are rejected with HTTP `403`.
 - `privacy-deterrents`: Print protection (`beforeprint`/`afterprint`), chat image drag prevention, and `#security-overlay` on `visibilitychange` while `.bubble.private-message` is visible remain active by default; keyboard shortcut interception (`PrintScreen`, `Ctrl/Cmd+P`) is opt-in (`{ interceptShortcuts: true }`) so `F12` and OS shortcuts are not hijacked by default.
@@ -16,6 +17,7 @@ Share links and privacy controls let users generate AES-GCM encrypted room invit
 
 - Inside a joined room, click the header three-dot menu (`#more-btn`) and select `Share` (`.more-menu-item[data-action="share"]`).
 - Open the copied `#r=...&p=...` URL in a new browser tab or fresh profile to land on the pre-filled, locked `#login-form`.
+- Click any peer's verify shield button (`.member-verify-btn`) inside `#member-list` to open `.safety-number-modal` (close via `.safety-number-close`, backdrop `.safety-number-bg`, or `Escape`), compare the 8-group Safety Number out-of-band, or click `.safety-number-copy-btn` to copy it.
 - Click `Security` (`#sidebar-security-btn`) in the left sidebar to open `.security-info-modal` (close via `.security-info-close`, backdrop click, or `Escape`).
 - Inspect HTTP response headers on `/` and `/api/health`, or send a WebSocket upgrade request with an untrusted `Origin` header.
 
@@ -31,7 +33,11 @@ Preconditions:
   1. `window.location.hash` and `window.location.search` are both `""` (scrubbed by `history.replaceState`).
   2. `#roomName` and `#password` are populated and have `readOnly === true`.
   3. Entering only `#userName` and submitting `#login-form .login-btn` joins Alice's exact room and establishes peer keys.
-- **Open Security Architecture modal.** Click `#sidebar-security-btn`. Confirm `.security-info-modal[role="dialog"]` appears with `#security-modal-title`, then press `Escape` and confirm the modal closes and unmounts.
+- **Verify PQ Safety Number parity & verification modal.** After Alice and Bob join the same room (or during `verify-e2e.mjs`), confirm both peers' `#member-list .member:not(.me)` rows expose `data-safety-number` matching `/^[0-9A-F]{4}( [0-9A-F]{4}){7}$/` and strictly equal (`aliceSeesBob === bobSeesAlice`; `checks.pqSafetyNumberParity.passed === true` in `report.json`). Click `.member-verify-btn` on Bob's row in Alice's tab and confirm:
+  1. `.chat-input-area.private-mode` is NOT activated (`e.stopPropagation()`).
+  2. `.safety-number-modal[role="dialog"][aria-modal="true"]` renders the `X25519 + ML-KEM-768 · AES-256-GCM` cipher suite badge and all 8 monospace `.safety-number-group` cells matching `data-safety-number`.
+  3. Clicking `.safety-number-copy-btn` copies the full Safety Number, and pressing `Escape` (or clicking `.safety-number-close` / `.safety-number-bg`) cleanly closes and unmounts `.safety-number-modal`.
+- **Open Security Architecture modal.** Click `#sidebar-security-btn`. Confirm `.security-info-modal[role="dialog"]` appears with `#security-modal-title` documenting both Peer-to-Peer PQ Hybrid E2EE (`X25519 + ML-KEM-768 (FIPS 203)`, `PBKDF2-SHA256`, `HKDF-SHA256`, `AES-256-GCM`) and the Relay Signaling Layer (`RSA-2048 / ECDH P-384 / AES-256-CBC`), then press `Escape` and confirm the modal closes and unmounts.
 - **Verify cross-origin WebSocket rejection.** Run a curl/fetch probe against `<url>/` with headers `Upgrade: websocket`, `Connection: Upgrade`, and `Origin: https://evil.example` (or confirm via `npm test` `tests/unit/worker.test.js`). Confirm HTTP `403` (`Forbidden WebSocket Origin`).
 - **Proof.** Save Doctor JSON output, share-link URL redaction check, and modal/join screenshots in `--evidence-dir`.
 

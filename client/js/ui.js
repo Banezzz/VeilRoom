@@ -37,6 +37,15 @@ let mobileGlobalListenersBound = false;
 let moreMenuGlobalListenerBound = false;
 let moreMenuAnimating = false;
 
+const DEFAULT_CIPHER_SUITE = 'X25519 + ML-KEM-768 · AES-256-GCM';
+
+// Extract first two groups of an 8-group Safety Number for compact member-list preview
+// 提取 8 组安全码的前两组，用于成员列表中的紧凑指纹预览
+function formatShortFingerprint(safetyNumber) {
+	const groups = String(safetyNumber || '').trim().split(/\s+/).filter(Boolean);
+	return groups.slice(0, 2).join(' ');
+}
+
 // Normalize connection state and get localized display info
 // 规范化连接状态并获取本地化显示信息
 function getConnectionStatusInfo(state) {
@@ -379,19 +388,58 @@ export function createUserItem(user, isMe) {
 	const rd = roomsData[activeRoomIndex];
 	const isPrivateTarget = rd && user.clientId === rd.privateChatTargetId;
 	div.className = 'member' + (isMe ? ' me' : '') + (isPrivateTarget ? ' private-chat-active' : '');
+	div.dataset.clientId = String(user.clientId || '');
+
 	const rawName = user.userName || user.username || user.name || '';
 	const safeUserName = escapeHTML(rawName);
-	div.innerHTML = `<span class="avatar"></span><div class="member-info"><div class="member-name">${safeUserName}${isMe?t('ui.me', ' (me)'):''}</div></div>`;
+	const rawSafetyNumber = !isMe
+		? (user.safetyNumber || rd?.chat?.getPeerSafetyNumber?.(user.clientId) || '')
+		: '';
+	const safetyNumber = typeof rawSafetyNumber === 'string' ? rawSafetyNumber.trim() : '';
+	const cipherSuite = (typeof user.cipherSuite === 'string' && user.cipherSuite.trim())
+		? user.cipherSuite.trim()
+		: t('security.default_cipher_suite', DEFAULT_CIPHER_SUITE);
+
+	let fingerprintHtml = '';
+	let verifyBtnHtml = '';
+	if (!isMe && safetyNumber) {
+		div.dataset.safetyNumber = safetyNumber;
+		const safeSafetyNumber = escapeHTML(safetyNumber);
+		const safeShortFp = escapeHTML(formatShortFingerprint(safetyNumber));
+		const safePqBadge = escapeHTML(t('security.pq_badge', 'PQ'));
+		const safeVerifyTitle = escapeHTML(t('security.verify_safety_number', 'Verify Safety Number'));
+		const safeVerifyAriaLabel = escapeHTML(
+			t('security.verify_peer_label', 'Verify Safety Number for {name}').replace(
+				'{name}',
+				rawName || t('ui.anonymous', 'Anonymous')
+			)
+		);
+		fingerprintHtml = `<div class="member-fingerprint" title="${safeVerifyTitle}"><span class="member-pq-badge">${safePqBadge}</span> · ${safeShortFp}</div>`;
+		verifyBtnHtml = `<button type="button" class="member-verify-btn" aria-label="${safeVerifyAriaLabel}" title="${safeVerifyTitle}" data-safety-number="${safeSafetyNumber}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg></button>`;
+	}
+
+	div.innerHTML = `<span class="avatar"></span><div class="member-info"><div class="member-name">${safeUserName}${isMe ? t('ui.me', ' (me)') : ''}</div>${fingerprintHtml}</div>${verifyBtnHtml}`;
 	const avatarEl = div.querySelector('.avatar');
 	if (avatarEl) {
 		const svg = createAvatarSVG(rawName);
 		const cleanSvg = svg.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
-		avatarEl.innerHTML = cleanSvg
+		avatarEl.innerHTML = cleanSvg;
 	}
 	if (!isMe) {
-		div.onclick = () => togglePrivateChat(user.clientId, safeUserName)
+		const verifyBtn = div.querySelector('.member-verify-btn');
+		if (verifyBtn) {
+			verifyBtn.addEventListener('click', (e) => {
+				e.stopPropagation();
+				showSafetyNumberModal({
+					userName: rawName,
+					safetyNumber,
+					cipherSuite
+				});
+			});
+		}
+		div.onclick = () => togglePrivateChat(user.clientId, safeUserName);
 	}
-	return div
+	return div;
 }
 
 // Open the current 'more' menu
@@ -954,11 +1002,142 @@ export function initFlipCard() {
 	});
 }
 
+// Show peer Safety Number verification modal
+// 显示对端安全码验证模态框
+export function showSafetyNumberModal({ userName = '', safetyNumber = '', cipherSuite = '' } = {}) {
+	// Clean up existing modal and its document listeners if present
+	const existing = document.querySelector('.safety-number-modal');
+	if (existing) {
+		existing._cleanup?.();
+		existing.remove();
+	}
+
+	const normalizedSafetyNumber = typeof safetyNumber === 'string' ? safetyNumber.trim() : '';
+	const peerName = (typeof userName === 'string' && userName.trim())
+		? userName.trim()
+		: t('ui.anonymous', 'Anonymous');
+	const suite = (typeof cipherSuite === 'string' && cipherSuite.trim())
+		? cipherSuite.trim()
+		: t('security.default_cipher_suite', DEFAULT_CIPHER_SUITE);
+
+	const safePeerName = escapeHTML(peerName);
+	const safeSafetyNumber = escapeHTML(normalizedSafetyNumber);
+	const safeSuite = escapeHTML(suite);
+	const safeTitle = escapeHTML(t('security.safety_number_title', 'Safety Number'));
+	const safePeerLabel = escapeHTML(t('security.safety_number_peer', 'Peer'));
+	const safeCipherLabel = escapeHTML(t('security.cipher_suite_label', 'Cipher Suite'));
+	const safePqBadge = escapeHTML(t('security.pq_badge', 'PQ'));
+	const safeCloseLabel = escapeHTML(t('security.close', 'Close'));
+	const safeCopyLabel = escapeHTML(t('security.copy_fingerprint', 'Copy Fingerprint'));
+	const safeInstructions = escapeHTML(
+		t(
+			'security.safety_number_desc',
+			'Compare all 8 groups below with {name} out-of-band (voice call, in person, or a separate trusted channel). An exact match confirms your post-quantum hybrid session has not been intercepted by an active MITM attack.'
+		).replace('{name}', peerName)
+	);
+
+	const groups = normalizedSafetyNumber.split(/\s+/).filter(Boolean);
+	const groupsHtml = groups
+		.map((group) => `<span class="safety-number-group">${escapeHTML(group)}</span>`)
+		.join('');
+
+	const modal = document.createElement('div');
+	modal.className = 'safety-number-modal';
+	modal.setAttribute('role', 'dialog');
+	modal.setAttribute('aria-modal', 'true');
+	modal.setAttribute('aria-labelledby', 'safety-number-modal-title');
+
+	modal.innerHTML = `
+		<div class="safety-number-bg"></div>
+		<div class="safety-number-card">
+			<button type="button" class="safety-number-close" aria-label="${safeCloseLabel}">&times;</button>
+			<h3 id="safety-number-modal-title" class="safety-number-title">
+				<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+				<span>${safeTitle}</span>
+			</h3>
+			<div class="safety-number-meta">
+				<div class="safety-number-peer">
+					<span class="safety-number-meta-label">${safePeerLabel}</span>
+					<strong class="safety-number-peer-name">${safePeerName}</strong>
+				</div>
+				<div class="safety-number-cipher" aria-label="${safeCipherLabel}" data-cipher-suite="${safeSuite}">
+					<span class="safety-number-pq-pill">${safePqBadge}</span>
+					<span>${safeSuite}</span>
+				</div>
+			</div>
+			<div class="safety-number-grid" data-safety-number="${safeSafetyNumber}" aria-label="${safeTitle}">
+				${groupsHtml}
+			</div>
+			<p class="safety-number-instructions">${safeInstructions}</p>
+			<div class="safety-number-actions">
+				<button type="button" class="safety-number-copy-btn">${safeCopyLabel}</button>
+			</div>
+		</div>
+	`;
+
+	let isClosing = false;
+	let closeTimer = null;
+
+	const handleEsc = (e) => {
+		if (e.key === 'Escape') closeModal();
+	};
+
+	const cleanup = () => {
+		document.removeEventListener('keydown', handleEsc);
+		if (closeTimer !== null) {
+			clearTimeout(closeTimer);
+			closeTimer = null;
+		}
+	};
+
+	const closeModal = () => {
+		if (isClosing) return;
+		isClosing = true;
+		cleanup();
+		modal.classList.add('closing');
+		closeTimer = setTimeout(() => {
+			closeTimer = null;
+			modal.remove();
+		}, 300);
+	};
+
+	modal._cleanup = cleanup;
+	document.addEventListener('keydown', handleEsc);
+
+	const bgEl = modal.querySelector('.safety-number-bg');
+	const closeBtn = modal.querySelector('.safety-number-close');
+	const copyBtn = modal.querySelector('.safety-number-copy-btn');
+
+	bgEl?.addEventListener('click', closeModal);
+	closeBtn?.addEventListener('click', closeModal);
+	copyBtn?.addEventListener('click', () => {
+		copyToClipboard(
+			normalizedSafetyNumber,
+			t('security.fingerprint_copied', 'Safety Number copied to clipboard!'),
+			t('security.copy_fingerprint_failed', 'Copy failed, safety number:')
+		);
+	});
+
+	document.body.appendChild(modal);
+	if (typeof requestAnimationFrame === 'function') {
+		requestAnimationFrame(() => modal.classList.add('show'));
+	} else {
+		modal.classList.add('show');
+	}
+
+	closeBtn?.focus();
+	return modal;
+}
+
 // 显示安全信息模态框
 // Show security info modal
 export function showSecurityInfoModal() {
-	// Remove existing modal if present
-	document.querySelector('.security-info-modal')?.remove();
+	// Remove existing modal and its document listeners if present
+	const existing = document.querySelector('.security-info-modal');
+	if (existing) {
+		existing._cleanup?.();
+		existing.remove();
+	}
 
 	const modal = document.createElement('div');
 	modal.className = 'security-info-modal';
@@ -969,48 +1148,87 @@ export function showSecurityInfoModal() {
 	modal.innerHTML = `
 		<div class="security-info-bg"></div>
 		<div class="security-info-card">
-			<button class="security-info-close" aria-label="Close">&times;</button>
-			<h3 id="security-modal-title">🛡️ ${t('security.framework_title', 'Security Architecture')}</h3>
-			<p>${t('security.framework_intro', 'NodeCrypt uses a 3-layer encryption system where the server acts purely as an encrypted data relay:')}</p>
+			<button type="button" class="security-info-close" aria-label="${escapeHTML(t('security.close', 'Close'))}">&times;</button>
+			<h3 id="security-modal-title">🛡️ ${escapeHTML(t('security.framework_title', 'Security Architecture'))}</h3>
+			<p>${escapeHTML(t('security.framework_intro', 'NodeCrypt separates Post-Quantum Hybrid peer-to-peer E2EE from the zero-knowledge relay signaling layer:'))}</p>
+			<div class="security-architecture-layers">
+				<div class="security-layer-card">
+					<div class="security-layer-header">
+						<span class="security-layer-tag security-layer-tag-pq">${escapeHTML(t('security.p2p_layer_badge', 'PQ E2EE'))}</span>
+						<strong>${escapeHTML(t('security.p2p_layer_title', 'Peer-to-Peer E2EE (Post-Quantum Hybrid)'))}</strong>
+					</div>
+					<small>${escapeHTML(t('security.p2p_layer_desc', 'X25519 + ML-KEM-768 (FIPS 203) hybrid key exchange, PBKDF2-SHA256 (210k) room password KDF, HKDF-SHA256 transcript-bound key schedule, AES-256-GCM AEAD with directional anti-replay counters, and Safety Number verification.'))}</small>
+				</div>
+				<div class="security-layer-card">
+					<div class="security-layer-header">
+						<span class="security-layer-tag security-layer-tag-relay">${escapeHTML(t('security.relay_layer_badge', 'RELAY'))}</span>
+						<strong>${escapeHTML(t('security.relay_layer_title', 'Relay Signaling Layer'))}</strong>
+					</div>
+					<small>${escapeHTML(t('security.relay_layer_desc', 'TLS 1.3 + RSA-2048 / ECDH P-384 / AES-256-CBC carries routing metadata and E2EE ciphertexts only; the server remains zero-knowledge.'))}</small>
+				</div>
+			</div>
 			<div class="security-highlights">
 				<div class="security-highlight">
-					<span>🔒 ${t('security.zero_knowledge', 'Zero Knowledge')}</span>
-					<small>${t('security.zero_knowledge_desc', 'Server never sees plaintext messages')}</small>
+					<span>🔒 ${escapeHTML(t('security.zero_knowledge', 'Zero Knowledge'))}</span>
+					<small>${escapeHTML(t('security.zero_knowledge_desc', 'Server only relays routing metadata and E2EE ciphertexts — never plaintext or peer session keys'))}</small>
 				</div>
 				<div class="security-highlight">
-					<span>💾 ${t('security.no_storage', 'No Storage')}</span>
-					<small>${t('security.no_storage_desc', 'Messages exist only in memory, rooms disappear when empty')}</small>
+					<span>💾 ${escapeHTML(t('security.no_storage', 'No Storage'))}</span>
+					<small>${escapeHTML(t('security.no_storage_desc', 'Messages exist only in memory, rooms disappear when empty'))}</small>
 				</div>
 				<div class="security-highlight">
-					<span>🔐 ${t('security.forward_secrecy', 'Forward Secrecy')}</span>
-					<small>${t('security.forward_secrecy_desc', 'No message history - offline users cannot retrieve past messages')}</small>
+					<span>🔐 ${escapeHTML(t('security.forward_secrecy', 'Ephemeral Forward Secrecy'))}</span>
+					<small>${escapeHTML(t('security.forward_secrecy_desc', 'Fresh per-session hybrid keys and zero message history — offline users cannot retrieve past messages'))}</small>
 				</div>
 			</div>
 		</div>
 	`;
 
+	let isClosing = false;
+	let closeTimer = null;
+
 	// ESC listener (define before closeModal)
 	const handleEsc = (e) => {
 		if (e.key === 'Escape') closeModal();
 	};
-	document.addEventListener('keydown', handleEsc);
+
+	const cleanup = () => {
+		document.removeEventListener('keydown', handleEsc);
+		if (closeTimer !== null) {
+			clearTimeout(closeTimer);
+			closeTimer = null;
+		}
+	};
 
 	// Close function (unified cleanup for ESC listener)
 	const closeModal = () => {
-		document.removeEventListener('keydown', handleEsc);
+		if (isClosing) return;
+		isClosing = true;
+		cleanup();
 		modal.classList.add('closing');
-		setTimeout(() => modal.remove(), 300);
+		closeTimer = setTimeout(() => {
+			closeTimer = null;
+			modal.remove();
+		}, 300);
 	};
 
+	modal._cleanup = cleanup;
+	document.addEventListener('keydown', handleEsc);
+
 	// Event bindings
-	modal.querySelector('.security-info-bg').addEventListener('click', closeModal);
-	modal.querySelector('.security-info-close').addEventListener('click', closeModal);
+	modal.querySelector('.security-info-bg')?.addEventListener('click', closeModal);
+	modal.querySelector('.security-info-close')?.addEventListener('click', closeModal);
 
 	document.body.appendChild(modal);
-	requestAnimationFrame(() => modal.classList.add('show'));
+	if (typeof requestAnimationFrame === 'function') {
+		requestAnimationFrame(() => modal.classList.add('show'));
+	} else {
+		modal.classList.add('show');
+	}
 
 	// Focus management
-	modal.querySelector('.security-info-close').focus();
+	modal.querySelector('.security-info-close')?.focus();
+	return modal;
 }
 
 // 设置侧边栏安全按钮点击事件
