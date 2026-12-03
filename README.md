@@ -2,178 +2,160 @@
 
 🌐 **[English README](README_EN.md)**
 
-## 🚀 部署说明
+NodeCrypt (`v2.0.0`) 是一个零知识、无历史记录的**后量子混合端到端加密（PQ-E2EE）**实时聊天房间系统。所有密钥协商、房间密码派生与加解密都在浏览器本地完成；中继服务器（Cloudflare Workers + Durable Objects 或自托管 Node.js）仅盲转发加密密文与路由元数据，无法读取任何用户名、消息、图片或文件明文。
 
-### 方法一：一键部署到 Cloudflare Workers
+## 核心特性
 
-点击下方按钮即可一键部署到 Cloudflare Workers：
-[![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button?projectName=NodeCrypt)](https://deploy.workers.cloudflare.com/?url=https://github.com/shuaiplus/NodeCrypt)
+- **后量子混合端到端加密（v2.0.0）**：点对点通信采用 `X25519 + ML-KEM-768 (FIPS 203)` 混合密钥协商、`PBKDF2-SHA256`（210,000 次迭代）房间密码派生、`HKDF-SHA256` 转录绑定双向密钥调度、`AES-256-GCM` AEAD 防重放计数器加密，以及 **128-bit Safety Number**（8 组 4 位十六进制指纹）带外 MITM 核验。
+- **零存储与无历史记录**：无数据库、无持久化消息日志，房间仅驻留内存并在清空后销毁；新加入成员无法查看历史聊天记录。
+- **多房间与 1 对 1 私聊**：单会话可同时加入多个加密房间并显示未读角标；点击成员列表中的成员可切换加密 1 对 1 私聊，点击成员盾牌图标可打开 Safety Number 核验弹窗且不误触私聊。
+- **端到端加密文件传输**：支持单文件与多文件归档上传，使用 `fflate` 异步 Web Worker 压缩并按 **96 KB 分卷**切分（确保加密帧严格低于 **512 KB** WebSocket 帧上限），下载端解压并执行 **SHA-256** 校验，内置 **50 MB** 单次传输大小限制与发送背压控制。
+- **自适应图片粘贴**：支持直接粘贴图片（8 MB 输入限制），按中继帧预算（180 KB Data URL 目标）自适应缩放编码（WebP / JPEG），端到端加密发送并支持灯箱预览。
+- **加密分享链接（`#r=&p=`）**：点击房间菜单「分享」可将房间名称与密码以 AES-GCM 加密写入 URL Fragment（`#r=...&p=...`，不发送至 HTTP 服务器或访问日志）；打开链接后自动填充并锁定 `readOnly` 密码框（隐藏密码显隐按钮），同时通过 `history.replaceState` 抹除地址栏参数。
+- **一键随机安全房间与密码显隐切换**：登录页与加入房间弹窗支持密码显隐按钮；点击「随机生成安全房间」会自动生成 `room-xxxxxx` 房间名与 16 位强密码并自动切换为明文可见以便复制。
+- **实时连接状态与清空聊天与缓存**：房间顶栏实时展示连接状态（已连接 / 连接中 / 重连中 / 已断开），菜单提供一键「清空聊天与缓存」，立即清除当前房间内存消息与本地文件传输缓存。
+- **严格 CSP 与安全响应头**：Cloudflare Worker 统一注入严格 `Content-Security-Policy`（`script-src` 禁止 `'unsafe-inline'` 与 `blob:`，`worker-src 'self' blob:` 仅放行 `fflate` 异步 Worker）、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Permissions-Policy`、`Strict-Transport-Security`，并强制校验 WebSocket `Origin` 及 `DOMPurify` HTML 净化。
 
-- 构建命令：npm run build
-- 部署命令：npm run deploy
+## 安全架构（v2.0.0）
 
-> 注意：此方式会基于主仓库创建新项目，后续主仓库更新不会自动同步（项目已成型，很少更新，可以直接使用方法一）。
+NodeCrypt 严格分离**端到端内容加密层**与**零知识中继信令层**：
 
-### 方法二：自动同步 fork 并部署（推荐长期维护）
-1. 先 fork 本项目到你自己的 GitHub 账号。
-2. 打开 Cloudflare Workers 控制台，选择“从 GitHub 导入”，并选择你 fork 的仓库进行部署。
+### 1. 端到端加密层（Peer-to-Peer PQ-E2EE，`client/js/crypto.pq.js`）
 
-- 构建命令：npm run build
-- 部署命令：npm run deploy
+基于经审计的 `@noble/*` 纯 JavaScript 密码库实现，所有点对点内容均在此层加密：
 
-> 本项目已内置自动同步 workflow，fork 后无需任何操作，主仓库的更新会自动同步到你的 fork 仓库，Cloudflare 也会自动重新部署，无需手动维护。
+- **混合密钥协商**：每对在线成员基于中继分配的 `clientId` 确定 Initiator / Responder 角色，执行临时 `X25519`（RFC 7748）+ `ML-KEM-768`（FIPS 203）混合密钥协商，同时抵御经典攻击与「先截获、后量子解密（HNDL）」威胁。
+- **房间密码 KDF**：房间密码经 `PBKDF2-SHA256`（210,000 次迭代，结合房间哈希加盐）派生房间隔离密钥材料；服务器永不接触房间密码，密码不一致的成员在密码学上完全隔离。
+- **转录绑定密钥调度**：`HKDF-SHA256` 将 `(X25519 共享密钥 || ML-KEM-768 共享密钥 || PBKDF2 房间密钥)` 与长度前缀编码的完整握手转录（房间哈希、双方 ID、双方临时公钥与 KEM 密文）绑定，派生独立的双向密钥（`nc-v2-i2r` / `nc-v2-r2i`）与 **128-bit Safety Number**（`8 × 4` 位大写十六进制）。
+- **认证加密与防重放**：所有聊天文本、私聊、图片与文件分卷均使用 `AES-256-GCM` AEAD（NIST SP 800-38D）加密，结合随机前缀 + 64 位单调递增序列号构建 96-bit IV、绑定发送方/接收方/序列号 AAD，并按方向校验严格递增防重放计数器。
 
-### 方法三：Docker 一键部署（不稳定，不建议）
+### 2. 零知识中继信令层（Relay Signaling，`worker/index.js` / `server/server.js`）
 
-```bash
-docker run -d --name nodecrypt -p 80:80 ghcr.io/shuaiplus/nodecrypt
-```
+- 在生产环境 `TLS 1.3`（WSS）之上，由中继服务器提供临时 `RSA-2048` 身份签名（Cloudflare Durable Object 每 24 小时自动轮换）+ 客户端-服务器 `ECDH P-384` 密钥协商 + `AES-256-CBC` 信令封装。
+- 该层仅承载房间哈希、成员 `clientId` 列表及点对点 PQ-E2EE 不透明密文，服务器始终保持零知识盲转。
 
-！ 必须开启HTTPS，不然传输密钥会失败，导致无法进入房间。
-
-### 方法四：本地开发部署
-克隆项目并安装依赖后，使用 `npm run dev` 启动开发服务器。
-使用 `npm run deploy` 部署到 Cloudflare Workers。
-
-## 📝 项目简介
-
-NodeCrypt 是一个真正的端到端加密聊天系统，实现完全的零知识架构。整个系统设计确保服务器、网络中间人、甚至系统管理员都无法获取任何明文消息内容。所有加密和解密操作都在客户端本地进行，服务器仅作为加密数据的盲中继。
-
-### 系统架构
-- **前端**：ES6+ 模块化 JavaScript，无框架依赖
-- **后端**：Cloudflare Workers + Durable Objects
-- **通信**：WebSocket 实时双向通信
-- **构建**：Vite 现代化构建工具
-
-## 🔐 零知识架构设计
-
-### 核心原则
-- **服务器盲转**：服务器永远无法解密消息内容，仅负责加密数据中转
-- **无数据库存储**：系统不使用任何持久化存储，所有数据仅在内存中临时存在
-- **端到端加密**：消息从发送方到接收方全程加密，中间任何节点都无法解密
-- **前向安全性**：即使密钥泄露，也无法解密历史消息，因为根本就没有历史消息
-- **匿名通信**：用户无需注册真实身份，支持临时匿名聊天
-- **多样体验**：和批量发送图片和文件，可选择主题和语言。
-
-### 隐私保护机制
-
-- **实时成员提醒**：房间在线列表完全透明，内任何人加入或离开都会实时通知所有成员，
-- **无历史消息**：新加入的用户无法看到任何历史聊天记录
-- **私聊加密**：点击用户头像可发起端到端加密的私密对话，房间内其他成员完全无法看到私聊内容
-
-### 房间密码机制
-
-房间密码作为**密钥派生因子**参与端到端加密：`最终共享密钥 = ECDH_共享密钥 XOR SHA256(房间密码)`
-
-- **密码错误隔离**：不同密码的房间无法解密彼此的消息
-- **服务器盲区**：服务器永远无法获知房间密码
-
-### 三层安全体系
-
-#### 第一层：RSA-2048 服务器身份验证
-- 服务器启动时生成临时 RSA-2048 密钥对，每24小时自动轮换
-- 客户端连接时验证服务器公钥，防止中间人攻击
-- 私钥仅在服务器内存中存在，从不持久化存储
-
-#### 第二层：ECDH-P384 密钥协商
-- 每个客户端生成独立的椭圆曲线密钥对（P-384曲线）
-- 通过椭圆曲线 Diffie-Hellman 密钥交换协议建立共享密钥
-- 每个客户端与服务器之间拥有独立的加密通道
-
-#### 第三层：混合对称加密
-- **服务器通信**：使用 AES-256-CBC 加密客户端与服务器间的控制消息
-- **客户端通信**：使用 ChaCha20 加密客户端之间的实际聊天内容
-- 每条消息使用独立的初始化向量（IV）和随机数（Nonce）
-
-## 🔄 完整加密流程详解
+### 加密握手与消息流程
 
 ```mermaid
 sequenceDiagram
-    participant C as 客户端
-    participant S as 服务器
-    participant O as 其他客户端
+    participant A as 客户端 A (Initiator)
+    participant S as 零知识中继服务器
+    participant B as 客户端 B (Responder)
 
-    Note over C,S: 阶段1: 服务器身份验证 (RSA-2048)
-    C->>S: WebSocket连接
-    S->>C: RSA-2048公钥
-    
-    Note over C,S: 阶段2: 客户端-服务器密钥交换 (P-384 ECDH)
-    C->>S: P-384 ECDH公钥
-    S->>C: P-384公钥 + RSA签名
-    Note over C: 验证RSA签名并派生AES-256密钥
-    Note over S: 从P-384 ECDH派生AES-256密钥
-    
-    Note over C,S: 阶段3: 房间认证
-    C->>S: 加入请求 (房间哈希，AES-256加密)
-    Note over S: 将客户端添加到房间/频道
-    S->>C: 成员列表 (其他客户端ID，加密)
-      Note over C,O: 阶段4: 客户端间密钥交换 (Curve25519)
-    Note over C: 为每个成员生成Curve25519密钥对
-    C->>S: Curve25519公钥包 (AES-256加密)
-    S->>O: 转发客户端C的公钥
-    O->>S: 返回其他客户端的Curve25519公钥
-    S->>C: 转发其他客户端的公钥
-    
-    Note over C,O: 阶段5: 密码增强密钥派生
-    Note over C: 客户端密钥 = ECDH_Curve25519(自己私钥, 对方公钥) XOR SHA256(密码)
-    Note over O: 客户端密钥 = ECDH_Curve25519(自己私钥, 对方公钥) XOR SHA256(密码)
-    
-    Note over C,O: 阶段6: 身份验证
-    C->>S: 用户名 (用客户端密钥ChaCha20加密)
-    S->>O: 转发加密用户名
-    O->>S: 用户名 (用客户端密钥ChaCha20加密)
-    S->>C: 转发加密用户名
-    Note over C,O: 双方客户端现在验证彼此身份    Note over C,O: 阶段7: 安全消息传输 (双层加密)
-    Note over C: 1. ChaCha20加密(消息内容)<br/>2. AES-256加密(传输层包装)
-    C->>S: 双层加密消息
-    Note over S: 解密AES-256传输层<br/>提取ChaCha20加密数据<br/>无法解密消息内容
-    S->>O: 转发ChaCha20加密数据
-    Note over O: 解密AES-256传输层<br/>ChaCha20解密获得消息内容
+    Note over A,B: 信令层: TLS 1.3 + RSA-2048 / ECDH P-384 / AES-256-CBC
+    A->>S: WSS 连接 + ECDH P-384 握手 (验证 RSA-2048 签名)
+    S-->>A: 分配 clientId + 建立 AES-256-CBC 信令通道
+    B->>S: WSS 连接 + ECDH P-384 握手 (验证 RSA-2048 签名)
+    S-->>B: 分配 clientId + 建立 AES-256-CBC 信令通道
+
+    A->>S: 加入房间 (仅发送房间名 SHA-256 哈希)
+    B->>S: 加入房间 (仅发送房间名 SHA-256 哈希)
+    S-->>A: 加密成员 ID 列表 (含 selfId)
+    S-->>B: 加密成员 ID 列表 (含 selfId)
+
+    Note over A,B: PQ-E2EE 层: 各自通过 PBKDF2-SHA256 (210k) 派生房间密码密钥
+    Note over A: 确定性角色 (A.id < B.id): 生成临时 X25519 + ML-KEM-768 密钥对
+    A->>S: pq-init (X25519 公钥 + ML-KEM-768 公钥)
+    S-->>B: 盲转发 pq-init
+    Note over B: 执行 X25519 ECDH + ML-KEM-768 封装
+    B->>S: pq-resp (X25519 公钥 + ML-KEM-768 密文)
+    S-->>A: 盲转发 pq-resp
+
+    Note over A,B: HKDF-SHA256(混合共享密钥 + 房间密码密钥 + 握手转录)
+    Note over A,B: 派生双向 AES-256-GCM 密钥 + 128-bit Safety Number (8 × 4 Hex)
+    A->>S: AES-256-GCM 密文 (用户名 / 消息 / 图片 / 96 KB 文件分卷)
+    S-->>B: 盲转发 E2EE 密文 (服务器无法解密)
+    Note over B: 验证防重放计数器与 GCM 标签并解密
 ```
 
+### 技术栈
 
-## 🛠️ 技术实现
+| 组件 | 实现 |
+| --- | --- |
+| 端到端密码学 | `@noble/post-quantum` (`ML-KEM-768`)、`@noble/curves` (`X25519`)、`@noble/ciphers` (`AES-256-GCM`)、`@noble/hashes` (`HKDF-SHA256` / `PBKDF2-SHA256` / `SHA-256`) |
+| 浏览器原生加密 | Web Cryptography API（`RSA-2048`、`ECDH P-384`、`PBKDF2`、分享链接 `AES-GCM`） |
+| 中继信令层 | `aes-js`（`AES-256-CBC`）、`js-sha256` |
+| 前端与压缩安全 | 原生 ES6+、Vite、`fflate`（异步 Blob Worker）、`DOMPurify`、`@dicebear/core` |
+| 服务端运行时 | Cloudflare Workers + Durable Objects（主方案）或 Node.js `ws`（`server/server.js`） |
 
-- **Web Cryptography API**：浏览器原生加密实现，提供硬件加速
-- **elliptic.js**：椭圆曲线密码学库，实现 Curve25519 和 P-384
-- **aes-js**：纯 JavaScript AES 实现，支持多种模式
-- **js-chacha20**：ChaCha20 流加密算法的 JavaScript 实现
-- **js-sha256**：SHA-256 哈希算法实现
+## 部署方式
 
-## 🔬 安全验证
+### 方式一：Cloudflare Workers（推荐）
 
-### 加密过程验证
-用户可通过浏览器开发者工具观察完整的加密解密过程，验证消息在传输过程中确实处于加密状态。
+需要 Node.js 22+ 与 Cloudflare 账号：
 
-### 网络流量分析
-使用网络抓包工具可以验证所有 WebSocket 传输的数据都是不可读的加密内容。
+```bash
+git clone https://github.com/Banezzz/NodeCrypt.git
+cd NodeCrypt
+npm install
+npm run build
+npm run deploy
+```
 
-### 代码安全审计
-所有加密相关代码完全开源，使用标准密码学算法，欢迎安全研究者进行独立审计。
+> 说明：`wrangler.toml` 默认配置 `ASSETS` 静态资源与 `ChatRoom` Durable Object，并将 `workers_dev = false` 以配合自定义域名使用；如希望直接通过 `*.workers.dev` 访问，请在 `wrangler.toml` 中按需调整路由或启用 `workers_dev = true`。
 
-## ⚠️ 安全建议
+也可以通过 **Cloudflare Workers Builds（GitHub 集成）** 自动部署：
 
-- **使用强房间密码**：房间密码直接影响端到端加密强度，建议使用复杂密码
-- **密码保密性**：房间密码一旦泄露，该房间所有通信内容都可能被解密
-- **使用最新版本的现代浏览器**：确保密码学API的安全性和性能
+1. Fork 或直接连接 `Banezzz/NodeCrypt` 仓库到 Cloudflare Workers 控制台（Import from GitHub）。
+2. 设置构建命令为 `npm run build`，部署命令为 `npm run deploy`。
+3. 绑定自定义域名并开启 HTTPS（Cloudflare 默认提供 TLS 1.3）。
 
-## 🤝 安全贡献
+### 方式二：Docker 或自托管 Node.js（`server/server.js`）
 
-欢迎安全研究者报告漏洞和进行安全审计。严重安全问题将在24小时内修复。
+**Docker 构建与运行：**
 
-## 📄 开源协议
+```bash
+git clone https://github.com/Banezzz/NodeCrypt.git
+cd NodeCrypt
+docker build -t nodecrypt .
+docker run -d --name nodecrypt -p 8080:80 nodecrypt
+```
 
-本项目采用 ISC 开源协议。
+**独立 Node.js 中继服务器：**
 
-## ⚠️ 免责声明
+```bash
+npm install
+npm run build
+cd server && npm install && node server.js
+```
 
-本项目仅供学习和技术研究使用，不得用于任何违法犯罪活动。使用者应遵守所在国家和地区的相关法律法规。项目作者不承担因使用本软件而产生的任何法律责任。请在合法合规的前提下使用本项目。
+`server/server.js` 默认在 `127.0.0.1:8088` 监听 WebSocket 连接（已完整支持 v2.0.0 所需的 `clientId` 与成员 `selfId` 元数据）。请在前方配置 Nginx / Caddy 等反向代理：托管 `dist/` 静态文件并将 WebSocket 升级请求代理至 `127.0.0.1:8088`。
 
----
-## Star History
+> 注意：非 `localhost` 环境下，浏览器 Web Cryptography API 必须在 **HTTPS / WSS** 安全上下文中运行，自托管部署请务必配置有效 TLS 证书。
 
-[![Star History Chart](https://api.star-history.com/svg?repos=shuaiplus/NodeCrypt&type=Timeline)](https://www.star-history.com/#shuaiplus/NodeCrypt&Timeline)
+## 本地开发与验证
 
-**NodeCrypt** - 真正的端到端加密通信 🔐
+项目开发与验证脚本使用 Node.js 22+：
 
-*"在数字时代，加密是保护隐私的最后一道防线"*
+```bash
+# 安装依赖
+npm install
+
+# 构建前端并启动本地 Cloudflare Workers + Durable Objects 开发服务
+npm run build
+npm run dev
+
+# 单元测试（Vitest + happy-dom）
+npm test
+
+# 静态 Worker / Client 契约门禁（Workerd 导出安全、CSP blob worker、分卷帧上限、PQ 加密强制）
+npm run verify:contract
+
+# 真实双端无头 Chrome 端到端验证（Doctor/CSP、PQ Safety Number 校验、文本消息、2 KB & 350 KB 多卷文件 SHA-256 逐字节核对）
+npm run build && npm run verify:e2e -- --evidence-dir /tmp/verify-nodecrypt-proof
+
+# 代码静态检查
+npm run lint
+```
+
+## 安全建议
+
+- **使用强房间密码**：建议直接使用「随机生成安全房间」或足够复杂的房间密码，并通过可信渠道共享。
+- **核对 128-bit Safety Number**：对高敏感对话，点击成员列表中的盾牌图标并通过其他独立通道核对双方 8 组 Safety Number，防范主动中间人攻击。
+- **使用现代浏览器与 HTTPS**：确保原生 Web Cryptography API 与严格传输安全策略生效。
+
+## 致谢、协议与免责声明
+
+- 本仓库维护于 [`Banezzz/NodeCrypt`](https://github.com/Banezzz/NodeCrypt)，最初 Fork 自 [`@shuaiplus/NodeCrypt`](https://github.com/shuaiplus/NodeCrypt)。
+- 开源协议：**ISC License**。
+- 免责声明：本项目仅供学习、隐私通信与安全技术研究使用，请严格遵守所在国家与地区的法律法规。
