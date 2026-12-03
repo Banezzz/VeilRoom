@@ -542,4 +542,13 @@ describe('ChatRoom & Worker WebSocket security', () => {
 			globalThis.Response = origResponse;
 		}
 	});
+
+	it('keeps server/server.js relay metadata aligned with PQ v2 clientId and s: member fields', async () => {
+		const fs = await import('node:fs');
+		const path = await import('node:path');
+		const serverSrc = fs.readFileSync(path.resolve('server/server.js'), 'utf8');
+		expect(serverSrc).toMatch(/type:\s*'server-key'[\s\S]{0,120}clientId/);
+		const memberListMatches = serverSrc.match(/a:\s*'l'[\s\S]{0,200}s:\s*member/g) || [];
+		expect(memberListMatches.length).toBeGreaterThanOrEqual(2);
+	});
 });
