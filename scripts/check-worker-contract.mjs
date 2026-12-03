@@ -2,10 +2,11 @@
 /**
  * Static contract gates for NodeCrypt Cloudflare Worker & Client invariants.
  *
- * Enforces three recurring-regression invariants derived from PR #3 / PR #4:
+ * Enforces four recurring-regression invariants derived from PR #3 / PR #4 / PQ E2EE v2:
  *   Gate A: Workerd entrypoint export safety (worker/index.js named exports)
  *   Gate B: CSP worker-src blob: compatibility with fflate async workers
  *   Gate C: Client file volume chunk budget vs Worker WebSocket frame cap
+ *   Gate D: Post-Quantum Hybrid E2EE enforcement & deprecated crypto ban
  */
 
 import fs from 'node:fs';
@@ -216,6 +217,95 @@ function parseCspDirectives(cspHeader) {
 		directives.set(name, tokens.slice(1));
 	}
 	return directives;
+}
+
+const BANNED_CRYPTO_PACKAGES = ['elliptic', 'js-chacha20'];
+const REQUIRED_PQ_PACKAGES = [
+	'@noble/post-quantum',
+	'@noble/curves',
+	'@noble/ciphers',
+	'@noble/hashes'
+];
+const REQUIRED_CRYPTO_PQ_IMPORTS = [
+	{ symbol: 'ml_kem768', module: '@noble/post-quantum/ml-kem.js' },
+	{ symbol: 'x25519', module: '@noble/curves/ed25519.js' },
+	{ symbol: 'gcm', module: '@noble/ciphers/aes.js' },
+	{ symbol: 'hkdf', module: '@noble/hashes/hkdf.js' }
+];
+
+function escapeRegExp(str) {
+	return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function findBannedCryptoImports(clientJsDir, rootDir) {
+	const matches = [];
+	const files = collectJsFiles(clientJsDir);
+	const pkgPattern = BANNED_CRYPTO_PACKAGES.map(escapeRegExp).join('|');
+	const patterns = [
+		new RegExp(`\\b(?:import|export)\\b[^;'"\`]*\\bfrom\\s*['"](${pkgPattern})(?:\\/[^'"]*)?['"]`, 'g'),
+		new RegExp(`\\bimport\\s*['"](${pkgPattern})(?:\\/[^'"]*)?['"]`, 'g'),
+		new RegExp(`\\b(?:import|require)\\s*\\(\\s*['"](${pkgPattern})(?:\\/[^'"]*)?['"]\\s*\\)`, 'g')
+	];
+
+	for (const filePath of files) {
+		const raw = fs.readFileSync(filePath, 'utf8');
+		const stripped = stripJsComments(raw);
+		const found = new Set();
+		for (const re of patterns) {
+			re.lastIndex = 0;
+			let m;
+			while ((m = re.exec(stripped)) !== null) {
+				found.add(m[1]);
+			}
+		}
+		if (found.size > 0) {
+			matches.push({
+				file: path.relative(rootDir, filePath),
+				packages: Array.from(found).sort()
+			});
+		}
+	}
+
+	return matches;
+}
+
+function hasModuleSymbolImport(strippedSource, moduleSpecifier, symbol) {
+	const escapedMod = escapeRegExp(moduleSpecifier);
+	const namedImportRe = new RegExp(
+		`\\bimport\\s+(?:[A-Za-z_$][\\w$]*\\s*,\\s*)?\\{([^}]+)\\}\\s*from\\s*['"]${escapedMod}['"]`,
+		'g'
+	);
+	let m;
+	while ((m = namedImportRe.exec(strippedSource)) !== null) {
+		const specifiers = m[1]
+			.split(',')
+			.map((s) => s.trim())
+			.filter(Boolean)
+			.map((s) => s.split(/\s+as\s+/)[0].trim());
+		if (specifiers.includes(symbol)) {
+			return true;
+		}
+	}
+
+	const nsImportRe = new RegExp(
+		`\\bimport\\s*\\*\\s*as\\s+([A-Za-z_$][\\w$]*)\\s+from\\s*['"]${escapedMod}['"]`,
+		'g'
+	);
+	while ((m = nsImportRe.exec(strippedSource)) !== null) {
+		const ns = escapeRegExp(m[1]);
+		if (new RegExp(`\\b${ns}\\s*\\.\\s*${escapeRegExp(symbol)}\\b`).test(strippedSource)) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+function hasCryptoPqImport(strippedSource) {
+	return (
+		/\bimport\b[^;'"`]*\bfrom\s*['"]\.\/crypto\.pq\.js['"]/.test(strippedSource) ||
+		/\bimport\s*\(\s*['"]\.\/crypto\.pq\.js['"]\s*\)/.test(strippedSource)
+	);
 }
 
 async function runGates(rootDir) {
@@ -444,6 +534,120 @@ async function runGates(rootDir) {
 		failures.push({
 			gate: 'Gate C (File volume chunk budget vs WS cap)',
 			details: [`Failed checking chunk budget contract: ${err.message}`]
+		});
+	}
+
+	// =========================================================================
+	// Gate D: Post-Quantum Hybrid E2EE enforcement & deprecated crypto ban
+	// =========================================================================
+	try {
+		const gateDErrors = [];
+		const pkgJsonPath = path.join(rootDir, 'package.json');
+		const cryptoPqPath = path.join(clientJsDir, 'crypto.pq.js');
+		const nodeCryptPath = path.join(clientJsDir, 'NodeCrypt.js');
+
+		// 1. package.json dependency enforcement
+		if (!fs.existsSync(pkgJsonPath)) {
+			gateDErrors.push(
+				`Missing package.json at ${path.relative(rootDir, pkgJsonPath)}. ` +
+					`Fix: ensure package.json exists at the repository root and declares required @noble/* runtime dependencies.`
+			);
+		} else {
+			let pkgJson;
+			try {
+				pkgJson = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8'));
+			} catch (parseErr) {
+				gateDErrors.push(
+					`package.json is not valid JSON (${parseErr.message}). Fix: repair JSON syntax in package.json.`
+				);
+			}
+
+			if (pkgJson) {
+				const depSections = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
+				for (const section of depSections) {
+					const depsObj = pkgJson[section];
+					if (!depsObj || typeof depsObj !== 'object') continue;
+					for (const banned of BANNED_CRYPTO_PACKAGES) {
+						if (Object.prototype.hasOwnProperty.call(depsObj, banned)) {
+							gateDErrors.push(
+								`package.json lists deprecated crypto dependency "${banned}" in ${section}. ` +
+									`Fix: remove "${banned}" from package.json and use audited @noble/* primitives in client/js/crypto.pq.js.`
+							);
+						}
+					}
+				}
+
+				const runtimeDeps = pkgJson.dependencies && typeof pkgJson.dependencies === 'object'
+					? pkgJson.dependencies
+					: {};
+				const missingNoble = REQUIRED_PQ_PACKAGES.filter(
+					(pkg) => !Object.prototype.hasOwnProperty.call(runtimeDeps, pkg)
+				);
+				if (missingNoble.length > 0) {
+					gateDErrors.push(
+						`package.json is missing required Post-Quantum/AEAD runtime dependencies in dependencies: [${missingNoble.join(', ')}]. ` +
+							`Fix: install them in package.json via "npm install ${missingNoble.join(' ')}".`
+					);
+				}
+			}
+		}
+
+		// 2. Ban deprecated 'elliptic' and 'js-chacha20' imports across client/js/
+		const bannedImports = findBannedCryptoImports(clientJsDir, rootDir);
+		for (const hit of bannedImports) {
+			gateDErrors.push(
+				`${hit.file} imports deprecated crypto package(s): [${hit.packages.join(', ')}]. ` +
+					`Fix: remove legacy imports from ${hit.file} and route all peer-to-peer E2EE through client/js/crypto.pq.js (@noble/*).`
+			);
+		}
+
+		// 3. Require client/js/crypto.pq.js with ml_kem768, x25519, gcm, hkdf imports
+		if (!fs.existsSync(cryptoPqPath)) {
+			gateDErrors.push(
+				`Missing client/js/crypto.pq.js. Post-quantum hybrid E2EE requires a dedicated audited @noble/* crypto module. ` +
+					`Fix: add client/js/crypto.pq.js importing ml_kem768 ('@noble/post-quantum/ml-kem.js'), x25519 ('@noble/curves/ed25519.js'), gcm ('@noble/ciphers/aes.js'), and hkdf ('@noble/hashes/hkdf.js').`
+			);
+		} else {
+			const cryptoPqStripped = stripJsComments(fs.readFileSync(cryptoPqPath, 'utf8'));
+			for (const req of REQUIRED_CRYPTO_PQ_IMPORTS) {
+				if (!hasModuleSymbolImport(cryptoPqStripped, req.module, req.symbol)) {
+					gateDErrors.push(
+						`client/js/crypto.pq.js must import "${req.symbol}" from "${req.module}". ` +
+							`Fix: add "import { ${req.symbol} } from '${req.module}';" in client/js/crypto.pq.js.`
+					);
+				}
+			}
+		}
+
+		// 4. Require client/js/NodeCrypt.js to import ./crypto.pq.js
+		if (!fs.existsSync(nodeCryptPath)) {
+			gateDErrors.push(
+				`Missing client/js/NodeCrypt.js. Fix: restore client/js/NodeCrypt.js and wire peer-to-peer E2EE to './crypto.pq.js'.`
+			);
+		} else {
+			const nodeCryptStripped = stripJsComments(fs.readFileSync(nodeCryptPath, 'utf8'));
+			if (!hasCryptoPqImport(nodeCryptStripped)) {
+				gateDErrors.push(
+					`client/js/NodeCrypt.js does not import './crypto.pq.js' (risk of silent fallback to legacy v1 crypto). ` +
+						`Fix: import post-quantum hybrid E2EE helpers from './crypto.pq.js' in client/js/NodeCrypt.js.`
+				);
+			}
+		}
+
+		if (gateDErrors.length > 0) {
+			failures.push({
+				gate: 'Gate D (Post-Quantum Hybrid E2EE enforcement & deprecated crypto ban)',
+				details: gateDErrors
+			});
+		} else {
+			passes.push(
+				`Gate D (Post-Quantum Hybrid E2EE enforcement & deprecated crypto ban): PASS — @noble/* dependencies present; elliptic/js-chacha20 absent; client/js/crypto.pq.js imports ml_kem768, x25519, gcm, hkdf; client/js/NodeCrypt.js imports ./crypto.pq.js.`
+			);
+		}
+	} catch (err) {
+		failures.push({
+			gate: 'Gate D (Post-Quantum Hybrid E2EE enforcement & deprecated crypto ban)',
+			details: [`Failed evaluating Post-Quantum E2EE contract: ${err.message}`]
 		});
 	}
 
