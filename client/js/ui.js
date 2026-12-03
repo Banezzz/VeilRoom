@@ -8,7 +8,8 @@ import {
 	roomsData,
 	activeRoomIndex,
 	togglePrivateChat,
-	exitRoom
+	exitRoom,
+	clearRoomFileTransfers
 } from './room.js';
 import {
 	escapeHTML
@@ -186,17 +187,8 @@ function handleClearChatAction() {
 		chatArea.innerHTML = '';
 	}
 
-	if (window.fileTransfers && typeof window.fileTransfers.entries === 'function') {
-		const hasRoomId = rd.roomId !== undefined && rd.roomId !== null;
-		for (const [fileId, transfer] of Array.from(window.fileTransfers.entries())) {
-			if (!transfer) continue;
-			const matchesById = hasRoomId && transfer.roomId !== undefined && transfer.roomId === rd.roomId;
-			const matchesByIndex = (transfer.roomId === undefined || !hasRoomId) && transfer.roomIndex === activeRoomIndex;
-			if (matchesById || matchesByIndex) {
-				window.fileTransfers.delete(fileId);
-			}
-		}
-	}
+	const clearKey = rd.roomId !== undefined && rd.roomId !== null ? rd.roomId : activeRoomIndex;
+	clearRoomFileTransfers(clearKey);
 
 	if (window.addSystemMsg) {
 		window.addSystemMsg(t('system.chat_cleared', 'Chat history and cached transfers cleared.'));

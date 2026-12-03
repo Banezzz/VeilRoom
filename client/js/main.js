@@ -80,7 +80,8 @@ import {
 import {
 	roomsData,         // 当前所有房间的数据 / Data of all rooms
 	activeRoomIndex,   // 当前激活的房间索引 / Index of the active room
-	joinRoom           // 加入房间的函数 / Function to join a room
+	joinRoom,          // 加入房间的函数 / Function to join a room
+	pushMessage        // 推送消息到房间历史 / Push message to room history
 } from './room.js';
 
 // 从 chat.js 中导入聊天功能相关的函数
@@ -256,15 +257,17 @@ window.addEventListener('DOMContentLoaded', () => {
 		}
 	}
 
-	// Encrypt and send a private message/file payload to rd.privateChatTargetId
+	// Encrypt and send a private message/file payload to a target peer (locked snapshot when provided)
 	// 加密并发送私聊消息或文件载荷，返回布尔发送结果
-	function sendPrivatePayload(rd, msgType, data, isFile = false) {
-		const targetClient = rd.chat.channel[rd.privateChatTargetId];
+	function sendPrivatePayload(rd, msgType, data, isFile = false, targetOverride = null) {
+		const targetId = targetOverride ? targetOverride.targetId : rd.privateChatTargetId;
+		const targetName = targetOverride ? targetOverride.targetName : rd.privateChatTargetName;
+		const targetClient = targetId ? rd.chat.channel[targetId] : null;
 		if (!targetClient || !targetClient.shared) {
 			const failedPrefix = isFile
 				? t('system.private_file_failed', 'Cannot send private file to')
 				: t('system.private_message_failed', 'Cannot send private message to');
-			addSystemMsg(`${failedPrefix} ${rd.privateChatTargetName}. ${t('system.user_not_connected', 'User might not be fully connected.')}`);
+			addSystemMsg(`${failedPrefix} ${targetName || ''}. ${t('system.user_not_connected', 'User might not be fully connected.')}`);
 			return false;
 		}
 
@@ -283,7 +286,7 @@ window.addEventListener('DOMContentLoaded', () => {
 		const serverRelayPayload = {
 			a: 'c',
 			p: encryptedClientMessage,
-			c: rd.privateChatTargetId
+			c: targetId
 		};
 		const encryptedMessageForServer = rd.chat.encryptServerMessage(serverRelayPayload, rd.chat.serverShared);
 		if (!encryptedMessageForServer || encryptedMessageForServer.length > MAX_SERVER_FRAME_BYTES) {
@@ -405,10 +408,17 @@ window.addEventListener('DOMContentLoaded', () => {
 		inputSelector: '.input-message-input', // 消息输入框选择器 / Message input selector
 		attachBtnSelector: '.chat-attach-btn', // 附件按钮选择器 / Attach button selector
 		fileInputSelector: '.new-message-wrapper input[type="file"]', // 文件输入框选择器 / File input selector
-		onSend: (message) => {
-			const rd = roomsData[activeRoomIndex];
+		onSend: (message, uploadContext = null) => {
+			// Resolve the target room from the immutable upload snapshot so room/private switches
+			// mid-transfer never leak file chunks to another room or public channel.
+			const targetRoomId = uploadContext?.roomId;
+			const rd = targetRoomId !== undefined && targetRoomId !== null
+				? roomsData.find(r => r && r.roomId === targetRoomId)
+				: roomsData[activeRoomIndex];
 			if (!rd || !rd.chat) {
-				addSystemMsg(t('system.not_connected', 'Not connected to node. Waiting to reconnect...'));
+				if (message?.type === 'file_start') {
+					addSystemMsg(t('system.not_connected', 'Not connected to node. Waiting to reconnect...'));
+				}
 				return false;
 			}
 			if (typeof rd.chat.isOpen === 'function' && !rd.chat.isOpen()) {
@@ -416,19 +426,44 @@ window.addEventListener('DOMContentLoaded', () => {
 				return false;
 			}
 
-			const userName = rd.myUserName || '';
+			const userName = uploadContext?.userName ?? (rd.myUserName || '');
 			const msgWithUser = { ...message, userName };
-			if (rd.privateChatTargetId) {
-				const sent = sendPrivatePayload(rd, msgWithUser.type + '_private', msgWithUser, true);
+			const lockedPrivateId = uploadContext ? uploadContext.privateChatTargetId : rd.privateChatTargetId;
+			const lockedPrivateName = uploadContext ? uploadContext.privateChatTargetName : rd.privateChatTargetName;
+			const isActiveTargetRoom = roomsData[activeRoomIndex] === rd;
+
+			const recordSentFileBubble = (bubbleType) => {
+				if (isActiveTargetRoom) {
+					addMsg(msgWithUser, false, bubbleType);
+				} else {
+					pushMessage(rd, {
+						type: 'me',
+						text: msgWithUser,
+						msgType: bubbleType,
+						timestamp: Date.now()
+					});
+				}
+			};
+
+			if (lockedPrivateId) {
+				const sent = sendPrivatePayload(
+					rd,
+					msgWithUser.type + '_private',
+					msgWithUser,
+					true,
+					{ targetId: lockedPrivateId, targetName: lockedPrivateName }
+				);
 				if (sent && msgWithUser.type === 'file_start') {
-					addMsg(msgWithUser, false, 'file_private');
+					recordSentFileBubble('file_private');
 				}
 				return sent;
 			} else {
 				const sent = Boolean(rd.chat.sendChannelMessage(msgWithUser.type, msgWithUser));
 				if (sent && msgWithUser.type === 'file_start') {
-					addMsg(msgWithUser, false, 'file');
-					maybeNotifyEmptyRoom(rd);
+					recordSentFileBubble('file');
+					if (isActiveTargetRoom) {
+						maybeNotifyEmptyRoom(rd);
+					}
 				}
 				return sent;
 			}

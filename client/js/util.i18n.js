@@ -119,6 +119,7 @@ const LANGUAGES = {
 			'system.send_failed': 'Message failed to send. It may be too large or the connection was lost.',
 			'system.chat_cleared': 'Chat history and cached transfers cleared.',
 			'system.connection_lost': 'Connection lost. Reconnecting...',
+			'system.disconnected': 'Connection closed.',
 			'system.reconnect_failed': 'Unable to reconnect to node. Please refresh or rejoin.',
 					// Help page
 			'help.title': 'User Guide',
@@ -301,6 +302,7 @@ const LANGUAGES = {
 			'system.send_failed': '消息发送失败，内容可能过大或连接已断开。',
 			'system.chat_cleared': '已清空聊天记录与本地传输缓存。',
 			'system.connection_lost': '连接已断开，正在尝试重连...',
+			'system.disconnected': '连接已关闭。',
 			'system.reconnect_failed': '重连节点失败，请刷新页面或重新加入房间。',
 			
 			// Help page

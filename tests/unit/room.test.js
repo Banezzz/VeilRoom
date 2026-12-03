@@ -343,4 +343,25 @@ describe('multi-room file reception, roomId cleanup, and connection lifecycle', 
 			expect.any(Number)
 		);
 	});
+
+	it('defines every i18n key referenced by room.js in both en and zh dictionaries', async () => {
+		const fs = await import('node:fs');
+		const path = await import('node:path');
+		const roomSrc = fs.readFileSync(path.resolve('client/js/room.js'), 'utf8');
+		const i18nSrc = fs.readFileSync(path.resolve('client/js/util.i18n.js'), 'utf8');
+
+		const keyMatches = Array.from(roomSrc.matchAll(/\bt\(\s*['"]([^'"]+)['"]/g), (m) => m[1]);
+		const uniqueKeys = [...new Set(keyMatches)];
+		expect(uniqueKeys.length).toBeGreaterThan(0);
+
+		const zhIdx = i18nSrc.indexOf('\tzh:');
+		expect(zhIdx).toBeGreaterThan(0);
+		const enSection = i18nSrc.slice(0, zhIdx);
+		const zhSection = i18nSrc.slice(zhIdx);
+
+		for (const key of uniqueKeys) {
+			expect(enSection, `missing en translation for ${key}`).toContain(`'${key}'`);
+			expect(zhSection, `missing zh translation for ${key}`).toContain(`'${key}'`);
+		}
+	});
 });

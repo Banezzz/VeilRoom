@@ -4,11 +4,13 @@ import { NodeCrypt, MAX_SERVER_FRAME_BYTES } from '../../client/js/NodeCrypt.js'
 import {
 	DEFAULT_VOLUME_SIZE,
 	MAX_FILE_SIZE,
+	setupFileSend,
 	handleFileMessage,
 	sendVolumes,
 	cancelFileTransfer,
 	clearRoomFileTransfers,
-	registerFileElement
+	registerFileElement,
+	updateFileProgress
 } from '../../client/js/util.file.js';
 import { showFileUploadModal } from '../../client/js/util.fileUpload.js';
 import { roomsData, getNewRoomData, switchRoom } from '../../client/js/room.js';
@@ -571,5 +573,102 @@ describe('File upload modal security, validation, and language switching', () =>
 		expect(warning.style.display).toBe('block');
 		expect(warning.textContent).toContain('huge.iso');
 		expect(warning.textContent).toContain('part2.bin');
+	});
+
+	it('locks upload context snapshot across mid-transfer room and private-chat switches', async () => {
+		document.body.innerHTML = `<button class="chat-attach-btn" type="button">Attach</button>`;
+		window.fileTransfers = new Map();
+		roomsData.length = 0;
+
+		const roomA = getNewRoomData();
+		roomA.roomName = 'room-a';
+		roomA.myUserName = 'alice';
+		roomA.privateChatTargetId = 'bob-id';
+		roomA.privateChatTargetName = 'Bob';
+
+		const roomB = getNewRoomData();
+		roomB.roomName = 'room-b';
+		roomB.myUserName = 'alice-b';
+		roomB.privateChatTargetId = null;
+		roomB.privateChatTargetName = null;
+
+		roomsData.push(roomA, roomB);
+		switchRoom(0);
+
+		const recordedCalls = [];
+		setupFileSend({
+			attachBtnSelector: '.chat-attach-btn',
+			onSend: (msg, ctx) => {
+				recordedCalls.push({ type: msg.type, ctx: { ...ctx }, userName: msg.userName });
+				// Simulate user switching to Room B and clearing Room A private mode right after file_start
+				if (msg.type === 'file_start') {
+					roomA.privateChatTargetId = null;
+					roomA.privateChatTargetName = null;
+					switchRoom(1);
+				}
+				return true;
+			}
+		});
+
+		document.querySelector('.chat-attach-btn').click();
+		const dropZone = document.querySelector('#file-drop-zone');
+		const file = new File([new Uint8Array(64)], 'secret.bin', { type: 'application/octet-stream' });
+		const dropEvt = new Event('drop', { bubbles: true, cancelable: true });
+		Object.defineProperty(dropEvt, 'dataTransfer', { value: { files: [file] } });
+		dropZone.dispatchEvent(dropEvt);
+
+		document.querySelector('.file-upload-send-btn').click();
+
+		// Wait until file_complete is sent after the 100ms batch timer
+		for (let i = 0; i < 40; i++) {
+			if (recordedCalls.some((c) => c.type === 'file_complete')) break;
+			await new Promise((r) => setTimeout(r, 25));
+		}
+
+		expect(recordedCalls.map((c) => c.type)).toEqual(['file_start', 'file_volume', 'file_complete']);
+		for (const call of recordedCalls) {
+			expect(call.ctx.roomId).toBe(roomA.roomId);
+			expect(call.ctx.privateChatTargetId).toBe('bob-id');
+			expect(call.ctx.privateChatTargetName).toBe('Bob');
+			expect(call.userName).toBe('alice');
+		}
+		roomsData.length = 0;
+	});
+
+	it('updates data-status, applies file-status-* classes, and handles quotes/brackets in remote fileId safely', () => {
+		window.fileTransfers = new Map();
+		const nastyId = 'peer"injected]1';
+		document.body.innerHTML = `
+			<div class="file-message" data-status="receiving">
+				<div class="file-progress-container">
+					<div class="file-progress-bar"><div class="file-progress" style="width: 0%"></div></div>
+					<div class="file-status"></div>
+				</div>
+				<button class="file-download-btn" type="button" style="display:none"></button>
+			</div>
+		`;
+		const card = document.querySelector('.file-message');
+		card.setAttribute('data-file-id', nastyId);
+
+		const transfer = {
+			fileId: nastyId,
+			fileName: 'weird.bin',
+			totalVolumes: 3,
+			receivedVolumes: new Set([0]),
+			volumeData: ['v0'],
+			status: 'incomplete'
+		};
+		window.fileTransfers.set(nastyId, transfer);
+
+		expect(() => updateFileProgress(nastyId)).not.toThrow();
+		expect(card.getAttribute('data-status')).toBe('incomplete');
+		expect(card.querySelector('.file-progress').classList.contains('file-status-incomplete')).toBe(true);
+		expect(card.querySelector('.file-status').classList.contains('file-status-incomplete')).toBe(true);
+
+		transfer.status = 'failed';
+		expect(() => updateFileProgress(nastyId)).not.toThrow();
+		expect(card.getAttribute('data-status')).toBe('failed');
+		expect(card.querySelector('.file-progress').classList.contains('file-status-failed')).toBe(true);
+		expect(card.querySelector('.file-status').classList.contains('file-status-failed')).toBe(true);
 	});
 });

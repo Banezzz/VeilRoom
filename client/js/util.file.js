@@ -500,11 +500,15 @@ export function setupFileSend({
 
 			showFileUploadModal(async (files) => {
 				const activeRoom = getActiveRoom();
-				const userName = activeRoom?.myUserName || '';
-				const roomId = activeRoom?.roomId ?? null;
+				const uploadContext = {
+					roomId: activeRoom?.roomId ?? null,
+					userName: activeRoom?.myUserName || '',
+					privateChatTargetId: activeRoom?.privateChatTargetId ?? null,
+					privateChatTargetName: activeRoom?.privateChatTargetName ?? null
+				};
 				await handleFilesUpload(files, (msg) => {
-					return onSend({ ...msg, userName });
-				}, roomId);
+					return onSend({ ...msg, userName: uploadContext.userName }, uploadContext);
+				}, uploadContext.roomId);
 			});
 		});
 	}
@@ -827,6 +831,18 @@ export function sendVolumes(fileId, volumes, onSend, updateProgress = () => {}, 
 	});
 }
 
+function findFileElement(fileId) {
+	if (typeof document === 'undefined') return null;
+	const targetId = String(fileId ?? '');
+	const elements = document.querySelectorAll('[data-file-id]');
+	for (const el of elements) {
+		if (el.getAttribute('data-file-id') === targetId) {
+			return el;
+		}
+	}
+	return null;
+}
+
 // Update file progress in chat using cached DOM elements
 // 使用缓存的DOM元素更新聊天中的文件进度
 export function updateFileProgress(fileId) {
@@ -842,14 +858,18 @@ export function updateFileProgress(fileId) {
 		if (cached) {
 			fileElementCache.delete(fileId);
 		}
-		if (typeof document === 'undefined') return;
-		const element = document.querySelector(`[data-file-id="${fileId}"]`);
+		const element = findFileElement(fileId);
 		if (!element) return;
 		registerFileElement(fileId, element);
 		cached = fileElementCache.get(fileId);
 	}
 
-	const { progressContainer, progressBar, statusText, downloadBtn } = cached;
+	const { element, progressContainer, progressBar, statusText, downloadBtn } = cached;
+	const terminalStatusClasses = ['file-status-failed', 'file-status-incomplete', 'file-status-cancelled'];
+
+	if (element) {
+		element.setAttribute('data-status', transfer.status);
+	}
 
 	// Determine if sender (sender has no receivedVolumes/volumeData)
 	const isSender = !transfer.receivedVolumes && (!transfer.volumeData || transfer.volumeData.length === 0);
@@ -860,10 +880,12 @@ export function updateFileProgress(fileId) {
 			progressContainer.style.display = 'block';
 			progressContainer.classList.remove('fade-out');
 		}
-		if (progressBar) progressBar.style.width = `${progress}%`;
+		if (progressBar) {
+			progressBar.classList.remove(...terminalStatusClasses);
+			progressBar.style.width = `${progress}%`;
+		}
 		if (statusText) {
-			statusText.classList.remove('status-error', 'status-warning', 'status-cancelled');
-			statusText.style.color = '';
+			statusText.classList.remove(...terminalStatusClasses);
 			statusText.textContent = `${t('file.sending', 'Sending')} ${transfer.sentVolumes}/${transfer.totalVolumes}`;
 		}
 		if (downloadBtn) {
@@ -877,10 +899,12 @@ export function updateFileProgress(fileId) {
 			progressContainer.style.display = 'block';
 			progressContainer.classList.remove('fade-out');
 		}
-		if (progressBar) progressBar.style.width = `${progress}%`;
+		if (progressBar) {
+			progressBar.classList.remove(...terminalStatusClasses);
+			progressBar.style.width = `${progress}%`;
+		}
 		if (statusText) {
-			statusText.classList.remove('status-error', 'status-warning', 'status-cancelled');
-			statusText.style.color = '';
+			statusText.classList.remove(...terminalStatusClasses);
 			statusText.textContent = `${t('file.receiving', 'Receiving')} ${receivedCount}/${transfer.totalVolumes}`;
 		}
 		if (downloadBtn) {
@@ -892,10 +916,14 @@ export function updateFileProgress(fileId) {
 			progressContainer.style.display = 'block';
 			progressContainer.classList.remove('fade-out');
 		}
+		if (progressBar) {
+			progressBar.classList.remove(...terminalStatusClasses);
+			progressBar.classList.add('file-status-failed');
+			progressBar.style.width = '100%';
+		}
 		if (statusText) {
-			statusText.classList.remove('status-warning', 'status-cancelled');
-			statusText.classList.add('status-error');
-			statusText.style.color = 'var(--error, #ef4444)';
+			statusText.classList.remove(...terminalStatusClasses);
+			statusText.classList.add('file-status-failed');
 			statusText.textContent = t('file.failed', 'Failed');
 		}
 		if (downloadBtn) {
@@ -910,11 +938,14 @@ export function updateFileProgress(fileId) {
 			progressContainer.style.display = 'block';
 			progressContainer.classList.remove('fade-out');
 		}
-		if (progressBar) progressBar.style.width = `${progress}%`;
+		if (progressBar) {
+			progressBar.classList.remove(...terminalStatusClasses);
+			progressBar.classList.add('file-status-incomplete');
+			progressBar.style.width = `${progress}%`;
+		}
 		if (statusText) {
-			statusText.classList.remove('status-error', 'status-cancelled');
-			statusText.classList.add('status-warning');
-			statusText.style.color = 'var(--warning, #f59e0b)';
+			statusText.classList.remove(...terminalStatusClasses);
+			statusText.classList.add('file-status-incomplete');
 			statusText.textContent = `${t('file.incomplete', 'Incomplete')} ${receivedCount}/${transfer.totalVolumes}`;
 		}
 		if (downloadBtn) {
@@ -927,10 +958,14 @@ export function updateFileProgress(fileId) {
 			progressContainer.style.display = 'block';
 			progressContainer.classList.remove('fade-out');
 		}
+		if (progressBar) {
+			progressBar.classList.remove(...terminalStatusClasses);
+			progressBar.classList.add('file-status-cancelled');
+			progressBar.style.width = '100%';
+		}
 		if (statusText) {
-			statusText.classList.remove('status-error', 'status-warning');
-			statusText.classList.add('status-cancelled');
-			statusText.style.color = 'var(--text-secondary, #6b7280)';
+			statusText.classList.remove(...terminalStatusClasses);
+			statusText.classList.add('file-status-cancelled');
 			statusText.textContent = t('file.cancelled', 'Cancelled');
 		}
 		if (downloadBtn) {

@@ -195,7 +195,7 @@ export function joinRoom(userName, roomName, password, modal = null, onResult) {
 				const changed = setRoomConnectionState(newRd, nextState);
 				if (changed) {
 					const msg = nextState === 'reconnecting'
-						? t('system.reconnecting', 'Connection lost. Reconnecting...')
+						? t('system.connection_lost', 'Connection lost. Reconnecting...')
 						: t('system.disconnected', 'Connection closed.');
 					appendRoomSystemMsg(newRd, msg);
 				}
