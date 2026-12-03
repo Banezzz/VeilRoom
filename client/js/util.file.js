@@ -3,8 +3,10 @@
 import { deflate, inflate } from 'fflate';
 import { showFileUploadModal } from './util.fileUpload.js';
 
-// 分卷大小统一配置
-const DEFAULT_VOLUME_SIZE = 256 * 1024; // 512KB
+// Volume chunk size configuration
+// Each volume undergoes base64 -> ChaCha20+base64 -> AES-CBC+base64 (~2.37x expansion),
+// so 96KB keeps each encrypted WebSocket frame (~230KB) well below the worker's 512KB limit.
+export const DEFAULT_VOLUME_SIZE = 96 * 1024; // 96KB
 
 // File transfer state management
 // 文件传输状态管理

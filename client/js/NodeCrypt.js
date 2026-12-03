@@ -16,6 +16,11 @@ import {
 } from 'buffer';
 window.Buffer = Buffer;
 
+// Keep each outbound frame within the Cloudflare Worker WebSocket frame cap (512 KB)
+const MAX_SERVER_FRAME_BYTES = 512 * 1024;
+// Account for AES-CBC + Base64 expansion (4/3) plus IV and padding overhead
+const MAX_BATCH_PLAIN_BYTES = 380 * 1024;
+
 // Main NodeCrypt class for secure communication
 // 用于安全通信的 NodeCrypt 主类
 class NodeCrypt {
@@ -508,28 +513,57 @@ class NodeCrypt {
 	sendChannelMessage(type, data) {
 		if (this.serverShared) {
 			try {
-				let payloads = {};
+				const entries = [];
 				for (const clientId in this.channel) {
 					if (this.channel[clientId].shared && this.channel[clientId].username) {
-						payloads[clientId] = this.encryptClientMessage({
+						const encryptedClient = this.encryptClientMessage({
 							a: 'm',
 							t: type,
 							d: data
 						}, this.channel[clientId].shared);
-						if (payloads[clientId].length === 0) {
+						if (encryptedClient.length === 0) {
 							return (false)
 						}
+						entries.push([clientId, encryptedClient]);
 					}
 				}
-				if (Object.keys(payloads).length > 0) {
+				if (entries.length === 0) {
+					return (true);
+				}
+
+				// Split recipients across batches so every encrypted server frame stays <= 512 KB
+				const batches = [];
+				let currentBatch = {};
+				let currentPlainBytes = 16; // {"a":"w","p":{}}
+
+				for (const [clientId, encryptedClient] of entries) {
+					const entryBytes = clientId.length + encryptedClient.length + 6;
+					if (Object.keys(currentBatch).length > 0 && (currentPlainBytes + entryBytes) > MAX_BATCH_PLAIN_BYTES) {
+						batches.push(currentBatch);
+						currentBatch = {};
+						currentPlainBytes = 16;
+					}
+					currentBatch[clientId] = encryptedClient;
+					currentPlainBytes += entryBytes;
+				}
+				if (Object.keys(currentBatch).length > 0) {
+					batches.push(currentBatch);
+				}
+
+				const frames = [];
+				for (const batch of batches) {
 					const payload = this.encryptServerMessage({
 						a: 'w',
-						p: payloads,
+						p: batch,
 					}, this.serverShared);
-					if (!this.isOpen() || payload.length === 0 || payload.length > (8 * 1024 * 1024)) {
-						return (false)
+					if (!this.isOpen() || payload.length === 0 || payload.length > MAX_SERVER_FRAME_BYTES) {
+						return (false);
 					}
-					this.connection.send(payload)
+					frames.push(payload);
+				}
+
+				for (const frame of frames) {
+					this.connection.send(frame);
 				}
 				return (true)
 			} catch (error) {
@@ -647,3 +681,5 @@ class NodeCrypt {
 if (typeof window !== 'undefined') {
 	window.NodeCrypt = NodeCrypt
 }
+
+export { NodeCrypt, MAX_SERVER_FRAME_BYTES };
