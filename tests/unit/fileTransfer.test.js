@@ -1,7 +1,19 @@
 import crypto from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NodeCrypt, MAX_SERVER_FRAME_BYTES } from '../../client/js/NodeCrypt.js';
-import { DEFAULT_VOLUME_SIZE } from '../../client/js/util.file.js';
+import {
+	DEFAULT_VOLUME_SIZE,
+	MAX_FILE_SIZE,
+	setupFileSend,
+	handleFileMessage,
+	sendVolumes,
+	cancelFileTransfer,
+	clearRoomFileTransfers,
+	registerFileElement,
+	updateFileProgress
+} from '../../client/js/util.file.js';
+import { showFileUploadModal } from '../../client/js/util.fileUpload.js';
+import { roomsData, getNewRoomData, switchRoom } from '../../client/js/room.js';
 import { ChatRoom } from '../../worker/index.js';
 import { MAX_WS_MESSAGE_BYTES } from '../../worker/utils.js';
 
@@ -176,5 +188,487 @@ describe('File transfer chunk sizing & multi-peer frame batching', () => {
 		const hugePayload = 'X'.repeat(350 * 1024); // expands > 512 KB after double encryption+base64
 		expect(sender.sendChannelMessage('text', hugePayload)).toBe(false);
 		expect(sentFrames).toHaveLength(0);
+	});
+});
+
+function createFileProgressDom(fileId) {
+	const wrapper = document.createElement('div');
+	wrapper.className = 'file-message';
+	wrapper.setAttribute('data-file-id', fileId);
+	wrapper.innerHTML = `
+		<button class="file-download-btn" style="display: none;"></button>
+		<div class="file-progress-container">
+			<div class="file-progress-bar"><div class="file-progress"></div></div>
+			<div class="file-status"></div>
+		</div>
+	`;
+	document.body.appendChild(wrapper);
+	registerFileElement(fileId, wrapper);
+	return wrapper;
+}
+
+describe('File transfer reliability, backpressure, cancellation, and incomplete detection', () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+		document.body.innerHTML = '<div id="main-header"></div><div id="room-list"></div><div id="user-list"></div><div id="chat-area"></div>';
+		window.fileTransfers = new Map();
+		window.addSystemMsg = vi.fn();
+		window.addOtherMsg = vi.fn();
+		roomsData.length = 0;
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		document.body.innerHTML = '';
+		window.fileTransfers.clear();
+		roomsData.length = 0;
+		delete window.addSystemMsg;
+		delete window.addOtherMsg;
+	});
+
+	it('exports MAX_FILE_SIZE as 50 MB', () => {
+		expect(MAX_FILE_SIZE).toBe(50 * 1024 * 1024);
+	});
+
+	it('marks transfer as incomplete and updates DOM when file_complete arrives with missing volumes', () => {
+		const fileId = 'file_incomplete_1';
+		const el = createFileProgressDom(fileId);
+
+		handleFileMessage(
+			{
+				type: 'file_start',
+				fileId,
+				fileName: 'report.pdf',
+				originalSize: 3000,
+				totalVolumes: 3,
+				userName: 'bob'
+			},
+			false,
+			'room_test_1',
+			true
+		);
+
+		handleFileMessage({
+			type: 'file_volume',
+			fileId,
+			volumeIndex: 0,
+			volumeData: 'vol0=='
+		});
+
+		// Volume 1 and 2 never arrive before file_complete
+		handleFileMessage({
+			type: 'file_complete',
+			fileId
+		});
+
+		const transfer = window.fileTransfers.get(fileId);
+		expect(transfer.status).toBe('incomplete');
+		expect(el.querySelector('.file-status').textContent).toBe('Incomplete 1/3');
+		expect(el.querySelector('.file-download-btn').style.display).toBe('none');
+	});
+
+	it('marks upload failed, reports error, and stops sending when onSend returns false', async () => {
+		const fileId = 'file_fail_1';
+		const el = createFileProgressDom(fileId);
+		const volumes = ['v0', 'v1', 'v2', 'v3', 'v4', 'v5', 'v6'];
+
+		window.fileTransfers.set(fileId, {
+			fileId,
+			fileName: 'data.bin',
+			totalVolumes: volumes.length,
+			sentVolumes: 0,
+			status: 'sending',
+			roomId: 'room_send_1'
+		});
+
+		const sent = [];
+		const onSend = vi.fn((msg) => {
+			sent.push(msg);
+			if (msg.type === 'file_volume' && msg.volumeIndex === 2) {
+				return false;
+			}
+			return true;
+		});
+
+		const resultPromise = sendVolumes(fileId, volumes, onSend, vi.fn(), 'data.bin');
+		await vi.runAllTimersAsync();
+		const ok = await resultPromise;
+
+		expect(ok).toBe(false);
+		expect(window.fileTransfers.get(fileId).status).toBe('failed');
+		expect(el.querySelector('.file-status').textContent).toBe('Failed');
+		expect(window.addSystemMsg).toHaveBeenCalledWith(expect.stringContaining('data.bin'));
+		// Stopped immediately on index 2; never sent index 3..6 or file_complete
+		expect(sent.map((m) => m.type)).toEqual(['file_volume', 'file_volume', 'file_volume']);
+	});
+
+	it('yields under WebSocket backpressure (>1MB bufferedAmount) without dropping volumes', async () => {
+		const rd = getNewRoomData();
+		const connection = { bufferedAmount: 2 * 1024 * 1024 };
+		rd.chat = { connection };
+		roomsData.push(rd);
+		switchRoom(0);
+
+		const fileId = 'file_bp_1';
+		const volumes = ['a', 'b', 'c', 'd', 'e', 'f'];
+		window.fileTransfers.set(fileId, {
+			fileId,
+			fileName: 'big.bin',
+			totalVolumes: volumes.length,
+			sentVolumes: 0,
+			status: 'sending',
+			roomId: rd.roomId
+		});
+
+		const receivedIndices = [];
+		let completedSent = false;
+		const onSend = vi.fn((msg) => {
+			if (msg.type === 'file_volume') receivedIndices.push(msg.volumeIndex);
+			if (msg.type === 'file_complete') completedSent = true;
+			return true;
+		});
+
+		const donePromise = sendVolumes(fileId, volumes, onSend, vi.fn(), 'big.bin');
+
+		// While bufferedAmount > 1MB, no volumes should be sent yet
+		await vi.advanceTimersByTimeAsync(250);
+		expect(receivedIndices).toHaveLength(0);
+
+		// Drain socket buffer and let all batches finish
+		connection.bufferedAmount = 0;
+		await vi.runAllTimersAsync();
+		const ok = await donePromise;
+
+		expect(ok).toBe(true);
+		expect(receivedIndices).toEqual([0, 1, 2, 3, 4, 5]);
+		expect(completedSent).toBe(true);
+		expect(window.fileTransfers.get(fileId).status).toBe('completed');
+	});
+
+	it('cancels an in-flight upload cleanly via cancelFileTransfer', async () => {
+		const fileId = 'file_cancel_1';
+		const el = createFileProgressDom(fileId);
+		const volumes = ['v0', 'v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7'];
+
+		window.fileTransfers.set(fileId, {
+			fileId,
+			fileName: 'video.mp4',
+			totalVolumes: volumes.length,
+			sentVolumes: 0,
+			status: 'sending',
+			roomId: 'room_cancel'
+		});
+
+		const sent = [];
+		const onSend = vi.fn((msg) => {
+			sent.push(msg);
+		});
+
+		const donePromise = sendVolumes(fileId, volumes, onSend, vi.fn(), 'video.mp4');
+		// First batch of 5 sent synchronously; cancel before second batch timer fires
+		expect(sent).toHaveLength(5);
+		expect(cancelFileTransfer(fileId)).toBe(true);
+
+		await vi.runAllTimersAsync();
+		const ok = await donePromise;
+
+		expect(ok).toBe(false);
+		expect(window.fileTransfers.get(fileId).status).toBe('cancelled');
+		expect(el.querySelector('.file-status').textContent).toBe('Cancelled');
+		expect(sent).toHaveLength(5);
+	});
+
+	it('clearRoomFileTransfers removes only transfers matching the specified roomId', () => {
+		window.fileTransfers.set('f1', { fileId: 'f1', roomId: 'room_keep', status: 'completed' });
+		window.fileTransfers.set('f2', { fileId: 'f2', roomId: 'room_drop', status: 'completed' });
+		window.fileTransfers.set('f3', { fileId: 'f3', roomId: 'room_drop', status: 'receiving' });
+
+		const removed = clearRoomFileTransfers('room_drop');
+		expect(removed).toBe(2);
+		expect(window.fileTransfers.has('f1')).toBe(true);
+		expect(window.fileTransfers.has('f2')).toBe(false);
+		expect(window.fileTransfers.has('f3')).toBe(false);
+	});
+});
+
+describe('NodeCrypt password mismatch detection and drop deduplication', () => {
+	beforeEach(() => {
+		vi.stubGlobal('WebSocket', { OPEN: 1, CLOSED: 3 });
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	it('fires onClientDecryptFailed once per peer when a peer uses a different room password', async () => {
+		const onDecryptFailed = vi.fn();
+		const alice = new NodeCrypt({ debug: false }, { onClientDecryptFailed: onDecryptFailed });
+		const bob = new NodeCrypt({ debug: false });
+
+		alice.setCredentials('alice', 'shared-room', 'password-correct');
+		bob.setCredentials('bob', 'shared-room', 'password-WRONG');
+
+		const aliceServerKey = crypto.randomBytes(32);
+		alice.serverShared = aliceServerKey;
+		alice.connection = { readyState: 1, send: vi.fn(), close: vi.fn() };
+
+		const alicePair = alice.clientEc.genKeyPair();
+		const bobPair = bob.clientEc.genKeyPair();
+
+		// Derive peer keys with mismatched room passwords (same as NodeCrypt handshake)
+		const aliceShared = Buffer.from(
+			alice.xorHex(
+				alicePair.derive(bobPair.getPublic()).toString('hex').padEnd(64, '8').slice(0, 64),
+				alice.credentials.password
+			),
+			'hex'
+		);
+		const bobShared = Buffer.from(
+			bob.xorHex(
+				bobPair.derive(alicePair.getPublic()).toString('hex').padEnd(64, '8').slice(0, 64),
+				bob.credentials.password
+			),
+			'hex'
+		);
+
+		alice.channel['bob_1'] = {
+			username: null,
+			keys: alicePair,
+			shared: aliceShared
+		};
+
+		// Bob sends his username handshake encrypted with bobShared
+		const bobPayload1 = bob.encryptClientMessage({ a: 'u', p: 'bob' }, bobShared);
+		const serverFrame1 = alice.encryptServerMessage({ a: 'c', c: 'bob_1', p: bobPayload1 }, aliceServerKey);
+
+		await alice.onMessage({ data: serverFrame1 });
+		expect(onDecryptFailed).toHaveBeenCalledTimes(1);
+		expect(onDecryptFailed).toHaveBeenCalledWith({ clientId: 'bob_1' });
+		expect(alice.channel['bob_1'].decryptFailedNotified).toBe(true);
+
+		// Subsequent undecryptable message from the same peer must NOT fire again
+		const bobPayload2 = bob.encryptClientMessage({ a: 'm', t: 'text', d: 'hello' }, bobShared);
+		const serverFrame2 = alice.encryptServerMessage({ a: 'c', c: 'bob_1', p: bobPayload2 }, aliceServerKey);
+
+		await alice.onMessage({ data: serverFrame2 });
+		expect(onDecryptFailed).toHaveBeenCalledTimes(1);
+	});
+
+	it('deduplicates onServerClosed when onError and onClose fire for the same drop', async () => {
+		vi.useFakeTimers();
+		const onServerClosed = vi.fn();
+		const client = new NodeCrypt({ debug: false }, { onServerClosed });
+		client.setCredentials('alice', 'room', 'pw');
+		client.connection = { readyState: 1, send: vi.fn(), close: vi.fn() };
+
+		await client.onError(new Error('network drop'));
+		await client.onClose({ code: 1006 });
+
+		expect(onServerClosed).toHaveBeenCalledTimes(1);
+		expect(onServerClosed).toHaveBeenCalledWith({ reconnecting: true, maxRetriesReached: false });
+
+		client.stopReconnect();
+		vi.useRealTimers();
+	});
+});
+
+describe('File upload modal security, validation, and language switching', () => {
+	beforeEach(() => {
+		document.body.innerHTML = '<div id="main-header"></div><div id="room-list"></div><div id="user-list"></div><div id="chat-area"></div>';
+	});
+
+	afterEach(() => {
+		document.body.innerHTML = '';
+	});
+
+	it('handles languageChange without ReferenceError and keeps browse button working', () => {
+		showFileUploadModal(vi.fn());
+
+		const fileInput = document.querySelector('#file-upload-input');
+		const clickSpy = vi.spyOn(fileInput, 'click').mockImplementation(() => {});
+
+		// Add a file first so updateFileList() path is also exercised on language switch
+		const dropZone = document.querySelector('#file-drop-zone');
+		const validFile = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+		const dropEvt = new Event('drop', { bubbles: true, cancelable: true });
+		Object.defineProperty(dropEvt, 'dataTransfer', {
+			value: { files: [validFile] }
+		});
+		dropZone.dispatchEvent(dropEvt);
+
+		expect(() => {
+			window.dispatchEvent(new CustomEvent('languageChange', { detail: { language: 'zh' } }));
+		}).not.toThrow();
+
+		const browseBtn = document.querySelector('.file-browse-btn');
+		browseBtn.click();
+		expect(clickSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it('escapes HTML payloads in file names instead of injecting DOM elements', () => {
+		showFileUploadModal(vi.fn());
+
+		const dropZone = document.querySelector('#file-drop-zone');
+		const maliciousName = '<img src=x onerror=alert(1)>.txt';
+		const maliciousFile = new File(['data'], maliciousName, { type: 'text/plain' });
+
+		const dropEvt = new Event('drop', { bubbles: true, cancelable: true });
+		Object.defineProperty(dropEvt, 'dataTransfer', {
+			value: { files: [maliciousFile] }
+		});
+		dropZone.dispatchEvent(dropEvt);
+
+		const fileList = document.querySelector('#file-list');
+		expect(fileList.querySelector('img')).toBeNull();
+		expect(fileList.querySelector('.file-item-name').textContent).toBe(maliciousName);
+	});
+
+	it('rejects dropped directories with an inline warning instead of adding 0-byte entries', () => {
+		showFileUploadModal(vi.fn());
+
+		const dropZone = document.querySelector('#file-drop-zone');
+		const fakeDirFile = new File([], 'my-folder');
+		const dropEvt = new Event('drop', { bubbles: true, cancelable: true });
+		Object.defineProperty(dropEvt, 'dataTransfer', {
+			value: {
+				files: [fakeDirFile],
+				items: [
+					{
+						kind: 'file',
+						webkitGetAsEntry: () => ({ isDirectory: true }),
+						getAsFile: () => fakeDirFile
+					}
+				]
+			}
+		});
+		dropZone.dispatchEvent(dropEvt);
+
+		const warning = document.querySelector('#file-upload-warning');
+		const sendBtn = document.querySelector('.file-upload-send-btn');
+		expect(warning.style.display).toBe('block');
+		expect(warning.textContent).toMatch(/zip|folder/i);
+		expect(sendBtn.disabled).toBe(true);
+		expect(document.querySelectorAll('.file-item')).toHaveLength(0);
+	});
+
+	it('rejects files exceeding MAX_FILE_SIZE (single or cumulative) with an inline warning', () => {
+		showFileUploadModal(vi.fn());
+
+		const dropZone = document.querySelector('#file-drop-zone');
+		const okFile = { name: 'part1.bin', size: 30 * 1024 * 1024 };
+		const tooBigSingle = { name: 'huge.iso', size: MAX_FILE_SIZE + 1 };
+		const exceedsTotal = { name: 'part2.bin', size: 25 * 1024 * 1024 };
+
+		const dropEvt = new Event('drop', { bubbles: true, cancelable: true });
+		Object.defineProperty(dropEvt, 'dataTransfer', {
+			value: { files: [okFile, tooBigSingle, exceedsTotal] }
+		});
+		dropZone.dispatchEvent(dropEvt);
+
+		const warning = document.querySelector('#file-upload-warning');
+		const items = document.querySelectorAll('.file-item');
+		expect(items).toHaveLength(1);
+		expect(items[0].querySelector('.file-item-name').textContent).toBe('part1.bin');
+		expect(warning.style.display).toBe('block');
+		expect(warning.textContent).toContain('huge.iso');
+		expect(warning.textContent).toContain('part2.bin');
+	});
+
+	it('locks upload context snapshot across mid-transfer room and private-chat switches', async () => {
+		document.body.innerHTML = `<button class="chat-attach-btn" type="button">Attach</button>`;
+		window.fileTransfers = new Map();
+		roomsData.length = 0;
+
+		const roomA = getNewRoomData();
+		roomA.roomName = 'room-a';
+		roomA.myUserName = 'alice';
+		roomA.privateChatTargetId = 'bob-id';
+		roomA.privateChatTargetName = 'Bob';
+
+		const roomB = getNewRoomData();
+		roomB.roomName = 'room-b';
+		roomB.myUserName = 'alice-b';
+		roomB.privateChatTargetId = null;
+		roomB.privateChatTargetName = null;
+
+		roomsData.push(roomA, roomB);
+		switchRoom(0);
+
+		const recordedCalls = [];
+		setupFileSend({
+			attachBtnSelector: '.chat-attach-btn',
+			onSend: (msg, ctx) => {
+				recordedCalls.push({ type: msg.type, ctx: { ...ctx }, userName: msg.userName });
+				// Simulate user switching to Room B and clearing Room A private mode right after file_start
+				if (msg.type === 'file_start') {
+					roomA.privateChatTargetId = null;
+					roomA.privateChatTargetName = null;
+					switchRoom(1);
+				}
+				return true;
+			}
+		});
+
+		document.querySelector('.chat-attach-btn').click();
+		const dropZone = document.querySelector('#file-drop-zone');
+		const file = new File([new Uint8Array(64)], 'secret.bin', { type: 'application/octet-stream' });
+		const dropEvt = new Event('drop', { bubbles: true, cancelable: true });
+		Object.defineProperty(dropEvt, 'dataTransfer', { value: { files: [file] } });
+		dropZone.dispatchEvent(dropEvt);
+
+		document.querySelector('.file-upload-send-btn').click();
+
+		// Wait until file_complete is sent after the 100ms batch timer
+		for (let i = 0; i < 40; i++) {
+			if (recordedCalls.some((c) => c.type === 'file_complete')) break;
+			await new Promise((r) => setTimeout(r, 25));
+		}
+
+		expect(recordedCalls.map((c) => c.type)).toEqual(['file_start', 'file_volume', 'file_complete']);
+		for (const call of recordedCalls) {
+			expect(call.ctx.roomId).toBe(roomA.roomId);
+			expect(call.ctx.privateChatTargetId).toBe('bob-id');
+			expect(call.ctx.privateChatTargetName).toBe('Bob');
+			expect(call.userName).toBe('alice');
+		}
+		roomsData.length = 0;
+	});
+
+	it('updates data-status, applies file-status-* classes, and handles quotes/brackets in remote fileId safely', () => {
+		window.fileTransfers = new Map();
+		const nastyId = 'peer"injected]1';
+		document.body.innerHTML = `
+			<div class="file-message" data-status="receiving">
+				<div class="file-progress-container">
+					<div class="file-progress-bar"><div class="file-progress" style="width: 0%"></div></div>
+					<div class="file-status"></div>
+				</div>
+				<button class="file-download-btn" type="button" style="display:none"></button>
+			</div>
+		`;
+		const card = document.querySelector('.file-message');
+		card.setAttribute('data-file-id', nastyId);
+
+		const transfer = {
+			fileId: nastyId,
+			fileName: 'weird.bin',
+			totalVolumes: 3,
+			receivedVolumes: new Set([0]),
+			volumeData: ['v0'],
+			status: 'incomplete'
+		};
+		window.fileTransfers.set(nastyId, transfer);
+
+		expect(() => updateFileProgress(nastyId)).not.toThrow();
+		expect(card.getAttribute('data-status')).toBe('incomplete');
+		expect(card.querySelector('.file-progress').classList.contains('file-status-incomplete')).toBe(true);
+		expect(card.querySelector('.file-status').classList.contains('file-status-incomplete')).toBe(true);
+
+		transfer.status = 'failed';
+		expect(() => updateFileProgress(nastyId)).not.toThrow();
+		expect(card.getAttribute('data-status')).toBe('failed');
+		expect(card.querySelector('.file-progress').classList.contains('file-status-failed')).toBe(true);
+		expect(card.querySelector('.file-status').classList.contains('file-status-failed')).toBe(true);
 	});
 });

@@ -14,7 +14,9 @@ import chacha from 'js-chacha20';
 import {
 	Buffer
 } from 'buffer';
-window.Buffer = Buffer;
+if (typeof window !== 'undefined') {
+	window.Buffer = Buffer;
+}
 
 // Keep each outbound frame within the Cloudflare Worker WebSocket frame cap (512 KB)
 const MAX_SERVER_FRAME_BYTES = 512 * 1024;
@@ -46,6 +48,7 @@ class NodeCrypt {
 			onClientList: callbacks.onClientList || null,
 			onClientMessage: callbacks.onClientMessage || null,
 			onReconnectFailed: callbacks.onReconnectFailed || null,
+			onClientDecryptFailed: callbacks.onClientDecryptFailed || null,
 		};
 		this.SERVER_KEY_STORAGE = 'nodecrypt_server_key';
 		try {
@@ -59,6 +62,7 @@ class NodeCrypt {
 		this.connection = null;
 		this.reconnect = null;
 		this.ping = null;
+		this.closeNotified = false;
 		this.channel = {};
 		this.setCredentials = this.setCredentials.bind(this);
 		this.connect = this.connect.bind(this);
@@ -111,6 +115,7 @@ class NodeCrypt {
 		this.stopPing();
 		this.serverKeys = null;
 		this.serverShared = null;
+		this.closeNotified = false;
 		this.channel = {};
 		try {
 			this.connection = new WebSocket(this.config.wsAddress);
@@ -145,23 +150,30 @@ class NodeCrypt {
 		this.callbacks.onClientSecured = null;
 		this.callbacks.onClientList = null;
 		this.callbacks.onClientMessage = null;
+		this.callbacks.onReconnectFailed = null;
+		this.callbacks.onClientDecryptFailed = null;
+		this.closeNotified = true;
 		this.clientEc = null;
 		this.serverKeys = null;
 		this.serverShared = null;
 		this.credentials = null;
-		this.connection.onopen = null;
-		this.connection.onmessage = null;
-		this.connection.onerror = null;
-		this.connection.onclose = null;
-		try {
-			this.connection.removeAllListeners()
-		} catch (error) {
-			this.logEvent('destruct', error, 'error')
-		}
-		try {
-			this.connection.close()
-		} catch (error) {
-			this.logEvent('destruct', error, 'error')
+		if (this.connection) {
+			this.connection.onopen = null;
+			this.connection.onmessage = null;
+			this.connection.onerror = null;
+			this.connection.onclose = null;
+			try {
+				if (typeof this.connection.removeAllListeners === 'function') {
+					this.connection.removeAllListeners()
+				}
+			} catch (error) {
+				this.logEvent('destruct', error, 'error')
+			}
+			try {
+				this.connection.close()
+			} catch (error) {
+				this.logEvent('destruct', error, 'error')
+			}
 		}
 		this.connection = null;
 		this.channel = {};
@@ -174,6 +186,7 @@ class NodeCrypt {
 		this.logEvent('onOpen');
 		// Reset reconnect attempts on successful connection
 		this.reconnectAttempts = 0;
+		this.closeNotified = false;
 		this.startPing();
 		try {
 			this.serverKeys = await crypto.subtle.generateKey({
@@ -330,6 +343,19 @@ class NodeCrypt {
 			const clientDecrypted = this.decryptClientMessage(serverDecrypted.p, this.channel[serverDecrypted.c].shared);
 			this.logEvent('onMessage-client-decrypted', clientDecrypted);
 			if (!this.isObject(clientDecrypted) || !this.isString(clientDecrypted.a)) {
+				const peer = this.channel[serverDecrypted.c];
+				if (!peer.username && !peer.decryptFailedNotified) {
+					peer.decryptFailedNotified = true;
+					if (this.callbacks.onClientDecryptFailed) {
+						try {
+							this.callbacks.onClientDecryptFailed({
+								clientId: serverDecrypted.c
+							});
+						} catch (error) {
+							this.logEvent('onMessage-client-decrypt-failed-callback', error, 'error');
+						}
+					}
+				}
 				return
 			}
 			if (clientDecrypted.a === 'u' && this.isString(clientDecrypted.p) && clientDecrypted.p.match(/\S+/) && !this.channel[serverDecrypted.c].username) {
@@ -366,38 +392,43 @@ class NodeCrypt {
 		}
 	}
 
+	// Unified connection drop handler (deduplicates onError + onClose for the same drop)
+	// 统一处理连接断开（避免同一次断开同时触发 onError 和 onClose 导致重复回调）
+	handleConnectionDrop(source, event) {
+		if (this.closeNotified) {
+			return;
+		}
+		this.closeNotified = true;
+		this.logEvent(source, event, source === 'onError' ? 'error' : undefined);
+		this.disconnect();
+		const hasCredentials = Boolean(this.credentials);
+		const willReconnect = hasCredentials && this.reconnectAttempts < this.maxReconnectAttempts;
+		const maxRetriesReached = hasCredentials && this.reconnectAttempts >= this.maxReconnectAttempts;
+		if (this.callbacks.onServerClosed) {
+			try {
+				this.callbacks.onServerClosed({
+					reconnecting: willReconnect,
+					maxRetriesReached
+				});
+			} catch (error) {
+				this.logEvent(`${source}-server-closed-callback`, error, 'error');
+			}
+		}
+		if (this.credentials) {
+			this.startReconnect();
+		}
+	}
+
 	// WebSocket error event handler
 	// WebSocket 错误事件处理
 	async onError(event) {
-		this.logEvent('onError', event, 'error');
-		this.disconnect();
-		if (this.credentials) {
-			this.startReconnect()
-		}
-		if (this.callbacks.onServerClosed) {
-			try {
-				this.callbacks.onServerClosed()
-			} catch (error) {
-				this.logEvent('onError-server-closed-callback', error, 'error')
-			}
-		}
+		this.handleConnectionDrop('onError', event);
 	}
 
 	// WebSocket close event handler
 	// WebSocket 关闭事件处理
 	async onClose(event) {
-		this.logEvent('onClose', event);
-		this.disconnect();
-		if (this.credentials) {
-			this.startReconnect()
-		}
-		if (this.callbacks.onServerClosed) {
-			try {
-				this.callbacks.onServerClosed()
-			} catch (error) {
-				this.logEvent('onClose-server-closed-callback', error, 'error')
-			}
-		}
+		this.handleConnectionDrop('onClose', event);
 	}
 
 	// Log events for debugging

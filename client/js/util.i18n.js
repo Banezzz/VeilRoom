@@ -33,6 +33,13 @@ const LANGUAGES = {
 			'ui.me': ' (me)',
 			'ui.anonymous': 'Anonymous',
 			'ui.start_private_chat': 'Select for private chat',
+			'ui.random_node': 'Generate Random Node',
+
+			// Connection status
+			'status.connecting': 'Connecting...',
+			'status.connected': 'Connected',
+			'status.reconnecting': 'Reconnecting...',
+			'status.disconnected': 'Disconnected',
 			
 			// Settings panel
 			'settings.title': 'Settings',
@@ -64,6 +71,13 @@ const LANGUAGES = {
 			'file.drag_drop': 'Drag and drop files here',
 			'file.or': 'or',
 			'file.browse_files': 'browse files',
+			'file.dir_not_supported': 'Folders are not supported directly. Please compress folders into a .zip archive first.',
+			'file.too_large': 'File exceeds the 50 MB size limit.',
+			'file.failed': 'Failed',
+			'file.incomplete': 'Incomplete',
+			'file.cancelled': 'Cancelled',
+			'file.max_size_hint': 'Max 50 MB per transfer',
+			'image.too_large': 'Image is too large (over 8MB)',
 			
 			// Notifications and messages
 			'notification.enabled': 'Notifications enabled',
@@ -75,6 +89,7 @@ const LANGUAGES = {
 			
 			// Actions and menu
 			'action.share': 'Share',
+			'action.clear_chat': 'Clear Chat & Cache',
 			'action.exit': 'Exit',
 			'action.emoji': 'Emoji',
 			'action.settings': 'Settings',
@@ -82,6 +97,7 @@ const LANGUAGES = {
 			'action.copy_message': 'Copy message',
 			'action.copied': 'Copied to clipboard!',
 			'action.share_copied': 'Share link copied!',
+			'action.share_failed': 'Failed to generate share link',
 			'action.copy_failed': 'Copy failed, text:',
 			'action.copy_url_failed': 'Copy failed, url:',
 			'action.nothing_to_copy': 'Nothing to copy',
@@ -97,6 +113,14 @@ const LANGUAGES = {
 			'system.private_message_failed': 'Cannot send private message to',
 			'system.private_file_failed': 'Cannot send private file to',
 			'system.user_not_connected': 'User might not be fully connected.',
+			'system.not_connected': 'Not connected to node. Waiting to reconnect...',
+			'system.empty_room_notice': 'No other online members in this room. Messages are not stored for offline users.',
+			'system.password_mismatch': 'Unable to decrypt a member in this room. Please verify everyone entered the exact same room password.',
+			'system.send_failed': 'Message failed to send. It may be too large or the connection was lost.',
+			'system.chat_cleared': 'Chat history and cached transfers cleared.',
+			'system.connection_lost': 'Connection lost. Reconnecting...',
+			'system.disconnected': 'Connection closed.',
+			'system.reconnect_failed': 'Unable to reconnect to node. Please refresh or rejoin.',
 					// Help page
 			'help.title': 'User Guide',
 			'help.back_to_login': 'Back to Login',
@@ -192,6 +216,13 @@ const LANGUAGES = {
 			'ui.me': '（我）',
 			'ui.anonymous': '匿名用户',
 			'ui.start_private_chat': '选择用户开始私信',
+			'ui.random_node': '随机生成安全节点',
+
+			// Connection status
+			'status.connecting': '连接中...',
+			'status.connected': '已连接',
+			'status.reconnecting': '重连中...',
+			'status.disconnected': '已断开',
 			
 			// Settings panel
 			'settings.title': '设置',
@@ -223,6 +254,13 @@ const LANGUAGES = {
 			'file.drag_drop': '拖拽文件到此处',
 			'file.or': '或',
 			'file.browse_files': '浏览文件',
+			'file.dir_not_supported': '暂不支持直接上传文件夹，请先将其压缩为 .zip 文件后再上传。',
+			'file.too_large': '文件超过 50 MB 大小限制。',
+			'file.failed': '传输失败',
+			'file.incomplete': '接收不完整',
+			'file.cancelled': '已取消',
+			'file.max_size_hint': '单次传输最大 50 MB',
+			'image.too_large': '图片过大（超过 8MB）',
 			
 			// Notifications and messages
 			'notification.enabled': '通知已启用',
@@ -234,6 +272,7 @@ const LANGUAGES = {
 			
 			// Actions and menu
 			'action.share': '分享',
+			'action.clear_chat': '清空聊天与缓存',
 			'action.exit': '退出',
 			'action.emoji': '表情',
 			'action.settings': '设置',
@@ -241,6 +280,7 @@ const LANGUAGES = {
 			'action.copy_message': '复制消息',
 			'action.copied': '已复制到剪贴板！',
 			'action.share_copied': '分享链接已复制！',
+			'action.share_failed': '生成分享链接失败',
 			'action.copy_failed': '复制失败，文本：',
 			'action.copy_url_failed': '复制失败，链接：',
 			'action.nothing_to_copy': '没有内容可复制',
@@ -256,6 +296,14 @@ const LANGUAGES = {
 			'system.private_message_failed': '无法发送私信给',
 			'system.private_file_failed': '无法发送私密文件给',
 			'system.user_not_connected': '用户可能未完全连接。',
+			'system.not_connected': '未连接到节点，正在等待重连...',
+			'system.empty_room_notice': '当前房间暂无其他在线成员。消息不会为离线用户保存。',
+			'system.password_mismatch': '无法解密房间内某位成员的数据，请确认所有人输入了完全一致的房间密码。',
+			'system.send_failed': '消息发送失败，内容可能过大或连接已断开。',
+			'system.chat_cleared': '已清空聊天记录与本地传输缓存。',
+			'system.connection_lost': '连接已断开，正在尝试重连...',
+			'system.disconnected': '连接已关闭。',
+			'system.reconnect_failed': '重连节点失败，请刷新页面或重新加入房间。',
 			
 			// Help page
 			'help.title': '使用说明',

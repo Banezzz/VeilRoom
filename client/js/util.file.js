@@ -2,15 +2,57 @@
 // 导入必要的模块
 import { deflate, inflate } from 'fflate';
 import { showFileUploadModal } from './util.fileUpload.js';
+import { roomsData, activeRoomIndex } from './room.js';
+import { t } from './util.i18n.js';
 
 // Volume chunk size configuration
 // Each volume undergoes base64 -> ChaCha20+base64 -> AES-CBC+base64 (~2.37x expansion),
 // so 96KB keeps each encrypted WebSocket frame (~230KB) well below the worker's 512KB limit.
 export const DEFAULT_VOLUME_SIZE = 96 * 1024; // 96KB
 
+// Maximum allowed file size (single file or combined archive)
+// 最大允许文件大小（单文件或合并归档）
+export const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50MB
+
+// WebSocket backpressure threshold before yielding batch sends
+// WebSocket 背压阈值（超过时暂停发送批次）
+const BACKPRESSURE_LIMIT_BYTES = 1024 * 1024; // 1MB
+const SEND_BATCH_DELAY_MS = 100;
+
 // File transfer state management
 // 文件传输状态管理
-window.fileTransfers = new Map();
+if (typeof window !== 'undefined' && !window.fileTransfers) {
+	window.fileTransfers = new Map();
+}
+
+function getFileTransfers() {
+	if (typeof window !== 'undefined') {
+		if (!window.fileTransfers) {
+			window.fileTransfers = new Map();
+		}
+		return window.fileTransfers;
+	}
+	return null;
+}
+
+function getActiveRoom() {
+	if (activeRoomIndex >= 0 && roomsData[activeRoomIndex]) {
+		return roomsData[activeRoomIndex];
+	}
+	return null;
+}
+
+function getActiveRoomId() {
+	return getActiveRoom()?.roomId ?? null;
+}
+
+function getTransferRoom(transfer) {
+	if (transfer && transfer.roomId) {
+		const matched = roomsData.find(r => r && r.roomId === transfer.roomId);
+		if (matched) return matched;
+	}
+	return getActiveRoom();
+}
 
 // DOM element cache for file progress updates (reduces querySelectorAll calls)
 // DOM元素缓存用于文件进度更新（减少querySelectorAll调用）
@@ -448,23 +490,25 @@ export function setupFileSend({
 	onSend
 }) {
 	const attachBtn = document.querySelector(attachBtnSelector);
-	
+
 	if (attachBtn) {
 		// 点击附件按钮显示文件上传模态框
 		// Click attach button to show file upload modal
 		attachBtn.addEventListener('click', (e) => {
 			e.preventDefault();
 			e.stopPropagation();
-			
+
 			showFileUploadModal(async (files) => {
-				// 传递 userName 给 onSend
-				const userName = window.roomsData && window.activeRoomIndex >= 0
-					? (window.roomsData[window.activeRoomIndex]?.myUserName || '')
-					: '';
+				const activeRoom = getActiveRoom();
+				const uploadContext = {
+					roomId: activeRoom?.roomId ?? null,
+					userName: activeRoom?.myUserName || '',
+					privateChatTargetId: activeRoom?.privateChatTargetId ?? null,
+					privateChatTargetName: activeRoom?.privateChatTargetName ?? null
+				};
 				await handleFilesUpload(files, (msg) => {
-					// 合并 userName 字段
-					onSend({ ...msg, userName });
-				});
+					return onSend({ ...msg, userName: uploadContext.userName }, uploadContext);
+				}, uploadContext.roomId);
 			});
 		});
 	}
@@ -472,11 +516,37 @@ export function setupFileSend({
 
 // Handle files upload
 // 处理文件上传
-async function handleFilesUpload(files, onSend) {
+async function handleFilesUpload(files, onSend, roomId = null) {
 	if (!files || files.length === 0) return;
-	
+
+	const transfers = getFileTransfers();
+	if (!transfers) return;
+
+	// Validate file size limits before compressing
+	let totalSize = 0;
+	for (const file of files) {
+		if (file.size > MAX_FILE_SIZE) {
+			if (window.addSystemMsg) {
+				window.addSystemMsg(
+					`${t('file.too_large', `File exceeds the ${formatFileSize(MAX_FILE_SIZE)} limit`)}: ${file.name}`
+				);
+			}
+			return;
+		}
+		totalSize += file.size;
+	}
+	if (totalSize > MAX_FILE_SIZE) {
+		if (window.addSystemMsg) {
+			window.addSystemMsg(
+				t('file.too_large', `Total file size exceeds the ${formatFileSize(MAX_FILE_SIZE)} limit`)
+			);
+		}
+		return;
+	}
+
 	const fileId = generateFileId();
-	
+	const transferRoomId = roomId !== null && roomId !== undefined ? roomId : getActiveRoomId();
+
 	try {
 		// Progress tracking (stubs for future use)
 		function showProgress(_message) {
@@ -486,19 +556,17 @@ async function handleFilesUpload(files, onSend) {
 		function updateProgress(_message) {
 			// Reserved for progress updates
 		}
-		
+
 		if (files.length === 1) {
 			// Single file upload
 			const file = files[0];
 			showProgress();
-			
+
 			const { volumes, originalSize, compressedSize, originalHash } = await compressFileToVolumes(file);
-			
+
 			updateProgress();
-			
-			// Create file transfer state
-			// Get current room index for cleanup tracking
-			const currentRoomIndex = window.activeRoomIndex !== undefined ? window.activeRoomIndex : -1;
+
+			// Create file transfer state tracked by stable roomId
 			const fileTransfer = {
 				fileId,
 				fileName: file.name,
@@ -508,13 +576,13 @@ async function handleFilesUpload(files, onSend) {
 				sentVolumes: 0,
 				status: 'sending',
 				originalHash,
-				roomIndex: currentRoomIndex
+				roomId: transferRoomId
 			};
 
-			window.fileTransfers.set(fileId, fileTransfer);
-			
+			transfers.set(fileId, fileTransfer);
+
 			// Send file start message
-			onSend({
+			const startResult = onSend({
 				type: 'file_start',
 				fileId,
 				fileName: file.name,
@@ -523,21 +591,28 @@ async function handleFilesUpload(files, onSend) {
 				totalVolumes: volumes.length,
 				originalHash
 			});
-			
+
+			if (startResult === false) {
+				fileTransfer.status = 'failed';
+				updateFileProgress(fileId);
+				if (window.addSystemMsg) {
+					window.addSystemMsg(`${t('system.file_send_failed', 'Failed to send files:')} ${file.name}`);
+				}
+				return;
+			}
+
 			// Send volumes
 			await sendVolumes(fileId, volumes, onSend, updateProgress, file.name);
-			
+
 		} else {
 			// Multiple files upload - create archive
 			showProgress();
-			
+
 			const { volumes, originalSize, compressedSize, archiveHash, fileCount, fileManifest } = await compressFilesToArchive(files);
-			
+
 			updateProgress();
-			
-			// Create file transfer state for archive
-			// Get current room index for cleanup tracking
-			const archiveRoomIndex = window.activeRoomIndex !== undefined ? window.activeRoomIndex : -1;
+
+			// Create file transfer state for archive tracked by stable roomId
 			const fileTransfer = {
 				fileId,
 				fileName: `${files.length} files.zip`, // Virtual archive name
@@ -550,13 +625,13 @@ async function handleFilesUpload(files, onSend) {
 				fileCount,
 				fileManifest,
 				isArchive: true,
-				roomIndex: archiveRoomIndex
+				roomId: transferRoomId
 			};
 
-			window.fileTransfers.set(fileId, fileTransfer);
-			
+			transfers.set(fileId, fileTransfer);
+
 			// Send archive start message
-			onSend({
+			const startResult = onSend({
 				type: 'file_start',
 				fileId,
 				fileName: `${files.length} files`,
@@ -568,11 +643,20 @@ async function handleFilesUpload(files, onSend) {
 				fileManifest,
 				isArchive: true
 			});
-			
+
+			if (startResult === false) {
+				fileTransfer.status = 'failed';
+				updateFileProgress(fileId);
+				if (window.addSystemMsg) {
+					window.addSystemMsg(`${t('system.file_send_failed', 'Failed to send files:')} ${files.length} files`);
+				}
+				return;
+			}
+
 			// Send volumes
 			await sendVolumes(fileId, volumes, onSend, updateProgress, `${files.length} files`);
 		}
-		
+
 	} catch (error) {
 		console.error('File compression error:', error);
 		if (window.addSystemMsg) {
@@ -581,64 +665,189 @@ async function handleFilesUpload(files, onSend) {
 	}
 }
 
-// Send volumes with progress tracking
-// 发送分卷并跟踪进度
-async function sendVolumes(fileId, volumes, onSend, updateProgress, fileName) {
-	const fileTransfer = window.fileTransfers.get(fileId);
-	if (!fileTransfer) return;
-	
+// Cancel an in-flight file transfer cleanly
+// 取消进行中的文件传输
+export function cancelFileTransfer(fileId) {
+	const transfers = getFileTransfers();
+	if (!transfers) return false;
+	const transfer = transfers.get(fileId);
+	if (!transfer) return false;
+	if (transfer.status === 'completed' || transfer.status === 'failed' || transfer.status === 'cancelled') {
+		return false;
+	}
+	if (transfer._sendTimer) {
+		clearTimeout(transfer._sendTimer);
+		transfer._sendTimer = null;
+	}
+	transfer.status = 'cancelled';
+	updateFileProgress(fileId);
+	if (typeof transfer._resolveSend === 'function') {
+		transfer._resolveSend(false);
+	}
+	return true;
+}
+
+// Clean up file transfers belonging to a specific room by stable roomId
+// 按稳定的 roomId 清理特定房间的文件传输
+export function cleanupRoomFileTransfers(roomId) {
+	const transfers = getFileTransfers();
+	if (!transfers || roomId === undefined || roomId === null) return 0;
+
+	let removed = 0;
+	for (const [fileId, transfer] of Array.from(transfers.entries())) {
+		const matchesRoom = typeof roomId === 'string'
+			? transfer.roomId === roomId
+			: transfer.roomIndex === roomId;
+
+		if (matchesRoom) {
+			if (transfer._sendTimer) {
+				clearTimeout(transfer._sendTimer);
+				transfer._sendTimer = null;
+			}
+			if (transfer.status === 'sending' || transfer.status === 'receiving') {
+				transfer.status = 'cancelled';
+			}
+			if (typeof transfer._resolveSend === 'function') {
+				transfer._resolveSend(false);
+			}
+			unregisterFileElement(fileId);
+			transfers.delete(fileId);
+			removed++;
+		}
+	}
+	return removed;
+}
+
+// Alias for clearing a room's file transfers (e.g., Clear Chat & Cache)
+// 清理房间文件传输的别名（用于清空聊天与缓存）
+export function clearRoomFileTransfers(roomId) {
+	return cleanupRoomFileTransfers(roomId);
+}
+
+// Send volumes with progress tracking, error handling, and WebSocket backpressure control
+// 发送分卷并跟踪进度，处理发送失败与 WebSocket 背压控制
+export function sendVolumes(fileId, volumes, onSend, updateProgress = () => {}, fileName = '') {
+	const transfers = getFileTransfers();
+	const fileTransfer = transfers ? transfers.get(fileId) : null;
+	if (!fileTransfer) return Promise.resolve(false);
+
 	let currentVolume = 0;
 	const batchSize = 5; // 每批发送5个分卷
-	
-	function sendNextBatch() {
-		if (currentVolume >= volumes.length) {
-			// 发送完成消息
-			onSend({
-				type: 'file_complete',
-				fileId
-			});
-			
-			fileTransfer.status = 'completed';
+
+	return new Promise((resolve) => {
+		function finish(ok) {
+			if (fileTransfer._sendTimer) {
+				clearTimeout(fileTransfer._sendTimer);
+				fileTransfer._sendTimer = null;
+			}
+			fileTransfer._resolveSend = null;
+			resolve(ok);
+		}
+
+		function markFailed() {
+			fileTransfer.status = 'failed';
 			updateFileProgress(fileId);
-			updateProgress(`✓ Sent ${fileName} successfully`);
-			return;
+			if (window.addSystemMsg) {
+				const label = fileName || fileTransfer.fileName || fileId;
+				window.addSystemMsg(`${t('system.file_send_failed', 'Failed to send files:')} ${label}`);
+			}
+			finish(false);
 		}
-		
-		// 发送当前批次
-		const batchEnd = Math.min(currentVolume + batchSize, volumes.length);
-		const batch = [];
-		
-		for (let i = currentVolume; i < batchEnd; i++) {
-			batch.push({
-				type: 'file_volume',
-				fileId,
-				volumeIndex: i,
-				volumeData: volumes[i],
-				isLast: i === volumes.length - 1
-			});
+
+		fileTransfer._resolveSend = finish;
+
+		function sendNextBatch() {
+			fileTransfer._sendTimer = null;
+
+			// Stop if transfer was cancelled, removed, or already failed
+			if (
+				!transfers.has(fileId) ||
+				fileTransfer.status === 'cancelled' ||
+				fileTransfer.status === 'failed'
+			) {
+				finish(false);
+				return;
+			}
+
+			// WebSocket backpressure check: yield without dropping volumes when buffer > 1MB
+			const rd = getTransferRoom(fileTransfer);
+			const bufferedAmount = rd?.chat?.connection?.bufferedAmount ?? 0;
+			if (bufferedAmount > BACKPRESSURE_LIMIT_BYTES) {
+				fileTransfer._sendTimer = setTimeout(sendNextBatch, SEND_BATCH_DELAY_MS);
+				return;
+			}
+
+			if (currentVolume >= volumes.length) {
+				// 发送完成消息
+				const completeResult = onSend({
+					type: 'file_complete',
+					fileId
+				});
+				if (completeResult === false) {
+					markFailed();
+					return;
+				}
+
+				fileTransfer.status = 'completed';
+				updateFileProgress(fileId);
+				updateProgress(`✓ Sent ${fileName} successfully`);
+				finish(true);
+				return;
+			}
+
+			// 发送当前批次
+			const batchEnd = Math.min(currentVolume + batchSize, volumes.length);
+
+			for (let i = currentVolume; i < batchEnd; i++) {
+				if (!transfers.has(fileId) || fileTransfer.status === 'cancelled') {
+					finish(false);
+					return;
+				}
+				const volumeMsg = {
+					type: 'file_volume',
+					fileId,
+					volumeIndex: i,
+					volumeData: volumes[i],
+					isLast: i === volumes.length - 1
+				};
+				const sendResult = onSend(volumeMsg);
+				if (sendResult === false) {
+					markFailed();
+					return;
+				}
+				fileTransfer.sentVolumes = i + 1;
+			}
+
+			// 更新发送进度
+			updateFileProgress(fileId);
+			currentVolume = batchEnd;
+
+			// 继续发送下一批，使用较短的延迟
+			fileTransfer._sendTimer = setTimeout(sendNextBatch, SEND_BATCH_DELAY_MS);
 		}
-		
-		// 发送批次中的所有分卷
-		batch.forEach(volumeMsg => onSend(volumeMsg));
-		
-		// 更新发送进度
-		fileTransfer.sentVolumes = batchEnd;
-		updateFileProgress(fileId);
-		
-		currentVolume = batchEnd;
-		
-		// 继续发送下一批，使用较短的延迟
-		setTimeout(sendNextBatch, 100);
+
+		// 开始发送
+		sendNextBatch();
+	});
+}
+
+function findFileElement(fileId) {
+	if (typeof document === 'undefined') return null;
+	const targetId = String(fileId ?? '');
+	const elements = document.querySelectorAll('[data-file-id]');
+	for (const el of elements) {
+		if (el.getAttribute('data-file-id') === targetId) {
+			return el;
+		}
 	}
-	
-	// 开始发送
-	sendNextBatch();
+	return null;
 }
 
 // Update file progress in chat using cached DOM elements
 // 使用缓存的DOM元素更新聊天中的文件进度
-function updateFileProgress(fileId) {
-	const transfer = window.fileTransfers.get(fileId);
+export function updateFileProgress(fileId) {
+	const transfers = getFileTransfers();
+	const transfer = transfers ? transfers.get(fileId) : null;
 	if (!transfer) return;
 
 	let cached = fileElementCache.get(fileId);
@@ -649,41 +858,121 @@ function updateFileProgress(fileId) {
 		if (cached) {
 			fileElementCache.delete(fileId);
 		}
-		const element = document.querySelector(`[data-file-id="${fileId}"]`);
+		const element = findFileElement(fileId);
 		if (!element) return;
 		registerFileElement(fileId, element);
 		cached = fileElementCache.get(fileId);
 	}
 
-	const { progressContainer, progressBar, statusText, downloadBtn } = cached;
+	const { element, progressContainer, progressBar, statusText, downloadBtn } = cached;
+	const terminalStatusClasses = ['file-status-failed', 'file-status-incomplete', 'file-status-cancelled'];
 
-	// Determine if sender (sender has no volumeData)
-	const isSender = !transfer.volumeData || transfer.volumeData.length === 0;
+	if (element) {
+		element.setAttribute('data-status', transfer.status);
+	}
+
+	// Determine if sender (sender has no receivedVolumes/volumeData)
+	const isSender = !transfer.receivedVolumes && (!transfer.volumeData || transfer.volumeData.length === 0);
 
 	if (transfer.status === 'sending') {
-		const progress = (transfer.sentVolumes / transfer.totalVolumes) * 100;
+		const progress = transfer.totalVolumes > 0 ? (transfer.sentVolumes / transfer.totalVolumes) * 100 : 0;
 		if (progressContainer) {
 			progressContainer.style.display = 'block';
 			progressContainer.classList.remove('fade-out');
 		}
-		if (progressBar) progressBar.style.width = `${progress}%`;
-		if (statusText) statusText.textContent = `Sending ${transfer.sentVolumes}/${transfer.totalVolumes}`;
+		if (progressBar) {
+			progressBar.classList.remove(...terminalStatusClasses);
+			progressBar.style.width = `${progress}%`;
+		}
+		if (statusText) {
+			statusText.classList.remove(...terminalStatusClasses);
+			statusText.textContent = `${t('file.sending', 'Sending')} ${transfer.sentVolumes}/${transfer.totalVolumes}`;
+		}
 		if (downloadBtn) {
 			downloadBtn.classList.remove('show', 'animate-in');
 			downloadBtn.style.display = 'none';
 		}
 	} else if (transfer.status === 'receiving') {
-		const progress = (transfer.receivedVolumes.size / transfer.totalVolumes) * 100;
+		const receivedCount = transfer.receivedVolumes ? transfer.receivedVolumes.size : 0;
+		const progress = transfer.totalVolumes > 0 ? (receivedCount / transfer.totalVolumes) * 100 : 0;
 		if (progressContainer) {
 			progressContainer.style.display = 'block';
 			progressContainer.classList.remove('fade-out');
 		}
-		if (progressBar) progressBar.style.width = `${progress}%`;
-		if (statusText) statusText.textContent = `Receiving ${transfer.receivedVolumes.size}/${transfer.totalVolumes}`;
+		if (progressBar) {
+			progressBar.classList.remove(...terminalStatusClasses);
+			progressBar.style.width = `${progress}%`;
+		}
+		if (statusText) {
+			statusText.classList.remove(...terminalStatusClasses);
+			statusText.textContent = `${t('file.receiving', 'Receiving')} ${receivedCount}/${transfer.totalVolumes}`;
+		}
 		if (downloadBtn) {
 			downloadBtn.classList.remove('show', 'animate-in');
 			downloadBtn.style.display = 'none';
 		}
+	} else if (transfer.status === 'failed') {
+		if (progressContainer) {
+			progressContainer.style.display = 'block';
+			progressContainer.classList.remove('fade-out');
+		}
+		if (progressBar) {
+			progressBar.classList.remove(...terminalStatusClasses);
+			progressBar.classList.add('file-status-failed');
+			progressBar.style.width = '100%';
+		}
+		if (statusText) {
+			statusText.classList.remove(...terminalStatusClasses);
+			statusText.classList.add('file-status-failed');
+			statusText.textContent = t('file.failed', 'Failed');
+		}
+		if (downloadBtn) {
+			downloadBtn.classList.remove('show', 'animate-in');
+			downloadBtn.style.display = 'none';
+		}
+		unregisterFileElement(fileId);
+	} else if (transfer.status === 'incomplete') {
+		const receivedCount = transfer.receivedVolumes ? transfer.receivedVolumes.size : 0;
+		const progress = transfer.totalVolumes > 0 ? (receivedCount / transfer.totalVolumes) * 100 : 0;
+		if (progressContainer) {
+			progressContainer.style.display = 'block';
+			progressContainer.classList.remove('fade-out');
+		}
+		if (progressBar) {
+			progressBar.classList.remove(...terminalStatusClasses);
+			progressBar.classList.add('file-status-incomplete');
+			progressBar.style.width = `${progress}%`;
+		}
+		if (statusText) {
+			statusText.classList.remove(...terminalStatusClasses);
+			statusText.classList.add('file-status-incomplete');
+			statusText.textContent = `${t('file.incomplete', 'Incomplete')} ${receivedCount}/${transfer.totalVolumes}`;
+		}
+		if (downloadBtn) {
+			downloadBtn.classList.remove('show', 'animate-in');
+			downloadBtn.style.display = 'none';
+		}
+		unregisterFileElement(fileId);
+	} else if (transfer.status === 'cancelled') {
+		if (progressContainer) {
+			progressContainer.style.display = 'block';
+			progressContainer.classList.remove('fade-out');
+		}
+		if (progressBar) {
+			progressBar.classList.remove(...terminalStatusClasses);
+			progressBar.classList.add('file-status-cancelled');
+			progressBar.style.width = '100%';
+		}
+		if (statusText) {
+			statusText.classList.remove(...terminalStatusClasses);
+			statusText.classList.add('file-status-cancelled');
+			statusText.textContent = t('file.cancelled', 'Cancelled');
+		}
+		if (downloadBtn) {
+			downloadBtn.classList.remove('show', 'animate-in');
+			downloadBtn.style.display = 'none';
+		}
+		unregisterFileElement(fileId);
 	} else if (transfer.status === 'completed') {
 		// Completion animation sequence
 		if (progressContainer) {
@@ -721,12 +1010,13 @@ function updateFileProgress(fileId) {
 
 // Handle incoming file messages
 // 处理接收到的文件消息
-export function handleFileMessage(message, isPrivate = false, roomIndex = -1) {
+export function handleFileMessage(message, isPrivate = false, roomId = null, isActiveRoom = true) {
+	if (!message || !message.type) return;
 	const { type } = message;
 
 	switch (type) {
 		case 'file_start':
-			handleFileStart(message, isPrivate, roomIndex);
+			handleFileStart(message, isPrivate, roomId, isActiveRoom);
 			break;
 		case 'file_volume':
 			handleFileVolume(message);
@@ -739,17 +1029,35 @@ export function handleFileMessage(message, isPrivate = false, roomIndex = -1) {
 
 // Handle file start message
 // 处理文件开始消息
-function handleFileStart(message, isPrivate, roomIndex = -1) {
-	const { fileId, fileName, originalSize, compressedSize, totalVolumes, originalHash, archiveHash, fileCount, fileManifest, isArchive, userName } = message;
+function handleFileStart(message, isPrivate, roomId = null, isActiveRoom = true) {
+	const transfers = getFileTransfers();
+	if (!transfers) return;
+
+	const {
+		fileId,
+		fileName,
+		originalSize,
+		compressedSize,
+		totalVolumes,
+		originalHash,
+		archiveHash,
+		fileCount,
+		fileManifest,
+		isArchive,
+		userName
+	} = message;
+
+	const resolvedRoomId = roomId !== null && roomId !== undefined ? roomId : getActiveRoomId();
+	const safeTotalVolumes = Number.isInteger(totalVolumes) && totalVolumes >= 0 ? totalVolumes : 0;
 
 	const fileTransfer = {
 		fileId,
 		fileName,
 		originalSize,
 		compressedSize,
-		totalVolumes,
+		totalVolumes: safeTotalVolumes,
 		receivedVolumes: new Set(),
-		volumeData: new Array(totalVolumes),
+		volumeData: new Array(safeTotalVolumes),
 		status: 'receiving',
 		originalHash,
 		archiveHash,
@@ -757,13 +1065,14 @@ function handleFileStart(message, isPrivate, roomIndex = -1) {
 		fileManifest,
 		isArchive,
 		userName, // 记录发送者名字
-		roomIndex // Track room for cleanup
+		roomId: resolvedRoomId // Track stable roomId for cleanup
 	};
 
-	window.fileTransfers.set(fileId, fileTransfer);
-	
-	// 添加文件消息到聊天
-	if (window.addOtherMsg) {
+	transfers.set(fileId, fileTransfer);
+
+	// Only render immediately in chat when this is the active room;
+	// inactive rooms already stored metadata in room.messages and render on switchRoom.
+	if (isActiveRoom && window.addOtherMsg) {
 		let displayData;
 		if (isArchive) {
 			displayData = {
@@ -774,6 +1083,7 @@ function handleFileStart(message, isPrivate, roomIndex = -1) {
 				totalVolumes,
 				fileCount,
 				isArchive: true,
+				archiveHash,
 				userName
 			};
 		} else {
@@ -783,10 +1093,11 @@ function handleFileStart(message, isPrivate, roomIndex = -1) {
 				fileName,
 				originalSize,
 				totalVolumes,
+				originalHash,
 				userName
 			};
 		}
-		
+
 		window.addOtherMsg(displayData, userName, userName, false, isPrivate ? 'file_private' : 'file');
 	}
 }
@@ -794,30 +1105,39 @@ function handleFileStart(message, isPrivate, roomIndex = -1) {
 // Handle file volume message
 // 处理文件分卷消息
 function handleFileVolume(message) {
+	const transfers = getFileTransfers();
+	if (!transfers) return;
 	const { fileId, volumeIndex, volumeData } = message;
-	const transfer = window.fileTransfers.get(fileId);
-	
-	if (!transfer) return;
-	
+	const transfer = transfers.get(fileId);
+
+	if (!transfer || transfer.status === 'cancelled') return;
+	if (!Number.isInteger(volumeIndex) || volumeIndex < 0 || volumeIndex >= transfer.totalVolumes) {
+		return;
+	}
+
 	transfer.receivedVolumes.add(volumeIndex);
 	transfer.volumeData[volumeIndex] = volumeData;
-	
+
 	updateFileProgress(fileId);
 }
 
 // Handle file complete message
 // 处理文件完成消息
 function handleFileComplete(message) {
+	const transfers = getFileTransfers();
+	if (!transfers) return;
 	const { fileId } = message;
-	const transfer = window.fileTransfers.get(fileId);
-	
-	if (!transfer) return;
-	
+	const transfer = transfers.get(fileId);
+
+	if (!transfer || transfer.status === 'cancelled') return;
+
 	// 检查是否所有分卷都已接收
-	if (transfer.receivedVolumes.size === transfer.totalVolumes) {
+	if (transfer.totalVolumes > 0 && transfer.receivedVolumes.size === transfer.totalVolumes) {
 		transfer.status = 'completed';
-		updateFileProgress(fileId);
+	} else {
+		transfer.status = 'incomplete';
 	}
+	updateFileProgress(fileId);
 }
 
 // Download file from volumes

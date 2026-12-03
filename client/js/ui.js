@@ -8,7 +8,8 @@ import {
 	roomsData,
 	activeRoomIndex,
 	togglePrivateChat,
-	exitRoom
+	exitRoom,
+	clearRoomFileTransfers
 } from './room.js';
 import {
 	escapeHTML
@@ -29,6 +30,42 @@ import {
 	encryptShareData,
 	decryptShareUrl
 } from './util.crypto.js';
+
+// Module-level guard flags to prevent duplicate global event listeners
+// 模块级标志位，防止重复注册全局事件监听器
+let mobileGlobalListenersBound = false;
+let moreMenuGlobalListenerBound = false;
+let moreMenuAnimating = false;
+
+// Normalize connection state and get localized display info
+// 规范化连接状态并获取本地化显示信息
+function getConnectionStatusInfo(state) {
+	switch (state) {
+		case 'reconnecting':
+			return { state: 'reconnecting', label: t('status.reconnecting', 'Reconnecting...') };
+		case 'disconnected':
+			return { state: 'disconnected', label: t('status.disconnected', 'Disconnected') };
+		case 'connecting':
+			return { state: 'connecting', label: t('status.connecting', 'Connecting...') };
+		case 'connected':
+		default:
+			return { state: 'connected', label: t('status.connected', 'Connected') };
+	}
+}
+
+// Update the live connection status badge in-place without re-rendering the header
+// 原地更新头部连接状态徽章，避免重绘整个标题栏
+export function updateConnectionStatusBadge(state) {
+	const badge = $id('connection-status-badge');
+	if (!badge) return;
+	const info = getConnectionStatusInfo(state);
+	badge.className = `connection-status-badge status-${info.state}`;
+	badge.dataset.state = info.state;
+	const textEl = badge.querySelector('.connection-status-text');
+	if (textEl) {
+		textEl.textContent = info.label;
+	}
+}
 
 // Utility functions for security and error handling
 // 安全和错误处理工具函数
@@ -84,6 +121,9 @@ async function executeMenuAction(action, closeMenuCallback) {
 			case 'share':
 				await handleShareAction();
 				break;
+			case 'clear':
+				handleClearChatAction();
+				break;
 			case 'exit':
 				handleExitAction();
 				break;
@@ -98,8 +138,8 @@ async function executeMenuAction(action, closeMenuCallback) {
 	}
 }
 
-// Handle share action with AES-GCM encryption
-// 使用AES-GCM加密处理分享操作
+// Handle share action with AES-GCM encryption using URL hash fragment
+// 使用AES-GCM加密和 URL Hash 片段处理分享操作（凭证不会发送到服务器）
 async function handleShareAction() {
 	const validation = validateRoomData(roomsData[activeRoomIndex]);
 	if (!validation.valid) {
@@ -116,8 +156,8 @@ async function handleShareAction() {
 		const encryptedRoom = await encryptShareData(roomName);
 		const encryptedPwd = password ? await encryptShareData(password) : '';
 
-		// Create share URL with encrypted data
-		let url = `${location.origin}${location.pathname}?r=${encodeURIComponent(encryptedRoom)}`;
+		// Put encrypted credentials in URL fragment (#...) so they are never sent in HTTP requests or server logs
+		let url = `${location.origin}${location.pathname}#r=${encodeURIComponent(encryptedRoom)}`;
 		if (encryptedPwd) {
 			url += `&p=${encodeURIComponent(encryptedPwd)}`;
 		}
@@ -126,6 +166,32 @@ async function handleShareAction() {
 	} catch (error) {
 		console.error('Share encryption failed:', error);
 		window.addSystemMsg && window.addSystemMsg(t('action.share_failed', 'Failed to generate share link'));
+	}
+}
+
+// Clear current room's chat history, DOM bubbles, and cached file transfers
+// 一键清空当前房间的聊天记录与文件传输缓存
+function handleClearChatAction() {
+	const rd = roomsData[activeRoomIndex];
+	if (!rd) return;
+
+	if (Array.isArray(rd.messages)) {
+		rd.messages.length = 0;
+	} else {
+		rd.messages = [];
+	}
+	rd._emptyRoomNoticeShown = false;
+
+	const chatArea = $id('chat-area');
+	if (chatArea) {
+		chatArea.innerHTML = '';
+	}
+
+	const clearKey = rd.roomId !== undefined && rd.roomId !== null ? rd.roomId : activeRoomIndex;
+	clearRoomFileTransfers(clearKey);
+
+	if (window.addSystemMsg) {
+		window.addSystemMsg(t('system.chat_cleared', 'Chat history and cached transfers cleared.'));
 	}
 }
 
@@ -147,16 +213,87 @@ function handleExitAction() {
 // Render the main header
 // 渲染主标题栏
 export function renderMainHeader() {
+	const headerEl = $id('main-header');
+	if (!headerEl) return;
 	const rd = roomsData[activeRoomIndex];
 	let roomName = rd ? rd.roomName : 'Room';
 	let onlineCount = rd && rd.userList ? rd.userList.length : 0;
-	if (rd && !rd.userList.some(u => u.clientId === rd.myId)) {
-		onlineCount += 1
+	if (rd && rd.userList && !rd.userList.some(u => u.clientId === rd.myId)) {
+		onlineCount += 1;
 	}
 	const safeRoomName = escapeHTML(roomName);
-	$id("main-header").innerHTML = `<button class="mobile-menu-btn"id="mobile-menu-btn"aria-label="Open Sidebar"><svg width="35px"height="35px"viewBox="0 0 24 24"fill="none"xmlns="http://www.w3.org/2000/svg"><g id="SVGRepo_bgCarrier"stroke-width="0"></g><g id="SVGRepo_tracerCarrier"stroke-linecap="round"stroke-linejoin="round"></g><g id="SVGRepo_iconCarrier"><path fill-rule="evenodd"clip-rule="evenodd"d="M21.4498 10.275L11.9998 3.1875L2.5498 10.275L2.9998 11.625H3.7498V20.25H20.2498V11.625H20.9998L21.4498 10.275ZM5.2498 18.75V10.125L11.9998 5.0625L18.7498 10.125V18.75H14.9999V14.3333L14.2499 13.5833H9.74988L8.99988 14.3333V18.75H5.2498ZM10.4999 18.75H13.4999V15.0833H10.4999V18.75Z"fill="#808080"></path></g></svg></button><div class="main-header-center"id="main-header-center"><div class="main-header-flex"><div class="group-title group-title-bold">#${safeRoomName}</div><span class="main-header-members">${onlineCount} ${t('ui.members', 'members')}</span></div></div><div class="main-header-actions"><button class="more-btn"id="more-btn"aria-label="More Options"><svg width="35px"height="35px"viewBox="0 0 24 24"fill="none"xmlns="http://www.w3.org/2000/svg"><g id="SVGRepo_bgCarrier"stroke-width="0"></g><g id="SVGRepo_tracerCarrier"stroke-linecap="round"stroke-linejoin="round"></g><g id="SVGRepo_iconCarrier"><circle cx="12"cy="6"r="1.5"fill="#808080"></circle><circle cx="12"cy="12"r="1.5"fill="#808080"></circle><circle cx="12"cy="18"r="1.5"fill="#808080"></circle></g></svg></button><button class="mobile-info-btn"id="mobile-info-btn"aria-label="Open Members"><svg width="35px"height="35px"viewBox="0 0 24 24"fill="none"xmlns="http://www.w3.org/2000/svg"><g id="SVGRepo_bgCarrier"stroke-width="0"></g><g id="SVGRepo_tracerCarrier"stroke-linecap="round"stroke-linejoin="round"></g><g id="SVGRepo_iconCarrier"><path fill-rule="evenodd"clip-rule="evenodd"d="M16.0603 18.307C14.89 19.0619 13.4962 19.5 12 19.5C10.5038 19.5 9.10996 19.0619 7.93972 18.307C8.66519 16.7938 10.2115 15.75 12 15.75C13.7886 15.75 15.3349 16.794 16.0603 18.307ZM17.2545 17.3516C16.2326 15.5027 14.2632 14.25 12 14.25C9.73663 14.25 7.76733 15.5029 6.74545 17.3516C5.3596 15.9907 4.5 14.0958 4.5 12C4.5 7.85786 7.85786 4.5 12 4.5C16.1421 4.5 19.5 7.85786 19.5 12C19.5 14.0958 18.6404 15.9908 17.2545 17.3516ZM21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12ZM12 12C13.2426 12 14.25 10.9926 14.25 9.75C14.25 8.50736 13.2426 7.5 12 7.5C10.7574 7.5 9.75 8.50736 9.75 9.75C9.75 10.9926 10.7574 12 12 12ZM12 13.5C14.0711 13.5 15.75 11.8211 15.75 9.75C15.75 7.67893 14.0711 6 12 6C9.92893 6 8.25 7.67893 8.25 9.75C8.25 11.8211 9.92893 13.5 12 13.5Z"fill="#808080"></path></g></svg></button><div class="more-menu"id="more-menu"><div class="more-menu-item"data-action="share">${t('action.share', 'Share')}</div><div class="more-menu-item"data-action="exit">${t('action.exit', 'Quit')}</div></div></div>`;
+	const statusInfo = getConnectionStatusInfo(rd ? rd.connectionState : 'connected');
+	const safeStatusLabel = escapeHTML(statusInfo.label);
+
+	headerEl.innerHTML = `<button class="mobile-menu-btn" id="mobile-menu-btn" aria-label="Open Sidebar"><svg width="35px" height="35px" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><g id="SVGRepo_bgCarrier" stroke-width="0"></g><g id="SVGRepo_tracerCarrier" stroke-linecap="round" stroke-linejoin="round"></g><g id="SVGRepo_iconCarrier"><path fill-rule="evenodd" clip-rule="evenodd" d="M21.4498 10.275L11.9998 3.1875L2.5498 10.275L2.9998 11.625H3.7498V20.25H20.2498V11.625H20.9998L21.4498 10.275ZM5.2498 18.75V10.125L11.9998 5.0625L18.7498 10.125V18.75H14.9999V14.3333L14.2499 13.5833H9.74988L8.99988 14.3333V18.75H5.2498ZM10.4999 18.75H13.4999V15.0833H10.4999V18.75Z" fill="#808080"></path></g></svg></button><div class="main-header-center" id="main-header-center"><div class="main-header-flex"><div class="group-title group-title-bold">#${safeRoomName}</div><span class="main-header-members">${onlineCount} ${t('ui.members', 'members')}</span><span class="connection-status-badge status-${statusInfo.state}" id="connection-status-badge" data-state="${statusInfo.state}" role="status" aria-live="polite"><span class="connection-status-dot"></span><span class="connection-status-text">${safeStatusLabel}</span></span></div></div><div class="main-header-actions"><button class="more-btn" id="more-btn" aria-label="More Options"><svg width="35px" height="35px" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><g id="SVGRepo_bgCarrier" stroke-width="0"></g><g id="SVGRepo_tracerCarrier" stroke-linecap="round" stroke-linejoin="round"></g><g id="SVGRepo_iconCarrier"><circle cx="12" cy="6" r="1.5" fill="#808080"></circle><circle cx="12" cy="12" r="1.5" fill="#808080"></circle><circle cx="12" cy="18" r="1.5" fill="#808080"></circle></g></svg></button><button class="mobile-info-btn" id="mobile-info-btn" aria-label="Open Members"><svg width="35px" height="35px" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><g id="SVGRepo_bgCarrier" stroke-width="0"></g><g id="SVGRepo_tracerCarrier" stroke-linecap="round" stroke-linejoin="round"></g><g id="SVGRepo_iconCarrier"><path fill-rule="evenodd" clip-rule="evenodd" d="M16.0603 18.307C14.89 19.0619 13.4962 19.5 12 19.5C10.5038 19.5 9.10996 19.0619 7.93972 18.307C8.66519 16.7938 10.2115 15.75 12 15.75C13.7886 15.75 15.3349 16.794 16.0603 18.307ZM17.2545 17.3516C16.2326 15.5027 14.2632 14.25 12 14.25C9.73663 14.25 7.76733 15.5029 6.74545 17.3516C5.3596 15.9907 4.5 14.0958 4.5 12C4.5 7.85786 7.85786 4.5 12 4.5C16.1421 4.5 19.5 7.85786 19.5 12C19.5 14.0958 18.6404 15.9908 17.2545 17.3516ZM21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12ZM12 12C13.2426 12 14.25 10.9926 14.25 9.75C14.25 8.50736 13.2426 7.5 12 7.5C10.7574 7.5 9.75 8.50736 9.75 9.75C9.75 10.9926 10.7574 12 12 12ZM12 13.5C14.0711 13.5 15.75 11.8211 15.75 9.75C15.75 7.67893 14.0711 6 12 6C9.92893 6 8.25 7.67893 8.25 9.75C8.25 11.8211 9.92893 13.5 12 13.5Z" fill="#808080"></path></g></svg></button><div class="more-menu" id="more-menu"><div class="more-menu-item" data-action="share">${t('action.share', 'Share')}</div><div class="more-menu-item" data-action="clear">${t('action.clear_chat', 'Clear Chat & Cache')}</div><div class="more-menu-item" data-action="exit">${t('action.exit', 'Quit')}</div></div></div>`;
 	setupMoreBtnMenu();
-	setupMobileUIHandlers()
+	setupMobileUIHandlers();
+}
+
+// Check if current viewport is mobile
+function isMobileViewport() {
+	return window.innerWidth <= 768;
+}
+
+// Update mobile header buttons and drawer visibility using current DOM elements
+function updateMobileBtnDisplay() {
+	const sidebar = document.getElementById('sidebar');
+	const rightbar = document.getElementById('rightbar');
+	const mobileMenuBtn = document.getElementById('mobile-menu-btn');
+	const mobileInfoBtn = document.getElementById('mobile-info-btn');
+	const sidebarMask = document.getElementById('mobile-sidebar-mask');
+	const rightbarMask = document.getElementById('mobile-rightbar-mask');
+
+	if (isMobileViewport()) {
+		if (mobileMenuBtn) mobileMenuBtn.style.display = 'flex';
+		if (mobileInfoBtn) mobileInfoBtn.style.display = 'flex';
+	} else {
+		if (mobileMenuBtn) mobileMenuBtn.style.display = 'none';
+		if (mobileInfoBtn) mobileInfoBtn.style.display = 'none';
+		if (sidebar) sidebar.classList.remove('mobile-open');
+		if (rightbar) rightbar.classList.remove('mobile-open');
+		if (sidebarMask) sidebarMask.classList.remove('active');
+		if (rightbarMask) rightbarMask.classList.remove('active');
+	}
+}
+
+// Global document click handler for closing sidebars (registered once)
+function handleGlobalSidebarClick(ev) {
+	const sidebar = document.getElementById('sidebar');
+	const rightbar = document.getElementById('rightbar');
+	const settingsSidebar = document.getElementById('settings-sidebar');
+	const mobileMenuBtn = document.getElementById('mobile-menu-btn');
+	const mobileInfoBtn = document.getElementById('mobile-info-btn');
+	const sidebarMask = document.getElementById('mobile-sidebar-mask');
+	const rightbarMask = document.getElementById('mobile-rightbar-mask');
+	const settingsBtn = $id('settings-btn');
+	const settingsBackBtn = $id('settings-back-btn');
+
+	const isSettingsButtonClick = settingsBtn && settingsBtn.contains(ev.target);
+	const isSettingsBackButtonClick = settingsBackBtn && settingsBackBtn.contains(ev.target);
+
+	if (settingsSidebar && (settingsSidebar.classList.contains('open') || settingsSidebar.classList.contains('mobile-open'))) {
+		if (!settingsSidebar.contains(ev.target) && !isSettingsButtonClick && !isSettingsBackButtonClick) {
+			closeSettingsPanel();
+		}
+	}
+
+	if (isMobileViewport()) {
+		if (sidebar && sidebar.classList.contains('mobile-open')) {
+			const isMenuBtnClick = mobileMenuBtn && mobileMenuBtn.contains(ev.target);
+			if (!sidebar.contains(ev.target) && !isMenuBtnClick) {
+				sidebar.classList.remove('mobile-open');
+				if (sidebarMask) sidebarMask.classList.remove('active');
+			}
+		}
+		if (rightbar && rightbar.classList.contains('mobile-open')) {
+			const isInfoBtnClick = mobileInfoBtn && mobileInfoBtn.contains(ev.target);
+			if (!rightbar.contains(ev.target) && !isInfoBtnClick) {
+				rightbar.classList.remove('mobile-open');
+				if (rightbarMask) rightbarMask.classList.remove('active');
+			}
+		}
+	}
 }
 
 // Setup mobile UI event handlers
@@ -170,95 +307,42 @@ export function setupMobileUIHandlers() {
 	const sidebarMask = document.getElementById('mobile-sidebar-mask');
 	const rightbarMask = document.getElementById('mobile-rightbar-mask');
 
-	function isMobile() {
-		return window.innerWidth <= 768
-	}
-
-	function updateMobileBtnDisplay() {
-		if (isMobile()) {
-			if (mobileMenuBtn) mobileMenuBtn.style.display = 'flex';
-			if (mobileInfoBtn) mobileInfoBtn.style.display = 'flex'
-		} else {
-			if (mobileMenuBtn) mobileMenuBtn.style.display = 'none';
-			if (mobileInfoBtn) mobileInfoBtn.style.display = 'none';
-			if (sidebar) sidebar.classList.remove('mobile-open');
-			if (rightbar) rightbar.classList.remove('mobile-open');
-			if (sidebarMask) sidebarMask.classList.remove('active');
-			if (rightbarMask) rightbarMask.classList.remove('active')
-		}
-	}
 	updateMobileBtnDisplay();
-	window.addEventListener('resize', updateMobileBtnDisplay);
+
 	if (mobileMenuBtn && sidebar && sidebarMask) {
 		mobileMenuBtn.onclick = function(e) {
 			e.stopPropagation();
 			sidebar.classList.add('mobile-open');
-			sidebarMask.classList.add('active')
-		};		sidebarMask.onclick = function() {
-			// Check if settings sidebar is open
+			sidebarMask.classList.add('active');
+		};
+		sidebarMask.onclick = function() {
 			if (settingsSidebar && settingsSidebar.classList.contains('mobile-open')) {
 				closeSettingsPanel();
 			} else {
 				sidebar.classList.remove('mobile-open');
 				sidebarMask.classList.remove('active');
 			}
-		}
+		};
 	}
+
 	if (mobileInfoBtn && rightbar && rightbarMask) {
 		mobileInfoBtn.onclick = function(e) {
 			e.stopPropagation();
 			rightbar.classList.add('mobile-open');
-			rightbarMask.classList.add('active')
+			rightbarMask.classList.add('active');
 		};
 		rightbarMask.onclick = function() {
 			rightbar.classList.remove('mobile-open');
-			rightbarMask.classList.remove('active')
-		}
-	}	// Consolidated click event listener for closing sidebars
-	document.addEventListener('click', function(ev) {
-		const settingsBtn = $id('settings-btn');
-		const isSettingsButtonClick = settingsBtn && settingsBtn.contains(ev.target);
-		const isSettingsBackButtonClick = $id('settings-back-btn') && $id('settings-back-btn').contains(ev.target);
+			rightbarMask.classList.remove('active');
+		};
+	}
 
-		// Close settings sidebar if open and click is outside (and not on the open button or back button)
-		if (settingsSidebar && (settingsSidebar.classList.contains('open') || settingsSidebar.classList.contains('mobile-open'))) {
-			if (!settingsSidebar.contains(ev.target) && !isSettingsButtonClick && !isSettingsBackButtonClick) {
-				closeSettingsPanel();
-			}
-		}
-
-		if (isMobile()) {
-			// Mobile-specific logic
-			if (sidebar && sidebar.classList.contains('mobile-open')) {
-				if (!sidebar.contains(ev.target) && ev.target !== mobileMenuBtn) {
-					sidebar.classList.remove('mobile-open');
-					if (sidebarMask) sidebarMask.classList.remove('active');
-				}
-			}
-			if (settingsSidebar && settingsSidebar.classList.contains('mobile-open')) {
-				// 检查点击目标是否为设置按钮本身
-				const isSettingsButton = settingsBtn && settingsBtn.contains(ev.target);
-				if (!settingsSidebar.contains(ev.target) && !isSettingsButton) {
-					closeSettingsPanel();
-				}
-			}
-			if (rightbar && rightbar.classList.contains('mobile-open')) {
-				if (!rightbar.contains(ev.target) && ev.target !== mobileInfoBtn) {
-					rightbar.classList.remove('mobile-open');
-					if (rightbarMask) rightbarMask.classList.remove('active');
-				}
-			}
-		} else {
-			// Desktop-specific logic
-			// 如果设置侧边栏打开，并且点击位置在侧边栏外部且不是设置按钮本身
-			if (settingsSidebar && settingsSidebar.classList.contains('open')) {
-				const isSettingsButton = settingsBtn && settingsBtn.contains(ev.target);
-				if (!settingsSidebar.contains(ev.target) && !isSettingsButton) {
-					closeSettingsPanel();
-				}
-			}
-		}
-	})
+	// Register window/document listeners ONCE to prevent memory/handler leaks across re-renders
+	if (!mobileGlobalListenersBound) {
+		mobileGlobalListenersBound = true;
+		window.addEventListener('resize', updateMobileBtnDisplay);
+		document.addEventListener('click', handleGlobalSidebarClick);
+	}
 }
 
 // Render the user/member list
@@ -271,6 +355,9 @@ export function renderUserList(updateHeader = false) {
 	if (!rd) return;
 	const me = rd.userList.find(u => u.clientId === rd.myId);
 	const others = rd.userList.filter(u => u.clientId !== rd.myId);
+	if (others.length > 0) {
+		rd._emptyRoomNoticeShown = false;
+	}
 	// 新增：如有其他成员，顶部插入简洁提示
 	if (others.length > 0) {
 		const tip = document.createElement('div');
@@ -307,82 +394,251 @@ export function createUserItem(user, isMe) {
 	return div
 }
 
+// Open the current 'more' menu
+function openMoreMenu() {
+	const menu = $id('more-menu');
+	if (!menu) return;
+	moreMenuAnimating = false;
+	menu.style.display = 'block';
+	menu.classList.remove('close');
+	menu.offsetHeight; // Force reflow for transition
+	menu.classList.add('open');
+}
+
+// Close the current 'more' menu
+function closeMoreMenu() {
+	const menu = $id('more-menu');
+	if (!menu || !menu.classList.contains('open') || moreMenuAnimating) return;
+	moreMenuAnimating = true;
+	menu.classList.remove('open');
+	menu.classList.add('close');
+	setTimeout(() => {
+		const currentMenu = $id('more-menu');
+		if (currentMenu && currentMenu.classList.contains('close')) {
+			currentMenu.style.display = 'none';
+		}
+		moreMenuAnimating = false;
+	}, 300);
+}
+
+// Global document click listener for hiding 'more' menu (registered once)
+function handleGlobalMoreMenuClick(ev) {
+	const menu = $id('more-menu');
+	const btn = $id('more-btn');
+	if (!menu || !menu.classList.contains('open')) return;
+	if (!menu.contains(ev.target) && !(btn && btn.contains(ev.target))) {
+		closeMoreMenu();
+	}
+}
+
 // Setup the 'more' button menu
 // 设置"更多"按钮菜单
 export function setupMoreBtnMenu() {
 	const btn = $id('more-btn');
 	const menu = $id('more-menu');
 	if (!btn || !menu) return;
-	let animating = false;
-
-	// Open the menu
-	// 打开菜单
-	function openMenu() {
-		menu.style.display = 'block';
-		menu.classList.remove('close');
-		// 强制触发重绘，然后添加打开动画
-		menu.offsetHeight; // 强制重绘
-		menu.classList.add('open');
-	}
-
-	// Close the menu
-	// 关闭菜单
-	function closeMenu() {
-		if (animating) return;
-		animating = true;
-		menu.classList.remove('open');
-		menu.classList.add('close');
-		setTimeout(() => {
-			if (menu.classList.contains('close')) menu.style.display = 'none';
-			animating = false;
-		}, 300);
-	}
+	moreMenuAnimating = false;
 
 	btn.onclick = function(e) {
 		e.stopPropagation();
 		if (menu.classList.contains('open')) {
-			closeMenu();
+			closeMoreMenu();
 		} else {
-			openMenu();
+			openMoreMenu();
 		}
 	};
 
 	menu.onclick = function(e) {
-		if (e.target.classList.contains('more-menu-item')) {
-			const action = e.target.dataset.action;
-			executeMenuAction(action, closeMenu);
+		const item = e.target.closest('.more-menu-item');
+		if (item) {
+			const action = item.dataset.action;
+			executeMenuAction(action, closeMoreMenu);
 		}
 	};
 
-	document.addEventListener('click', function hideMenu(ev) {
-		if (!menu.contains(ev.target) && ev.target !== btn) {
-			closeMenu();
-		}
-	});
-
 	menu.addEventListener('animationend', function(_e) {
-		animating = false;
+		moreMenuAnimating = false;
 	});
 
 	menu.addEventListener('transitionend', function(_e) {
-		animating = false;
+		moreMenuAnimating = false;
+	});
+
+	if (!moreMenuGlobalListenerBound) {
+		moreMenuGlobalListenerBound = true;
+		document.addEventListener('click', handleGlobalMoreMenuClick);
+	}
+}
+
+// Disallow leading/trailing whitespace on password inputs while preserving all symbols/punctuation
+// 密码输入框仅禁止首尾空白，保留标点和符号以支持强密码
+export function preventPasswordSpaces(input) {
+	if (!input || input._passwordSpaceGuardBound) return;
+	input._passwordSpaceGuardBound = true;
+
+	input.addEventListener('keydown', function(e) {
+		if (input.readOnly) return;
+		if (e.key === ' ' && input.selectionStart === 0) {
+			e.preventDefault();
+		}
+	});
+
+	input.addEventListener('paste', function(e) {
+		if (input.readOnly || !e.clipboardData) return;
+		const pasted = e.clipboardData.getData('text');
+		if (typeof pasted === 'string' && pasted !== pasted.trim()) {
+			e.preventDefault();
+			const trimmed = pasted.trim();
+			const start = input.selectionStart ?? input.value.length;
+			const end = input.selectionEnd ?? input.value.length;
+			const nextVal = input.value.slice(0, start) + trimmed + input.value.slice(end);
+			input.value = nextVal.trim();
+		}
+	});
+
+	input.addEventListener('input', function(e) {
+		if (input.readOnly) return;
+		const cleaned = e?.inputType === 'insertFromPaste'
+			? input.value.trim()
+			: input.value.replace(/^\s+/, '');
+		if (cleaned !== input.value) {
+			input.value = cleaned;
+		}
+	});
+
+	input.addEventListener('blur', function() {
+		if (input.readOnly) return;
+		const trimmed = input.value.trim();
+		if (trimmed !== input.value) {
+			input.value = trimmed;
+		}
 	});
 }
 
-// Prevent space and special character input
-// 禁止输入空格和特殊字符
+// Prevent whitespace and unsafe special characters in username / room name fields (allowing '-', '_', '.', "'")
+// 禁止用户名和节点名输入空白及不安全字符（允许 '-'、'_'、'.' 和 "'"）
 export function preventSpaceInput(input) {
 	if (!input) return;
+	if (input.type === 'password') {
+		preventPasswordSpaces(input);
+		return;
+	}
+	if (input._spaceGuardBound) return;
+	input._spaceGuardBound = true;
+
+	const allowedPunct = new Set(['-', '_', '.', "'"]);
+
 	input.addEventListener('keydown', function(e) {
-		if (e.key === ' ' || (/[\u0000-\u007f]/.test(e.key) && /[\p{P}\p{S}]/u.test(e.key) && e.key !== "'")) {
-			e.preventDefault()
+		if (e.ctrlKey || e.metaKey || e.altKey || !e.key || e.key.length > 1) {
+			return;
+		}
+		if (/\s/.test(e.key) || (/[\u0000-\u007f]/.test(e.key) && /[\p{P}\p{S}]/u.test(e.key) && !allowedPunct.has(e.key))) {
+			e.preventDefault();
 		}
 	});
 	input.addEventListener('input', function(_e) {
-		input.value = input.value.replace(/[\s\p{P}\p{S}]/gu, function(match) {
-			return match === "'" ? "'" : ''
-		})
-	})
+		const cleaned = input.value.replace(/[\s\u0000-\u001f\u007f\p{P}\p{S}]/gu, function(match) {
+			return allowedPunct.has(match) ? match : '';
+		});
+		if (cleaned !== input.value) {
+			input.value = cleaned;
+		}
+	});
+}
+
+// Cryptographically strong random character picker using rejection sampling
+function pickRandomChars(length, alphabet) {
+	const result = [];
+	const maxValid = Math.floor(256 / alphabet.length) * alphabet.length;
+	const buf = new Uint8Array(Math.max(16, length * 2));
+	while (result.length < length) {
+		crypto.getRandomValues(buf);
+		for (let i = 0; i < buf.length && result.length < length; i++) {
+			const byte = buf.at(i);
+			if (byte < maxValid) {
+				result.push(alphabet.charAt(byte % alphabet.length));
+			}
+		}
+	}
+	return result.join('');
+}
+
+// Generate a random room name like "node-a7x9k2"
+export function generateRandomRoomName() {
+	return 'node-' + pickRandomChars(6, 'abcdefghijklmnopqrstuvwxyz0123456789');
+}
+
+// Generate a cryptographically strong random password (default 16 chars)
+export function generateRandomPassword(length = 16) {
+	const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+	const lower = 'abcdefghijkmnopqrstuvwxyz';
+	const digits = '23456789';
+	const symbols = '!@#$%^&*-_+=';
+	const all = upper + lower + digits + symbols;
+
+	const chars = [
+		pickRandomChars(1, upper),
+		pickRandomChars(1, lower),
+		pickRandomChars(1, digits),
+		pickRandomChars(1, symbols),
+		...pickRandomChars(Math.max(0, length - 4), all).split('')
+	].slice(0, length);
+
+	// Cryptographically secure Fisher-Yates shuffle
+	const randBytes = new Uint8Array(chars.length);
+	crypto.getRandomValues(randBytes);
+	for (let i = chars.length - 1; i > 0; i--) {
+		const j = randBytes.at(i) % (i + 1);
+		const tmp = chars.at(i);
+		chars.splice(i, 1, chars.at(j));
+		chars.splice(j, 1, tmp);
+	}
+	return chars.join('');
+}
+
+// Fill random node credentials into the specified login form
+function fillRandomNode(idPrefix = '') {
+	const roomInput = document.getElementById('roomName' + idPrefix);
+	const pwdInput = document.getElementById('password' + idPrefix);
+	const userInput = document.getElementById('userName' + idPrefix);
+
+	if (roomInput) {
+		roomInput.readOnly = false;
+		roomInput.style.background = '';
+		roomInput.style.border = '';
+		if (roomInput._warnTip && roomInput._warnTip.parentNode) {
+			roomInput._warnTip.parentNode.removeChild(roomInput._warnTip);
+			roomInput._warnTip = null;
+		}
+		roomInput.value = generateRandomRoomName();
+		roomInput.dispatchEvent(new Event('input', { bubbles: true }));
+	}
+
+	if (pwdInput) {
+		pwdInput.readOnly = false;
+		pwdInput.style.background = '';
+		pwdInput.style.color = '';
+		pwdInput.placeholder = '';
+		pwdInput.value = generateRandomPassword(16);
+		pwdInput.dispatchEvent(new Event('input', { bubbles: true }));
+	}
+
+	if (userInput && !userInput.value.trim()) {
+		userInput.focus();
+	}
+}
+
+// Wire input guards and quick-create button on a login form container
+function setupLoginFormControls(container, idPrefix = '') {
+	if (!container) return;
+	preventSpaceInput(container.querySelector('#userName' + idPrefix));
+	preventSpaceInput(container.querySelector('#roomName' + idPrefix));
+	preventPasswordSpaces(container.querySelector('#password' + idPrefix));
+
+	const randomBtn = container.querySelector('#randomNodeBtn' + idPrefix);
+	if (randomBtn) {
+		randomBtn.onclick = () => fillRandomNode(idPrefix);
+	}
 }
 
 // Login form submit handler
@@ -437,7 +693,7 @@ export function loginFormHandler(modal) {
 		window.joinRoom(userName, roomName, password, modal, function(success) {
 			if (!success && btn) {
 				btn.disabled = false;
-				btn.innerText = 'ENTER'
+				btn.innerText = t('ui.enter', 'ENTER');
 			}
 		})
 	}
@@ -448,18 +704,21 @@ export function loginFormHandler(modal) {
 export function generateLoginForm(isModal = false) {
 	const idPrefix = isModal ? '-modal' : '';
 	return `		<div class="input-group">
-			<input id="userName${idPrefix}" type="text" autocomplete="username" required minlength="1" maxlength="15" placeholder="">
+			<input id="userName${idPrefix}" type="text" autocomplete="username" required minlength="1" maxlength="32" placeholder="">
 			<label for="userName${idPrefix}" class="floating-label">${t('ui.username', 'Username')}</label>
 		</div>
 		<div class="input-group">
-			<input id="roomName${idPrefix}" type="text" required minlength="1" maxlength="15" placeholder="">
+			<input id="roomName${idPrefix}" type="text" required minlength="1" maxlength="32" placeholder="">
 			<label for="roomName${idPrefix}" class="floating-label">${t('ui.node_name', 'Node Name')}</label>
 		</div>
 		<div class="input-group">
-			<input id="password${idPrefix}" type="password" autocomplete="${isModal ? 'off' : 'current-password'}" minlength="1" maxlength="15" placeholder="">
+			<input id="password${idPrefix}" type="password" autocomplete="${isModal ? 'off' : 'current-password'}" minlength="1" maxlength="64" placeholder="">
 			<label for="password${idPrefix}" class="floating-label">${t('ui.node_password', 'Node Password')} <span class="optional">${t('ui.optional', '(optional)')}</span></label>
 		</div>
-		<button type="submit" class="login-btn">${t('ui.enter', 'ENTER')}</button>
+		<div class="login-btn-group">
+			<button type="button" class="random-node-btn" id="randomNodeBtn${idPrefix}">${t('ui.random_node', 'Generate Random Node')}</button>
+			<button type="submit" class="login-btn">${t('ui.enter', 'ENTER')}</button>
+		</div>
 	`;
 }
 export function openLoginModal() {
@@ -468,11 +727,10 @@ export function openLoginModal() {
 	modal.innerHTML = `<div class="login-modal-bg"></div><div class="login-modal-card"><button class="login-modal-close login-modal-close-abs">&times;</button><h1>${t('ui.enter_node', 'Enter a Node')}</h1><form id="login-form-modal">${generateLoginForm(true)}</form></div>`;
 	document.body.appendChild(modal);
 	modal.querySelector('.login-modal-close').onclick = () => modal.remove();
-	preventSpaceInput(modal.querySelector('#userName-modal'));
-	preventSpaceInput(modal.querySelector('#roomName-modal'));
-	preventSpaceInput(modal.querySelector('#password-modal'));	const form = modal.querySelector('#login-form-modal');
+	setupLoginFormControls(modal, '-modal');
+	const form = modal.querySelector('#login-form-modal');
 	form.addEventListener('submit', loginFormHandler(modal));
-	autofillRoomPwd('-modal')
+	autofillRoomPwd('-modal');
 }
 
 // Setup member list tabs
@@ -487,10 +745,24 @@ export function setupTabs() {
 	}
 }
 
-// Autofill room and password from URL with AES-GCM decryption
-// 使用AES-GCM解密从URL自动填充房间和密码
+// Safe URI component decoding helper
+function safeDecodeParam(value) {
+	try {
+		return decodeURIComponent(value);
+	} catch {
+		return value;
+	}
+}
+
+// Autofill room and password from URL hash (#r=...&p=...) with search fallback
+// 优先从 URL Hash 解密自动填充房间和密码，兼容旧版查询参数链接
 export async function autofillRoomPwd(formPrefix = '') {
-	const params = new URLSearchParams(window.location.search);
+	const hashStr = window.location.hash ? window.location.hash.slice(1) : '';
+	const hashParams = new URLSearchParams(hashStr);
+	const searchParams = new URLSearchParams(window.location.search);
+
+	const hasHashShare = hashParams.has('r') || hashParams.has('node');
+	const params = hasHashShare ? hashParams : searchParams;
 
 	// Check for new encrypted format first
 	const encryptedRoom = params.get('r');
@@ -507,18 +779,18 @@ export async function autofillRoomPwd(formPrefix = '') {
 	if (encryptedRoom) {
 		// New encrypted format - supports both AES-GCM and legacy Caesar cipher
 		try {
-			roomValue = await decryptShareUrl(decodeURIComponent(encryptedRoom));
+			roomValue = await decryptShareUrl(safeDecodeParam(encryptedRoom));
 			if (encryptedPwd) {
-				pwdValue = await decryptShareUrl(decodeURIComponent(encryptedPwd));
+				pwdValue = await decryptShareUrl(safeDecodeParam(encryptedPwd));
 			}
 		} catch (error) {
 			console.error('Share link decryption failed:', error);
 		}
 	} else if (plaintextRoom) {
 		// Old plaintext format - show security warning
-		roomValue = decodeURIComponent(plaintextRoom);
+		roomValue = safeDecodeParam(plaintextRoom);
 		if (plaintextPwd) {
-			pwdValue = decodeURIComponent(plaintextPwd);
+			pwdValue = safeDecodeParam(plaintextPwd);
 		}
 		isPlaintext = true;
 
@@ -528,34 +800,32 @@ export async function autofillRoomPwd(formPrefix = '') {
 		}
 	}
 
-	// Fill in the form fields
+	// Fill in the form fields (IDs are roomName / roomName-modal, password / password-modal)
 	if (roomValue) {
-		const roomInput = document.getElementById(formPrefix + 'roomName');
+		const roomInput = document.getElementById('roomName' + formPrefix);
 		if (roomInput) {
 			roomInput.value = roomValue;
 			roomInput.readOnly = true;
-			roomInput.style.background = isPlaintext ? '#fff9e6' : '#f5f5f5'; // Yellow tint for plaintext
+			roomInput.style.background = isPlaintext ? '#fff9e6' : '#f5f5f5';
 		}
 
 		// Always lock password field when coming from a share link
-		const pwdInput = document.getElementById(formPrefix + 'password');
+		const pwdInput = document.getElementById('password' + formPrefix);
 		if (pwdInput) {
-			pwdInput.value = pwdValue; // Will be empty string if no password
+			pwdInput.value = pwdValue;
 			pwdInput.readOnly = true;
-			pwdInput.style.background = isPlaintext ? '#fff9e6' : '#f5f5f5'; // Yellow tint for plaintext
+			pwdInput.style.background = isPlaintext ? '#fff9e6' : '#f5f5f5';
 
 			// Add visual indicator for no password and keep label floating
 			if (!pwdValue) {
-				pwdInput.placeholder = 'No password required';
-				// Add a space to make the input appear "filled" so the label stays floating
+				pwdInput.placeholder = t('file.no_password_required', 'No password required');
 				pwdInput.value = ' ';
-				// Make the text invisible but keep the label floating behavior
 				pwdInput.style.color = 'transparent';
 			}
 		}
 	}
 
-	// Clear URL parameters for security
+	// Clear both URL hash and query string for security
 	if (roomValue || pwdValue) {
 		window.history.replaceState({}, '', location.pathname);
 	}
@@ -565,16 +835,28 @@ export async function autofillRoomPwd(formPrefix = '') {
 // Initialize login form
 export function initLoginForm() {
 	const loginFormContainer = document.getElementById('login-form');
-	if (loginFormContainer && loginFormContainer.children.length === 0) {
-		// 只有当登录表单为空时才初始化
-		// Only initialize if login form is empty
-		loginFormContainer.innerHTML = generateLoginForm(false);
+	if (loginFormContainer) {
+		if (loginFormContainer.children.length === 0) {
+			loginFormContainer.innerHTML = generateLoginForm(false);
+		}
+		setupLoginFormControls(loginFormContainer, '');
 	}
-	
-	// 为登录页面添加class，用于手机适配
+
 	// Add class to login page for mobile adaptation
 	document.body.classList.add('login-page');
 }
+
+// Listen for live connection state changes from room.js
+// 监听来自 room.js 的连接状态变更事件
+window.addEventListener('connectionStateChange', (e) => {
+	const rd = roomsData[activeRoomIndex];
+	if (!rd) return;
+	const detail = e?.detail || {};
+	if (detail.roomId !== undefined && rd.roomId !== undefined && detail.roomId !== rd.roomId) {
+		return;
+	}
+	updateConnectionStatusBadge(detail.state || rd.connectionState || 'connected');
+});
 
 // Listen for language change events to refresh UI
 // 监听语言变更事件刷新UI
@@ -582,18 +864,54 @@ window.addEventListener('languageChange', () => {
 	// Refresh main header and user list
 	renderMainHeader();
 	renderUserList(false);
-	
+
 	// Refresh chat input placeholder
 	updateChatInputStyle();
 });
 
 // Listen for regenerate login form event
-// 监听重新生成登录表单事件
+// 监听重新生成登录表单事件（保留当前已填内容并重新绑定控件）
 window.addEventListener('regenerateLoginForm', () => {
 	const loginFormContainer = document.getElementById('login-form');
-	if (loginFormContainer) {
-		loginFormContainer.innerHTML = generateLoginForm(false);
+	if (!loginFormContainer) return;
+
+	const prevUser = document.getElementById('userName');
+	const prevRoom = document.getElementById('roomName');
+	const prevPwd = document.getElementById('password');
+	const snapshot = {
+		userVal: prevUser ? prevUser.value : '',
+		roomVal: prevRoom ? prevRoom.value : '',
+		roomReadOnly: prevRoom ? prevRoom.readOnly : false,
+		roomBg: prevRoom ? prevRoom.style.background : '',
+		pwdVal: prevPwd ? prevPwd.value : '',
+		pwdReadOnly: prevPwd ? prevPwd.readOnly : false,
+		pwdBg: prevPwd ? prevPwd.style.background : '',
+		pwdColor: prevPwd ? prevPwd.style.color : '',
+		pwdPlaceholder: prevPwd ? prevPwd.placeholder : ''
+	};
+
+	loginFormContainer.innerHTML = generateLoginForm(false);
+
+	const nextUser = document.getElementById('userName');
+	const nextRoom = document.getElementById('roomName');
+	const nextPwd = document.getElementById('password');
+	if (nextUser && snapshot.userVal) nextUser.value = snapshot.userVal;
+	if (nextRoom && snapshot.roomVal) {
+		nextRoom.value = snapshot.roomVal;
+		nextRoom.readOnly = snapshot.roomReadOnly;
+		nextRoom.style.background = snapshot.roomBg;
 	}
+	if (nextPwd && (snapshot.pwdVal || snapshot.pwdReadOnly)) {
+		nextPwd.value = snapshot.pwdVal;
+		nextPwd.readOnly = snapshot.pwdReadOnly;
+		nextPwd.style.background = snapshot.pwdBg;
+		nextPwd.style.color = snapshot.pwdColor;
+		nextPwd.placeholder = snapshot.pwdReadOnly && !snapshot.pwdVal.trim()
+			? t('file.no_password_required', 'No password required')
+			: snapshot.pwdPlaceholder;
+	}
+
+	setupLoginFormControls(loginFormContainer, '');
 });
 
 // 初始化翻转卡片功能

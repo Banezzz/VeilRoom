@@ -5,54 +5,90 @@ import {
 	on,
 	createElement
 } from './util.dom.js';
+import { t as i18nT } from './util.i18n.js';
 
-// Process and compress image file
-// 处理并压缩图片文件
-export async function processImage(file, callback) {
-	// Create image element for loading file
-	// 创建图片元素用于加载文件
-	const img = new Image();
-	img.onload = function() {
-		const maxW = 1280, // Max width
-			maxH = 1280;    // 最大宽度/高度
-		let w = img.naturalWidth,
-			h = img.naturalHeight;
-		// Resize if too large
-		// 如果图片过大则缩放
-		if (w > maxW || h > maxH) {
-			const scale = Math.min(maxW / w, maxH / h);
-			w = Math.round(w * scale);
-			h = Math.round(h * scale)
-		}
-		// Create canvas for drawing image
-		// 创建画布用于绘制图片
-		const canvas = createElement('canvas');
-		canvas.width = w;
-		canvas.height = h;
-		const ctx = canvas.getContext('2d');
-		ctx.drawImage(img, 0, 0, w, h);
-		let dataUrl;
-		// Export as webp with 90% quality
-		// 导出为 webp，90% 质量
-		dataUrl = canvas.toDataURL('image/webp', 0.90);
-		callback(dataUrl)
-	};
-	// Read file as data URL
-	// 以 dataURL 方式读取文件
-	const reader = new FileReader();
-	reader.onload = function(e) {
-		img.src = e.target.result
-	};
-	reader.readAsDataURL(file)
+// Maximum data URL size (chars) so double-encrypted WebSocket frames stay well under the 512 KB Worker cap
+export const MAX_IMAGE_DATA_URL_CHARS = 180 * 1024;
+
+const IMAGE_QUALITY_STEPS = [0.85, 0.75, 0.65, 0.55, 0.5];
+const IMAGE_SCALE_STEP = 0.75;
+const IMAGE_MIN_DIMENSION = 160;
+const IMAGE_MAX_SCALE_ATTEMPTS = 6;
+
+// Encode canvas to WebP (falling back to JPEG if the browser does not support WebP encoding)
+function encodeCanvasDataUrl(canvas, quality) {
+	const webp = canvas.toDataURL('image/webp', quality);
+	if (webp && webp.startsWith('data:image/webp')) {
+		return webp;
+	}
+	return canvas.toDataURL('image/jpeg', quality);
 }
 
-// Translate message key
-// 翻译消息 key
-function t(key) {
-	const messages = {
-		tooLarge: 'Image is too large (over 8MB)', // 图片过大（超过8MB）
+// Process and adaptively compress image file within MAX_IMAGE_DATA_URL_CHARS
+// 处理并自适应压缩图片文件，使其控制在传输预算内
+export async function processImage(file, callback, maxChars = MAX_IMAGE_DATA_URL_CHARS) {
+	const img = new Image();
+	img.onload = function() {
+		const maxW = 1280;
+		const maxH = 1280;
+		let w = img.naturalWidth || img.width;
+		let h = img.naturalHeight || img.height;
+
+		if (w > maxW || h > maxH) {
+			const scale = Math.min(maxW / w, maxH / h);
+			w = Math.max(1, Math.round(w * scale));
+			h = Math.max(1, Math.round(h * scale));
+		}
+
+		const canvas = createElement('canvas');
+		const ctx = canvas.getContext('2d');
+		let dataUrl = '';
+
+		for (let attempt = 0; attempt < IMAGE_MAX_SCALE_ATTEMPTS; attempt++) {
+			canvas.width = w;
+			canvas.height = h;
+			ctx.clearRect(0, 0, w, h);
+			ctx.drawImage(img, 0, 0, w, h);
+
+			for (const quality of IMAGE_QUALITY_STEPS) {
+				dataUrl = encodeCanvasDataUrl(canvas, quality);
+				if (dataUrl.length <= maxChars) {
+					callback(dataUrl);
+					return;
+				}
+			}
+
+			if (Math.max(w, h) <= IMAGE_MIN_DIMENSION) {
+				break;
+			}
+			w = Math.max(1, Math.round(w * IMAGE_SCALE_STEP));
+			h = Math.max(1, Math.round(h * IMAGE_SCALE_STEP));
+		}
+
+		callback(dataUrl);
 	};
-	return messages[key] || key
+	img.onerror = function() {
+		console.error('Failed to decode image for processing');
+	};
+
+	const reader = new FileReader();
+	reader.onload = function(e) {
+		img.src = e.target.result;
+	};
+	reader.onerror = function() {
+		console.error('Failed to read image file');
+	};
+	reader.readAsDataURL(file);
+}
+
+// Notify image size error cleanly
+function notifyImageTooLarge() {
+	const msg = i18nT('image.too_large', 'Image is too large (over 8MB)');
+	if (typeof window !== 'undefined' && typeof window.addSystemMsg === 'function') {
+		window.addSystemMsg(msg);
+	} else if (typeof alert === 'function') {
+		alert(msg);
+	}
 }
 
 // Create image preview element for input
@@ -126,7 +162,7 @@ export function setupImagePaste(inputSelector) {
 				if (!file) continue;
 
 				if (file.size > 8 * 1024 * 1024) {
-					alert(t('tooLarge'));
+					notifyImageTooLarge();
 					continue;
 				}
 
@@ -137,7 +173,7 @@ export function setupImagePaste(inputSelector) {
 
 					on(removeBtn, 'click', () => {
 						preview.remove();
-						currentImageDatas = currentImageDatas.filter(img => img.dataUrl !== dataUrl);
+						currentImageDatas = currentImageDatas.filter(img => img.previewElement !== preview);
 						updatePlaceholderVisibility();
 					});
 					updatePlaceholderVisibility();
@@ -192,7 +228,7 @@ export function setupImageSend({
 			// Check file size
 			// 检查文件大小
 			if (file.size > 5 * 1024 * 1024) {
-				alert(t('tooLarge'));
+				notifyImageTooLarge();
 				return
 			}
 			
@@ -218,7 +254,7 @@ export function setupImageSend({
 					// Check file size
 					// 检查文件大小
 					if (file.size > 5 * 1024 * 1024) {
-						alert(t('tooLarge'));
+						notifyImageTooLarge();
 						continue
 					}
 					

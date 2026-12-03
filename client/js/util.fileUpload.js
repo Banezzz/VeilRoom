@@ -8,7 +8,8 @@ import {
 	addClass,
 	removeClass
 } from './util.dom.js';
-import { formatFileSize } from './util.file.js';
+import { formatFileSize, MAX_FILE_SIZE } from './util.file.js';
+import { escapeHTML } from './util.string.js';
 import { t } from './util.i18n.js';
 
 // File upload modal state
@@ -16,14 +17,55 @@ import { t } from './util.i18n.js';
 let uploadModal = null;
 let selectedFiles = new Map();
 let onSendCallback = null;
+let documentDragListenersBound = false;
+
+// Click handler for browse files button
+// 浏览文件按钮点击处理器
+function handleBrowseClick() {
+	if (!uploadModal) return;
+	const fileInput = $('#file-upload-input', uploadModal);
+	if (fileInput) {
+		fileInput.click();
+	}
+}
+
+// Format max file size hint safely across i18n translations
+// 格式化最大文件大小提示
+function getMaxSizeHintText() {
+	const sizeLabel = formatFileSize(MAX_FILE_SIZE);
+	const hint = t('file.max_size_hint', `Max ${sizeLabel}`);
+	return hint.includes('{size}') ? hint.replace('{size}', sizeLabel) : hint;
+}
+
+// Show inline warning notice inside the upload modal
+// 在上传模态框中显示内联错误/警告提示
+function showUploadWarning(message) {
+	if (!uploadModal || !message) return;
+	const warningEl = $('#file-upload-warning', uploadModal);
+	if (!warningEl) return;
+	warningEl.textContent = message;
+	warningEl.style.display = 'block';
+}
+
+// Clear inline warning notice inside the upload modal
+// 清除上传模态框中的内联警告提示
+function clearUploadWarning() {
+	if (!uploadModal) return;
+	const warningEl = $('#file-upload-warning', uploadModal);
+	if (!warningEl) return;
+	warningEl.textContent = '';
+	warningEl.style.display = 'none';
+}
 
 // Listen for language changes to update modal text
 // 监听语言变更以更新模态框文本
-window.addEventListener('languageChange', () => {
-	if (uploadModal) {
-		updateModalTexts();
-	}
-});
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+	window.addEventListener('languageChange', () => {
+		if (uploadModal) {
+			updateModalTexts();
+		}
+	});
+}
 
 // Update modal texts when language changes
 // 语言切换时更新模态框文本
@@ -64,20 +106,21 @@ function updateModalTexts() {
 	const dragDropText = uploadModal.querySelector('.file-drop-text');
 	if (dragDropText) {
 		dragDropText.innerHTML = `
-			<p><strong>${t('file.drag_drop', 'Drag and drop files here')}</strong></p>
-			<p>${t('file.or', 'or')} <button class="file-browse-btn" type="button">${t('file.browse_files', 'browse files')}</button></p>
+			<p><strong>${escapeHTML(t('file.drag_drop', 'Drag and drop files here'))}</strong></p>
+			<p>${escapeHTML(t('file.or', 'or'))} <button class="file-browse-btn" type="button">${escapeHTML(t('file.browse_files', 'browse files'))}</button></p>
+			<p class="file-max-size-hint" style="font-size: 12px; opacity: 0.75;">${escapeHTML(getMaxSizeHintText())}</p>
 		`;
-		
+
 		// Re-attach browse button event
 		const browseBtn = dragDropText.querySelector('.file-browse-btn');
 		if (browseBtn) {
 			on(browseBtn, 'click', handleBrowseClick);
 		}
 	}
-	
+
 	// Update summary if files are selected
 	if (selectedFiles.size > 0) {
-		updateFileListDisplay();
+		updateFileList();
 	}
 }
 
@@ -101,11 +144,13 @@ function createUploadModal() {
 			<div class="file-upload-content">				<div class="file-drop-zone" id="file-drop-zone">
 					<div class="file-drop-icon">📁</div>
 					<div class="file-drop-text">
-						<p><strong>${t('file.drag_drop', 'Drag and drop files here')}</strong></p>
-						<p>${t('file.or', 'or')} <button class="file-browse-btn" type="button">${t('file.browse_files', 'browse files')}</button></p>
+						<p><strong>${escapeHTML(t('file.drag_drop', 'Drag and drop files here'))}</strong></p>
+						<p>${escapeHTML(t('file.or', 'or'))} <button class="file-browse-btn" type="button">${escapeHTML(t('file.browse_files', 'browse files'))}</button></p>
+						<p class="file-max-size-hint" style="font-size: 12px; opacity: 0.75;">${escapeHTML(getMaxSizeHintText())}</p>
 					</div>
 					<input type="file" id="file-upload-input" multiple style="display: none;" accept="*/*">
 				</div>
+				<div class="file-upload-warning" id="file-upload-warning" role="alert" style="display: none; margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); color: var(--error, #dc2626); font-size: 13px; line-height: 1.4;"></div>
 				<div class="file-list-container" id="file-list-container" style="display: none;">
 					<div class="file-list-header">
 						<span class="file-list-title">${t('file.selected_files', 'Selected Files')}</span>
@@ -128,8 +173,8 @@ function createUploadModal() {
 // Show file upload modal
 // 显示文件上传模态框
 export function showFileUploadModal(onSend) {
-	if (uploadModal) {
-		document.body.removeChild(uploadModal);
+	if (uploadModal && uploadModal.parentNode) {
+		uploadModal.parentNode.removeChild(uploadModal);
 	}
 
 	onSendCallback = onSend;
@@ -185,7 +230,7 @@ function setupModalEvents() {
 	on(cancelBtn, 'click', hideUploadModal);
 
 	// Browse files
-	on(browseBtn, 'click', () => fileInput.click());
+	on(browseBtn, 'click', handleBrowseClick);
 	on(fileInput, 'change', handleFileInputChange);
 
 	// Drag and drop
@@ -199,9 +244,12 @@ function setupModalEvents() {
 	// Send files
 	on(sendBtn, 'click', handleSendFiles);
 
-	// Prevent default drag behaviors on document
-	on(document, 'dragover', (e) => e.preventDefault());
-	on(document, 'drop', (e) => e.preventDefault());
+	// Prevent default drag behaviors on document (register once)
+	if (!documentDragListenersBound) {
+		documentDragListenersBound = true;
+		on(document, 'dragover', (e) => e.preventDefault());
+		on(document, 'drop', (e) => e.preventDefault());
+	}
 }
 
 // Handle file input change
@@ -234,19 +282,76 @@ function handleDrop(e) {
 	e.preventDefault();
 	e.stopPropagation();
 	removeClass(e.currentTarget, 'drag-over');
-	
-	const files = Array.from(e.dataTransfer.files);
-	addFiles(files);
+
+	const items = e.dataTransfer?.items ? Array.from(e.dataTransfer.items) : [];
+	const fallbackFiles = Array.from(e.dataTransfer?.files || []);
+	let hasDirectory = false;
+	let validFiles = [];
+
+	if (items.length > 0 && items.some(item => typeof item.webkitGetAsEntry === 'function')) {
+		items.forEach((item, index) => {
+			const entry = typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null;
+			if (entry?.isDirectory) {
+				hasDirectory = true;
+				return;
+			}
+			if (!item.kind || item.kind === 'file') {
+				const file = typeof item.getAsFile === 'function' ? item.getAsFile() : fallbackFiles[index];
+				if (file) {
+					validFiles.push(file);
+				}
+			}
+		});
+	} else {
+		validFiles = fallbackFiles;
+	}
+
+	const warnings = [];
+	if (hasDirectory) {
+		warnings.push(
+			t(
+				'file.dir_not_supported',
+				'Folders cannot be uploaded directly. Please compress folders into a ZIP archive first.'
+			)
+		);
+	}
+
+	addFiles(validFiles, warnings);
 }
 
-// Add files to selection
-// 添加文件到选择列表
-function addFiles(files) {
-	files.forEach(file => {
+// Add files to selection with size validation
+// 添加文件到选择列表并校验文件大小
+function addFiles(files, initialWarnings = []) {
+	const warnings = [...initialWarnings];
+	const rejectedNames = [];
+	let currentTotalSize = Array.from(selectedFiles.values()).reduce((sum, f) => sum + (f.size || 0), 0);
+
+	(files || []).forEach(file => {
+		const fileSize = file?.size || 0;
+		if (fileSize > MAX_FILE_SIZE || (currentTotalSize + fileSize) > MAX_FILE_SIZE) {
+			rejectedNames.push(file.name || 'unnamed');
+			return;
+		}
 		const fileId = generateFileId();
 		selectedFiles.set(fileId, file);
+		currentTotalSize += fileSize;
 	});
-	
+
+	if (rejectedNames.length > 0) {
+		const maxSizeLabel = formatFileSize(MAX_FILE_SIZE);
+		const tooLargeTemplate = t('file.too_large', `Exceeds the ${maxSizeLabel} maximum size limit`);
+		const tooLargeBase = tooLargeTemplate.includes('{size}')
+			? tooLargeTemplate.replace('{size}', maxSizeLabel)
+			: tooLargeTemplate;
+		warnings.push(`${tooLargeBase}: ${rejectedNames.join(', ')}`);
+	}
+
+	if (warnings.length > 0) {
+		showUploadWarning(warnings.join(' '));
+	} else {
+		clearUploadWarning();
+	}
+
 	updateFileList();
 	updateSendButton();
 }
@@ -255,6 +360,7 @@ function addFiles(files) {
 // 从选择列表中移除文件
 function removeFile(fileId) {
 	selectedFiles.delete(fileId);
+	clearUploadWarning();
 	updateFileList();
 	updateSendButton();
 }
@@ -263,6 +369,7 @@ function removeFile(fileId) {
 // 清空所有文件
 function clearAllFiles() {
 	selectedFiles.clear();
+	clearUploadWarning();
 	updateFileList();
 	updateSendButton();
 }
@@ -288,33 +395,35 @@ function updateFileList() {
 
 	// Update file list
 	fileList.innerHTML = '';
-	
+
 	for (const [fileId, file] of selectedFiles) {
+		const safeFileName = escapeHTML(file.name);
 		const fileItem = createElement('div', {
 			class: 'file-item',
 			'data-file-id': fileId
 		}, `
 			<div class="file-item-info">
-				<div class="file-item-name" title="${file.name}">${file.name}</div>
+				<div class="file-item-name" title="${safeFileName}">${safeFileName}</div>
 				<div class="file-item-size">${formatFileSize(file.size)}</div>
 			</div>
 			<button class="file-item-remove" type="button" data-file-id="${fileId}">&times;</button>
 		`);
-		
+
 		fileList.appendChild(fileItem);
-		
+
 		// Add remove event
 		const removeBtn = $('.file-item-remove', fileItem);
 		on(removeBtn, 'click', (e) => {
 			e.preventDefault();
 			removeFile(fileId);
 		});
-	}	// Update summary
+	}
+	// Update summary
 	const totalSize = Array.from(selectedFiles.values()).reduce((sum, file) => sum + file.size, 0);
 	const summaryText = t('file.files_selected', '{count} files selected, {size} total')
 		.replace('{count}', selectedFiles.size)
 		.replace('{size}', formatFileSize(totalSize));
-	fileListSummary.innerHTML = summaryText;
+	fileListSummary.textContent = summaryText;
 }
 
 // Update send button state
@@ -350,10 +459,12 @@ async function handleSendFiles() {
 
 // Handle keyboard events
 // 处理键盘事件
-on(document, 'keydown', (e) => {
-	if (!uploadModal) return;
-	
-	if (e.key === 'Escape') {
-		hideUploadModal();
-	}
-});
+if (typeof document !== 'undefined' && typeof on === 'function') {
+	on(document, 'keydown', (e) => {
+		if (!uploadModal) return;
+
+		if (e.key === 'Escape') {
+			hideUploadModal();
+		}
+	});
+}

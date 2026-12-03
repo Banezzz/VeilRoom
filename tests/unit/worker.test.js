@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import * as workerMod from '../../worker/index.js';
 import worker, { ChatRoom, isAllowedWebSocketOrigin } from '../../worker/index.js';
 import { MAX_WS_MESSAGE_BYTES, decryptMessage, encryptMessage, isArray, isObject, isString, logEvent } from '../../worker/utils.js';
 
-function createMockSocket() {
+function createMockSocket({ emitCloseOnClose = true, throwOnClose = false } = {}) {
 	const listeners = new Map();
 	return {
 		readyState: 1,
@@ -18,9 +19,11 @@ function createMockSocket() {
 		},
 		close() {
 			this.closed = true;
-			const closeHandlers = listeners.get('close') || [];
-			for (const fn of closeHandlers) {
-				fn({ code: 1000 });
+			if (throwOnClose) {
+				throw new Error('socket already closed');
+			}
+			if (emitCloseOnClose) {
+				this.emitClose({ code: 1000 });
 			}
 		},
 		addEventListener(type, handler) {
@@ -33,8 +36,31 @@ function createMockSocket() {
 			for (const fn of handlers) {
 				await fn({ data });
 			}
+		},
+		emitClose(event = { code: 1000 }) {
+			const handlers = listeners.get('close') || [];
+			for (const fn of handlers) {
+				fn(event);
+			}
+		},
+		emitError(event = { message: 'socket error' }) {
+			const handlers = listeners.get('error') || [];
+			for (const fn of handlers) {
+				fn(event);
+			}
 		}
 	};
+}
+
+async function connectAndJoinChannel(room, channel, socketOptions = {}) {
+	const socket = createMockSocket(socketOptions);
+	const existingIds = new Set(Object.keys(room.clients));
+	await room.handleSession(socket);
+	const clientId = Object.keys(room.clients).find((id) => !existingIds.has(id));
+	const sharedKey = crypto.randomBytes(32);
+	room.clients[clientId].shared = sharedKey;
+	await socket.emitMessage(encryptMessage({ a: 'j', p: channel }, sharedKey));
+	return { socket, clientId, sharedKey };
 }
 
 function createMockDoState() {
@@ -220,5 +246,247 @@ describe('ChatRoom & Worker WebSocket security', () => {
 		expect(csp).not.toContain("script-src 'self' 'unsafe-inline'");
 		expect(csp).not.toContain("script-src 'self' blob:");
 		expect(csp).toContain("worker-src 'self' blob:");
+	});
+
+	it('cleanupOldConnections removes stale clients from channels, notifies remaining peers, and ignores later close events', async () => {
+		const state = createMockDoState();
+		const room = new ChatRoom(state, {});
+		await Promise.all(state.barriers);
+
+		const channel = 'room-cleanup-test';
+		const alice = await connectAndJoinChannel(room, channel);
+		const bob = await connectAndJoinChannel(room, channel);
+		// Simulate workerd where server-side socket.close() does not synchronously fire close
+		const stale = await connectAndJoinChannel(room, channel, { emitCloseOnClose: false });
+
+		expect(room.channels[channel]).toEqual([alice.clientId, bob.clientId, stale.clientId]);
+
+		// Mark stale client older than seenTimeout
+		room.clients[stale.clientId].seen = Date.now() - room.config.seenTimeout - 5000;
+		const aliceSentBefore = alice.socket.sent.length;
+		const bobSentBefore = bob.socket.sent.length;
+
+		const removed = await room.cleanupOldConnections();
+		expect(removed).toBe(1);
+		expect(stale.socket.closed).toBe(true);
+		expect(room.clients[stale.clientId]).toBeUndefined();
+		expect(room.channels[channel]).toEqual([alice.clientId, bob.clientId]);
+
+		// Remaining peers must receive updated member list (a: 'l') excluding stale client
+		expect(alice.socket.sent.length).toBe(aliceSentBefore + 1);
+		expect(bob.socket.sent.length).toBe(bobSentBefore + 1);
+		expect(decryptMessage(alice.socket.sent.at(-1), alice.sharedKey)).toEqual({
+			a: 'l',
+			p: [bob.clientId]
+		});
+		expect(decryptMessage(bob.socket.sent.at(-1), bob.sharedKey)).toEqual({
+			a: 'l',
+			p: [alice.clientId]
+		});
+
+		// Subsequent delayed close event on the already-swept socket must not throw or re-broadcast
+		const aliceSentAfterSweep = alice.socket.sent.length;
+		expect(() => stale.socket.emitClose({ code: 1006 })).not.toThrow();
+		expect(alice.socket.sent.length).toBe(aliceSentAfterSweep);
+		expect(room.channels[channel]).toEqual([alice.clientId, bob.clientId]);
+	});
+
+	it('cleans up client, closes socket safely, and updates remaining peers on WebSocket error event', async () => {
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		const state = createMockDoState();
+		const room = new ChatRoom(state, {});
+		await Promise.all(state.barriers);
+
+		const channel = 'room-error-test';
+		const alice = await connectAndJoinChannel(room, channel);
+		const broken = await connectAndJoinChannel(room, channel, {
+			emitCloseOnClose: false,
+			throwOnClose: true
+		});
+
+		const aliceSentBefore = alice.socket.sent.length;
+		expect(() => broken.socket.emitError(new Error('connection reset'))).not.toThrow();
+
+		expect(broken.socket.closed).toBe(true);
+		expect(room.clients[broken.clientId]).toBeUndefined();
+		expect(room.channels[channel]).toEqual([alice.clientId]);
+		expect(alice.socket.sent.length).toBe(aliceSentBefore + 1);
+		expect(decryptMessage(alice.socket.sent.at(-1), alice.sharedKey)).toEqual({
+			a: 'l',
+			p: []
+		});
+
+		// Subsequent close on errored socket must be a safe no-op
+		expect(() => broken.socket.emitClose({ code: 1006 })).not.toThrow();
+
+		// When the final peer errors out, the empty channel is deleted
+		expect(() => alice.socket.emitError(new Error('peer dropped'))).not.toThrow();
+		expect(room.clients[alice.clientId]).toBeUndefined();
+		expect(room.channels[channel]).toBeUndefined();
+	});
+
+	it('guards indexOf !== -1 in removeClient and safely handles pendingKeyRotation without unhandled rejections', async () => {
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		const state = createMockDoState();
+		const room = new ChatRoom(state, {});
+		await Promise.all(state.barriers);
+
+		const channel = 'room-guard-test';
+		const alice = await connectAndJoinChannel(room, channel);
+		const ghost = await connectAndJoinChannel(room, channel, { emitCloseOnClose: false });
+
+		// Simulate desynced channel membership where ghost is missing from channel array
+		room.channels[channel] = [alice.clientId];
+		room.removeClient(ghost.clientId, { closeSocket: true });
+		// Innocent peer alice must NOT be spliced out by splice(-1, 1)
+		expect(room.channels[channel]).toEqual([alice.clientId]);
+
+		// Pending key rotation executes safely when last client disconnects
+		const initialPublicKey = room.keyPair.rsaPublic;
+		await state.storage.put('pendingKeyRotation', true);
+		alice.socket.emitClose({ code: 1000 });
+		if (room.keyRotationPromise) {
+			await room.keyRotationPromise;
+		}
+		expect(await state.storage.get('pendingKeyRotation')).toBeUndefined();
+		expect(room.keyPair.rsaPublic).not.toBe(initialPublicKey);
+
+		// Storage failure during pendingKeyRotation must be caught cleanly (no unhandled rejection)
+		const solo = await connectAndJoinChannel(room, 'room-rotation-err');
+		state.storage.get.mockRejectedValueOnce(new Error('transient storage outage'));
+		solo.socket.emitClose({ code: 1000 });
+		if (room.keyRotationPromise) {
+			await expect(room.keyRotationPromise).resolves.toBeUndefined();
+		}
+		expect(room.keyRotationPromise).toBeNull();
+	});
+
+	it('enforces workerd entrypoint export safety (only functions/classes as named exports and default.fetch)', () => {
+		expect(workerMod.default).toBeTruthy();
+		expect(typeof workerMod.default).toBe('object');
+		expect(typeof workerMod.default.fetch).toBe('function');
+
+		const namedExports = Object.entries(workerMod).filter(([key]) => key !== 'default');
+		expect(namedExports.length).toBeGreaterThan(0);
+		for (const [name, value] of namedExports) {
+			expect(
+				typeof value,
+				`named export "${name}" must be a function/class for workerd compatibility`
+			).toBe('function');
+		}
+		expect(workerMod.ChatRoom).toBe(ChatRoom);
+		expect('MAX_WS_MESSAGE_BYTES' in workerMod).toBe(false);
+	});
+
+	it('attaches message listener synchronously before fetch returns 101 even when stale cleanup triggers RSA rotation', async () => {
+		vi.spyOn(console, 'log').mockImplementation(() => {});
+		const store = new Map();
+		const barriers = [];
+		const state = {
+			barriers,
+			blockConcurrencyWhile: vi.fn((fn) => {
+				const p = Promise.resolve().then(fn);
+				barriers.push(p);
+				return p;
+			}),
+			waitUntil: vi.fn(),
+			storage: {
+				get: vi.fn(async (key) => {
+					await new Promise((r) => setTimeout(r, 10));
+					return store.get(key);
+				}),
+				put: vi.fn(async (key, val) => {
+					store.set(key, val);
+				}),
+				delete: vi.fn(async (key) => {
+					store.delete(key);
+				})
+			}
+		};
+
+		const origPair = globalThis.WebSocketPair;
+		const origResponse = globalThis.Response;
+		globalThis.WebSocketPair = function MockWebSocketPair() {
+			const listeners = new Map();
+			const serverSent = [];
+			let accepted = false;
+			const server = {
+				readyState: 1,
+				accept() {
+					accepted = true;
+				},
+				send(data) {
+					serverSent.push(data);
+				},
+				close() {},
+				addEventListener(type, fn) {
+					const arr = listeners.get(type) || [];
+					arr.push(fn);
+					listeners.set(type, arr);
+				},
+				async _deliver(data) {
+					const arr = listeners.get('message') || [];
+					for (const fn of arr) {
+						await fn({ data });
+					}
+					return arr.length;
+				}
+			};
+			this[0] = {
+				sendToServer(data) {
+					if (!accepted) throw new Error('WebSocket not accepted');
+					return server._deliver(data);
+				},
+				serverSent
+			};
+			this[1] = server;
+		};
+		globalThis.Response = class MockUpgradeResponse {
+			constructor(_body, init = {}) {
+				this.status = init.status ?? 200;
+				this.webSocket = init.webSocket;
+			}
+		};
+
+		try {
+			const room = new ChatRoom(state, {});
+			await Promise.all(barriers);
+
+			// Seed a stale client + pendingKeyRotation to force async rotation on next upgrade
+			room.clients.stale_1 = {
+				connection: { readyState: 1, send() {}, close() {} },
+				seen: Date.now() - 70000,
+				key: null,
+				shared: null,
+				channel: null
+			};
+			await state.storage.put('pendingKeyRotation', true);
+
+			const res = await room.fetch(
+				makeWorkerRequest('https://privacy.curvlabs.xyz/', {
+					Upgrade: 'websocket',
+					Origin: 'https://privacy.curvlabs.xyz'
+				})
+			);
+			expect(res.status).toBe(101);
+			// Server public key should already be queued and listener attached synchronously
+			expect(res.webSocket.serverSent.length).toBeGreaterThanOrEqual(1);
+
+			const clientKeys = await crypto.subtle.generateKey(
+				{ name: 'ECDH', namedCurve: 'P-384' },
+				false,
+				['deriveBits']
+			);
+			const pubHex = Buffer.from(await crypto.subtle.exportKey('raw', clientKeys.publicKey)).toString('hex');
+			const listenerCount = await res.webSocket.sendToServer(pubHex);
+			expect(listenerCount).toBe(1);
+
+			const activeClients = Object.values(room.clients);
+			expect(activeClients).toHaveLength(1);
+			expect(Boolean(activeClients[0].shared)).toBe(true);
+		} finally {
+			globalThis.WebSocketPair = origPair;
+			globalThis.Response = origResponse;
+		}
 	});
 });
