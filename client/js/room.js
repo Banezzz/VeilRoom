@@ -262,23 +262,37 @@ export function handleClientList(idx, list, selfId) {
 	const newUserIds = new Set(list.map(u => u.clientId));
 	for (const oldId of oldUserIds) {
 		if (!newUserIds.has(oldId)) {
-			handleClientLeft(idx, oldId)
+			handleClientLeft(idx, oldId);
 		}
 	}
-	rd.userList = list;
-	rd.userMap = {};
-	list.forEach(u => {
-		rd.userMap[u.clientId] = u
+	const prevMap = rd.userMap || {};
+	const mergedList = list.map((u) => {
+		const prev = prevMap[u.clientId] || {};
+		const safetyNumber = u.safetyNumber || prev.safetyNumber || (rd.chat?.getPeerSafetyNumber?.(u.clientId) ?? null);
+		const cipherSuite = u.cipherSuite || prev.cipherSuite || null;
+		return {
+			...prev,
+			...u,
+			...(safetyNumber ? { safetyNumber } : {}),
+			...(cipherSuite ? { cipherSuite } : {})
+		};
 	});
-	rd.myId = selfId;
+	rd.userList = mergedList;
+	rd.userMap = {};
+	mergedList.forEach((u) => {
+		rd.userMap[u.clientId] = u;
+	});
+	if (selfId !== undefined) {
+		rd.myId = selfId;
+	}
 	if (activeRoomIndex === idx) {
 		renderUserList(false);
-		renderMainHeader()
+		renderMainHeader();
 	}
 	rd.initCount = (rd.initCount || 0) + 1;
 	if (rd.initCount === 2) {
 		rd.isInitialized = true;
-		rd.knownUserIds = new Set(list.map(u => u.clientId))
+		rd.knownUserIds = new Set(mergedList.map(u => u.clientId));
 	}
 }
 
@@ -287,23 +301,33 @@ export function handleClientList(idx, list, selfId) {
 export function handleClientSecured(idx, user) {
 	const rd = roomsData[idx];
 	if (!rd) return;
-	rd.userMap[user.clientId] = user;
-	const existingUserIndex = rd.userList.findIndex(u => u.clientId === user.clientId);
+	const prev = (rd.userMap && rd.userMap[user.clientId]) || {};
+	const safetyNumber = user.safetyNumber || prev.safetyNumber || (rd.chat?.getPeerSafetyNumber?.(user.clientId) ?? null);
+	const cipherSuite = user.cipherSuite || prev.cipherSuite || null;
+	const mergedUser = {
+		...prev,
+		...user,
+		...(safetyNumber ? { safetyNumber } : {}),
+		...(cipherSuite ? { cipherSuite } : {})
+	};
+	rd.userMap[mergedUser.clientId] = mergedUser;
+	const existingUserIndex = rd.userList.findIndex(u => u.clientId === mergedUser.clientId);
 	if (existingUserIndex === -1) {
-		rd.userList.push(user)
+		rd.userList.push(mergedUser);
 	} else {
-		rd.userList[existingUserIndex] = user
+		rd.userList[existingUserIndex] = mergedUser;
 	}
 	if (activeRoomIndex === idx) {
 		renderUserList(false);
-		renderMainHeader()
+		renderMainHeader();
 	}
 	if (!rd.isInitialized) {
-		return
+		return;
 	}
-	const isNew = !rd.knownUserIds.has(user.clientId);
+	const isNew = !rd.knownUserIds.has(mergedUser.clientId);
 	if (isNew) {
-		rd.knownUserIds.add(user.clientId);		const name = user.userName || user.username || user.name || t('ui.anonymous', 'Anonymous');
+		rd.knownUserIds.add(mergedUser.clientId);
+		const name = mergedUser.userName || mergedUser.username || mergedUser.name || t('ui.anonymous', 'Anonymous');
 		const msg = `${name} ${t('system.joined', 'joined the conversation')}`;
 		pushMessage(rd, {
 			type: 'system',
@@ -311,7 +335,7 @@ export function handleClientSecured(idx, user) {
 		});
 		if (activeRoomIndex === idx) addSystemMsg(msg, true);
 		if (window.notifyMessage) {
-			window.notifyMessage(rd.roomName, 'system', msg)
+			window.notifyMessage(rd.roomName, 'system', msg);
 		}
 	}
 }
