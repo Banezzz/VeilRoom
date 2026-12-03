@@ -16,7 +16,8 @@
     "lint": "eslint client/js worker --ext .js",
     "lint:fix": "eslint client/js worker --ext .js --fix",
     "format": "prettier --write \"client/**/*.{js,css,html}\" \"worker/**/*.js\" \"*.json\"",
-    "format:check": "prettier --check \"client/**/*.{js,css,html}\" \"worker/**/*.js\" \"*.json\""
+    "format:check": "prettier --check \"client/**/*.{js,css,html}\" \"worker/**/*.js\" \"*.json\"",
+    "verify:contract": "node scripts/check-worker-contract.mjs"
   },
   "repository": {
     "type": "git",
