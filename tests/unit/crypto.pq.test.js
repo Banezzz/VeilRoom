@@ -942,4 +942,54 @@ describe('NodeCrypt PQ Hybrid E2EE v2 protocol & state machine', () => {
 		bob.client.destruct();
 		carol.client.destruct();
 	});
+
+	it('prevents AAD splicing when senderId/recipientId contain pipe delimiters', () => {
+		const key = crypto.getRandomValues(new Uint8Array(32));
+		const wire = encryptPeerMessage(
+			{ a: 'm', t: 'text', d: 'no-splicing' },
+			{ key, seq: 1, senderId: 'a|b', recipientId: 'c' }
+		);
+		// Re-partitioning the delimiter across senderId/recipientId must fail AES-GCM auth
+		expect(
+			decryptPeerMessage(wire, {
+				key,
+				expectedSenderId: 'a',
+				expectedRecipientId: 'b|c',
+				lastRecvSeq: 0
+			})
+		).toBeNull();
+		// Exact original boundaries succeed
+		expect(
+			decryptPeerMessage(wire, {
+				key,
+				expectedSenderId: 'a|b',
+				expectedRecipientId: 'c',
+				lastRecvSeq: 0
+			})
+		).toEqual({ payload: { a: 'm', t: 'text', d: 'no-splicing' }, seq: 1 });
+	});
+
+	it('prevents stale passwordKey pollution on credential switch and key resurrection after destruct()', async () => {
+		// 1) Fast empty password resolving before slow secret password must not overwrite the secret passwordKey
+		const client = new NodeCrypt({ debug: false });
+		client.setCredentials('alice', 'race-room', '');
+		const p1 = client.ensurePasswordKey();
+		client.setCredentials('alice', 'race-room', 'secret-pw-race');
+		await p1;
+		const resolvedKey = await client.ensurePasswordKey();
+		const expectedKey = await deriveRoomPasswordKey('secret-pw-race', client.credentials.channel);
+		expect(Buffer.from(resolvedKey).equals(Buffer.from(expectedKey))).toBe(true);
+		client.destruct();
+
+		// 2) Calling destruct() while onOpen() awaits PBKDF2/ECDH must leave passwordKey and serverKeys null
+		const c2 = new NodeCrypt({ debug: false });
+		c2.setCredentials('alice', 'destruct-room', 'top-secret');
+		c2.connection = { readyState: 1, send() {}, close() {} };
+		const openPromise = c2.onOpen();
+		c2.destruct();
+		await openPromise;
+		expect(c2.passwordKey).toBeNull();
+		expect(c2.serverKeys).toBeNull();
+		expect(c2.credentials).toBeNull();
+	});
 });

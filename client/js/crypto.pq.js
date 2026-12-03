@@ -307,6 +307,17 @@ export function derivePeerSessionKeys({
 	}
 }
 
+function buildPeerMessageAad(senderId, recipientId, seq) {
+	const seqBytes = new Uint8Array(8);
+	new DataView(seqBytes.buffer).setBigUint64(0, BigInt(seq), false);
+	return concatBytes(
+		textEncoder.encode('nc-v2'),
+		lenPrefixed(senderId),
+		lenPrefixed(recipientId),
+		seqBytes
+	);
+}
+
 export function encryptPeerMessage(messageObj, { key, seq, senderId, recipientId }) {
 	assertBytes(key, AES_KEY_BYTES, 'key');
 	if (!Number.isSafeInteger(seq) || seq < 1 || seq > Number.MAX_SAFE_INTEGER) {
@@ -320,7 +331,7 @@ export function encryptPeerMessage(messageObj, { key, seq, senderId, recipientId
 	const ivView = new DataView(iv.buffer, iv.byteOffset, iv.byteLength);
 	ivView.setBigUint64(4, BigInt(seq), false);
 
-	const aad = textEncoder.encode(`nc-v2|${senderId}|${recipientId}|${seq}`);
+	const aad = buildPeerMessageAad(senderId, recipientId, seq);
 	const plaintext = textEncoder.encode(JSON.stringify(messageObj));
 	const ciphertextWithTag = gcm(key, iv, aad).encrypt(plaintext);
 
@@ -370,7 +381,7 @@ export function decryptPeerMessage(wire, { key, expectedSenderId, expectedRecipi
 			return null;
 		}
 
-		const aad = textEncoder.encode(`nc-v2|${expectedSenderId}|${expectedRecipientId}|${seq}`);
+		const aad = buildPeerMessageAad(expectedSenderId, expectedRecipientId, seq);
 		const plaintext = gcm(key, iv, aad).decrypt(ct);
 		const jsonText = textDecoder.decode(plaintext);
 		const payload = JSON.parse(jsonText);

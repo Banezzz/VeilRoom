@@ -48,7 +48,7 @@ NodeCrypt strictly separates peer-to-peer content encryption from relay signalin
 1. **Peer-to-Peer E2EE (Post-Quantum Hybrid — `client/js/crypto.pq.js`)**:
    - **Hybrid Key Exchange**: `X25519 + ML-KEM-768 (FIPS 203)` ephemeral key agreement protects against both classical and harvest-now-decrypt-later quantum adversaries.
    - **Room Password KDF**: `PBKDF2-SHA256` (210,000 iterations) derives room-isolated secret material from the room password.
-   - **Transcript-Bound Key Schedule**: `HKDF-SHA256` binds the handshake transcript and room secret into directional send/receive keys plus a 256-bit (8 × 4 uppercase hex) **Safety Number** for out-of-band MITM verification.
+   - **Transcript-Bound Key Schedule**: `HKDF-SHA256` binds the handshake transcript and room secret into directional send/receive keys plus a 128-bit (8 × 4 uppercase hex) **Safety Number** for out-of-band MITM verification.
    - **Authenticated Encryption**: `AES-256-GCM` AEAD with directional anti-replay counters encrypts all peer-to-peer messages, images, and file volumes.
 2. **Relay Signaling Layer**:
    - `TLS 1.3 + RSA-2048 / ECDH P-384 / AES-256-CBC` protects client-to-server signaling and carries only routing metadata and E2EE ciphertexts; the relay server remains cryptographically zero-knowledge.

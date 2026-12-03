@@ -121,17 +121,32 @@ class NodeCrypt {
 		this.channel = Object.create(null);
 	}
 
-	// Ensure the room PBKDF2 password key has resolved
+	// Ensure the room PBKDF2 password key has resolved for the CURRENT credentials
 	async ensurePasswordKey() {
+		while (this.passwordKeyPromise) {
+			const pending = this.passwordKeyPromise;
+			const derived = await pending;
+			if (!this.credentials) {
+				if (derived instanceof Uint8Array) {
+					zeroBytes(derived);
+				}
+				return null;
+			}
+			if (this.passwordKeyPromise === pending) {
+				if (derived instanceof Uint8Array && derived.length === 32) {
+					this.passwordKey = derived;
+				}
+				return this.passwordKey;
+			}
+			if (derived instanceof Uint8Array) {
+				zeroBytes(derived);
+			}
+		}
+		if (!this.credentials) {
+			return null;
+		}
 		if (this.passwordKey instanceof Uint8Array && this.passwordKey.length === 32) {
 			return this.passwordKey;
-		}
-		if (this.passwordKeyPromise) {
-			const derived = await this.passwordKeyPromise;
-			if (!this.passwordKey && derived instanceof Uint8Array) {
-				this.passwordKey = derived;
-			}
-			return derived;
 		}
 		const emptyKey = new Uint8Array(32);
 		this.passwordKey = emptyKey;
@@ -153,10 +168,14 @@ class NodeCrypt {
 				channel: channelHash
 			};
 			const promise = deriveRoomPasswordKey(password || '', channelHash).then((key) => {
-				if (this.passwordKeyPromise === promise) {
+				if (this.credentials && this.passwordKeyPromise === promise) {
 					this.passwordKey = key;
+					return key;
 				}
-				return key;
+				if (key instanceof Uint8Array) {
+					zeroBytes(key);
+				}
+				return null;
 			});
 			this.passwordKeyPromise = promise;
 		} catch (error) {
@@ -262,16 +281,24 @@ class NodeCrypt {
 		this.closeNotified = false;
 		this.startPing();
 		try {
-			const [serverKeys] = await Promise.all([
+			const [serverKeys, passwordKey] = await Promise.all([
 				crypto.subtle.generateKey({
 					name: 'ECDH',
 					namedCurve: 'P-384'
 				}, false, ['deriveKey', 'deriveBits']),
 				this.ensurePasswordKey()
 			]);
+			if (!this.credentials || !passwordKey || !this.isOpen()) {
+				return;
+			}
 			this.serverKeys = serverKeys;
 			this.serverShared = null;
-			this.sendMessage(Buffer.from(await crypto.subtle.exportKey('raw', this.serverKeys.publicKey)).toString('hex'));
+			const exportedPublic = await crypto.subtle.exportKey('raw', this.serverKeys.publicKey);
+			if (!this.credentials || !this.isOpen()) {
+				this.serverKeys = null;
+				return;
+			}
+			this.sendMessage(Buffer.from(exportedPublic).toString('hex'));
 		} catch (error) {
 			this.logEvent('onOpen', error, 'error');
 		}
