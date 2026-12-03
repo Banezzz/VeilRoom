@@ -30,7 +30,7 @@ Preconditions:
 
 - **Automated baseline run.** Run `node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs --evidence-dir /tmp/verify-nodecrypt-proof`. Confirm `checks.joinAndTextMessage.passed === true` in `report.json` and zero CSP/runtime errors.
 - **Complete welcome wizard.** Navigate both tabs to `<url>`. Confirm `#welcome-modal` appears, select `[data-lang="en"]`, click `#welcome-continue`, and wait until `#welcome-modal` is removed from the DOM (after its 300 ms close transition).
-- **Join the same room.** In Alice and Bob tabs, fill `#userName` (`AliceE2E` / `BobE2E`), `#roomName` (unique alphanumeric string `<= 15` chars), and matching `#password`, then click `#login-form .login-btn`. Confirm `#chat-container` becomes visible, system bubble `connection secured` renders, and `#member-list .member-name` displays the peer's username in both tabs.
+- **Join the same room.** In Alice and Bob tabs, fill `#userName` (`AliceE2E` / `BobE2E`), `#roomName` (up to 32 chars, allows alphanumeric plus `-`, `_`, `.`, `'`), and matching `#password` (up to 64 chars, symbols allowed; or use `.random-node-btn` to generate a random node + 16-char password), then click `#login-form .login-btn`. Confirm `#chat-container` becomes visible, system bubble `connection secured` renders, `.connection-status-badge` shows `Connected`, and `#member-list .member-name` displays the peer's username in both tabs.
 - **Send public message.** In Alice's tab, enter `Encrypted hello` in `.input-message-input` and click `.send-message-btn`. Confirm Alice sees `.bubble.me` with `Encrypted hello` and Bob sees `.bubble.other` attributed to `AliceE2E` with `Encrypted hello`.
 - **Toggle private 1-to-1 message.** In Alice's tab, click Bob's `.member` row in `#member-list`. Confirm `.chat-input-area.private-mode` activates and `.input-field-placeholder` updates to `Private Message to BobE2E`; send a message and confirm `.bubble.private-message` renders on both Alice and Bob (and not on a third peer in the same room).
 - **Copy message.** Click `.bubble-copy-btn` on Bob's received bubble (or double-click it) and confirm `.bubble-copy-btn.copied` toggles on for 1.5 s.
@@ -38,7 +38,7 @@ Preconditions:
 
 ## Gotchas
 
-- `preventSpaceInput` in `client/js/ui.js` strips spaces AND ASCII punctuation/symbols (including `-` and `_`, allowing only `'`) from `#userName`, `#roomName`, and `#password`, and all three inputs enforce `maxlength="15"`. Always use short alphanumeric test credentials (e.g. `e2e98c6273f`).
+- `preventSpaceInput` in `client/js/ui.js` allows `-`, `_`, `.`, and `'` in `#userName` and `#roomName` (up to `maxlength="32"`), while `preventPasswordSpaces` on `#password` allows up to `maxlength="64"` printable characters including symbols and only trims/blocks whitespace.
 - Seeing `connection secured` only means the server WebSocket handshake succeeded; wait until the peer's username appears in `#member-list` before sending messages so Curve25519 peer key negotiation (`onClientSecured`) has finished.
 - Two clients in the same room name with different passwords remain cryptographically isolated and will not decrypt each other's usernames or messages.
 - No message history exists on the server: any message sent before Bob finishes joining will not be replayed to Bob.
