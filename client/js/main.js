@@ -177,7 +177,7 @@ window.addEventListener('DOMContentLoaded', () => {
 	if (joinBtn) {
 		joinBtn.onclick = openLoginModal; // 点击打开登录窗口 / Click to open login modal
 	}
-	// 阻止用户名/节点名输入空白及不安全字符；密码仅禁止首尾空白并允许强密码符号
+	// 阻止用户名/房间名输入空白及不安全字符；密码仅禁止首尾空白并允许强密码符号
 	// Guard username/roomName inputs; only trim leading/trailing spaces on password fields
 	preventSpaceInput($id('userName'));
 	preventSpaceInput($id('roomName'));
@@ -287,12 +287,12 @@ window.addEventListener('DOMContentLoaded', () => {
 		const rd = roomsData[activeRoomIndex]; // 当前房间数据 / Current room data
 
 		if (!rd || !rd.chat) {
-			addSystemMsg(t('system.not_connected', 'Not connected to node. Waiting to reconnect...'));
+			addSystemMsg(t('system.not_connected', 'Not connected to room. Waiting to reconnect...'));
 			return false;
 		}
 
 		if (typeof rd.chat.isOpen === 'function' && !rd.chat.isOpen()) {
-			addSystemMsg(t('system.not_connected', 'Not connected to node. Waiting to reconnect...'));
+			addSystemMsg(t('system.not_connected', 'Not connected to room. Waiting to reconnect...'));
 			return false;
 		}
 
@@ -392,12 +392,12 @@ window.addEventListener('DOMContentLoaded', () => {
 				: roomsData[activeRoomIndex];
 			if (!rd || !rd.chat) {
 				if (message?.type === 'file_start') {
-					addSystemMsg(t('system.not_connected', 'Not connected to node. Waiting to reconnect...'));
+					addSystemMsg(t('system.not_connected', 'Not connected to room. Waiting to reconnect...'));
 				}
 				return false;
 			}
 			if (typeof rd.chat.isOpen === 'function' && !rd.chat.isOpen()) {
-				addSystemMsg(t('system.not_connected', 'Not connected to node. Waiting to reconnect...'));
+				addSystemMsg(t('system.not_connected', 'Not connected to room. Waiting to reconnect...'));
 				return false;
 			}
 

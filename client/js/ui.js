@@ -564,7 +564,7 @@ export function preventPasswordSpaces(input) {
 }
 
 // Prevent whitespace and unsafe special characters in username / room name fields (allowing '-', '_', '.', "'")
-// 禁止用户名和节点名输入空白及不安全字符（允许 '-'、'_'、'.' 和 "'"）
+// 禁止用户名和房间名输入空白及不安全字符（允许 '-'、'_'、'.' 和 "'"）
 export function preventSpaceInput(input) {
 	if (!input) return;
 	if (input.type === 'password') {
@@ -611,9 +611,9 @@ function pickRandomChars(length, alphabet) {
 	return result.join('');
 }
 
-// Generate a random room name like "node-a7x9k2"
+// Generate a random room name like "room-a7x9k2"
 export function generateRandomRoomName() {
-	return 'node-' + pickRandomChars(6, 'abcdefghijklmnopqrstuvwxyz0123456789');
+	return 'room-' + pickRandomChars(6, 'abcdefghijklmnopqrstuvwxyz0123456789');
 }
 
 // Generate a cryptographically strong random password (default 16 chars)
@@ -644,7 +644,7 @@ export function generateRandomPassword(length = 16) {
 	return chars.join('');
 }
 
-// Fill random node credentials into the specified login form
+// Fill random room credentials into the specified login form
 function fillRandomNode(idPrefix = '') {
 	const roomInput = document.getElementById('roomName' + idPrefix);
 	const pwdInput = document.getElementById('password' + idPrefix);
@@ -725,7 +725,7 @@ export function loginFormHandler(modal) {
 				warnTip.style.color = '#e74c3c';
 				warnTip.style.fontSize = '13px';
 				warnTip.style.marginTop = '4px';
-				warnTip.textContent = t('ui.node_exists', 'Node already exists');
+				warnTip.textContent = t('ui.node_exists', 'Room already exists');
 				roomInput.parentNode.appendChild(warnTip);
 				roomInput._warnTip = warnTip;
 				roomInput.focus()
@@ -757,14 +757,14 @@ export function generateLoginForm(isModal = false) {
 		</div>
 		<div class="input-group">
 			<input id="roomName${idPrefix}" type="text" required minlength="1" maxlength="32" placeholder="">
-			<label for="roomName${idPrefix}" class="floating-label">${t('ui.node_name', 'Node Name')}</label>
+			<label for="roomName${idPrefix}" class="floating-label">${t('ui.node_name', 'Room Name')}</label>
 		</div>
 		<div class="input-group">
 			<input id="password${idPrefix}" type="password" autocomplete="${isModal ? 'off' : 'current-password'}" minlength="1" maxlength="64" placeholder="">
-			<label for="password${idPrefix}" class="floating-label">${t('ui.node_password', 'Node Password')} <span class="optional">${t('ui.optional', '(optional)')}</span></label>
+			<label for="password${idPrefix}" class="floating-label">${t('ui.node_password', 'Room Password')} <span class="optional">${t('ui.optional', '(optional)')}</span></label>
 		</div>
 		<div class="login-btn-group">
-			<button type="button" class="random-node-btn" id="randomNodeBtn${idPrefix}">${t('ui.random_node', 'Generate Random Node')}</button>
+			<button type="button" class="random-node-btn" id="randomNodeBtn${idPrefix}">${t('ui.random_node', 'Generate Random Room')}</button>
 			<button type="submit" class="login-btn">${t('ui.enter', 'ENTER')}</button>
 		</div>
 	`;
@@ -772,7 +772,7 @@ export function generateLoginForm(isModal = false) {
 export function openLoginModal() {
 	const modal = document.createElement('div');
 	modal.className = 'login-modal';
-	modal.innerHTML = `<div class="login-modal-bg"></div><div class="login-modal-card"><button class="login-modal-close login-modal-close-abs">&times;</button><h1>${t('ui.enter_node', 'Enter a Node')}</h1><form id="login-form-modal">${generateLoginForm(true)}</form></div>`;
+	modal.innerHTML = `<div class="login-modal-bg"></div><div class="login-modal-card"><button class="login-modal-close login-modal-close-abs">&times;</button><h1>${t('ui.enter_node', 'Enter a Room')}</h1><form id="login-form-modal">${generateLoginForm(true)}</form></div>`;
 	document.body.appendChild(modal);
 	modal.querySelector('.login-modal-close').onclick = () => modal.remove();
 	setupLoginFormControls(modal, '-modal');

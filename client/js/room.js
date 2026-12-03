@@ -210,7 +210,7 @@ export function joinRoom(userName, roomName, password, modal = null, onResult) {
 			if (changed) {
 				appendRoomSystemMsg(
 					newRd,
-					t('system.reconnect_failed', 'Unable to reconnect to the node. Please rejoin the room.')
+					t('system.reconnect_failed', 'Unable to reconnect to room. Please refresh or rejoin.')
 				);
 			}
 			if (onResult && !closed) {
