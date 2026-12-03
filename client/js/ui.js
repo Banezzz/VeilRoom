@@ -38,6 +38,8 @@ let moreMenuGlobalListenerBound = false;
 let moreMenuAnimating = false;
 
 const DEFAULT_CIPHER_SUITE = 'X25519 + ML-KEM-768 · AES-256-GCM';
+const PASSWORD_EYE_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+const PASSWORD_EYE_OFF_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
 
 // Extract first two groups of an 8-group Safety Number for compact member-list preview
 // 提取 8 组安全码的前两组，用于成员列表中的紧凑指纹预览
@@ -564,7 +566,7 @@ export function preventPasswordSpaces(input) {
 }
 
 // Prevent whitespace and unsafe special characters in username / room name fields (allowing '-', '_', '.', "'")
-// 禁止用户名和节点名输入空白及不安全字符（允许 '-'、'_'、'.' 和 "'"）
+// 禁止用户名和房间名输入空白及不安全字符（允许 '-'、'_'、'.' 和 "'"）
 export function preventSpaceInput(input) {
 	if (!input) return;
 	if (input.type === 'password') {
@@ -611,9 +613,9 @@ function pickRandomChars(length, alphabet) {
 	return result.join('');
 }
 
-// Generate a random room name like "node-a7x9k2"
+// Generate a random room name like "room-a7x9k2"
 export function generateRandomRoomName() {
-	return 'node-' + pickRandomChars(6, 'abcdefghijklmnopqrstuvwxyz0123456789');
+	return 'room-' + pickRandomChars(6, 'abcdefghijklmnopqrstuvwxyz0123456789');
 }
 
 // Generate a cryptographically strong random password (default 16 chars)
@@ -644,10 +646,29 @@ export function generateRandomPassword(length = 16) {
 	return chars.join('');
 }
 
-// Fill random node credentials into the specified login form
+// Update password input visibility and toggle button icon/accessibility state
+// 更新密码框显隐状态及切换按钮图标与无障碍状态
+export function setPasswordVisibility(pwdInput, toggleBtn, visible) {
+	const isVisible = Boolean(visible);
+	if (pwdInput) {
+		pwdInput.type = isVisible ? 'text' : 'password';
+	}
+	if (toggleBtn) {
+		const label = isVisible
+			? t('ui.hide_password', 'Hide password')
+			: t('ui.show_password', 'Show password');
+		toggleBtn.innerHTML = isVisible ? PASSWORD_EYE_OFF_ICON : PASSWORD_EYE_ICON;
+		toggleBtn.setAttribute('aria-pressed', isVisible ? 'true' : 'false');
+		toggleBtn.setAttribute('aria-label', label);
+		toggleBtn.title = label;
+	}
+}
+
+// Fill random room credentials into the specified login form
 function fillRandomNode(idPrefix = '') {
 	const roomInput = document.getElementById('roomName' + idPrefix);
 	const pwdInput = document.getElementById('password' + idPrefix);
+	const toggleBtn = document.getElementById('togglePasswordBtn' + idPrefix);
 	const userInput = document.getElementById('userName' + idPrefix);
 
 	if (roomInput) {
@@ -668,6 +689,10 @@ function fillRandomNode(idPrefix = '') {
 		pwdInput.style.color = '';
 		pwdInput.placeholder = '';
 		pwdInput.value = generateRandomPassword(16);
+		if (toggleBtn) {
+			toggleBtn.style.display = '';
+		}
+		setPasswordVisibility(pwdInput, toggleBtn, true);
 		pwdInput.dispatchEvent(new Event('input', { bubbles: true }));
 	}
 
@@ -676,12 +701,21 @@ function fillRandomNode(idPrefix = '') {
 	}
 }
 
-// Wire input guards and quick-create button on a login form container
+// Wire input guards, password visibility toggle, and quick-create button on a login form container
 function setupLoginFormControls(container, idPrefix = '') {
 	if (!container) return;
 	preventSpaceInput(container.querySelector('#userName' + idPrefix));
 	preventSpaceInput(container.querySelector('#roomName' + idPrefix));
-	preventPasswordSpaces(container.querySelector('#password' + idPrefix));
+	const pwdInput = container.querySelector('#password' + idPrefix);
+	preventPasswordSpaces(pwdInput);
+
+	const toggleBtn = container.querySelector('#togglePasswordBtn' + idPrefix);
+	if (pwdInput && toggleBtn) {
+		toggleBtn.onclick = () => {
+			if (pwdInput.readOnly) return;
+			setPasswordVisibility(pwdInput, toggleBtn, pwdInput.type === 'password');
+		};
+	}
 
 	const randomBtn = container.querySelector('#randomNodeBtn' + idPrefix);
 	if (randomBtn) {
@@ -725,7 +759,7 @@ export function loginFormHandler(modal) {
 				warnTip.style.color = '#e74c3c';
 				warnTip.style.fontSize = '13px';
 				warnTip.style.marginTop = '4px';
-				warnTip.textContent = t('ui.node_exists', 'Node already exists');
+				warnTip.textContent = t('ui.node_exists', 'Room already exists');
 				roomInput.parentNode.appendChild(warnTip);
 				roomInput._warnTip = warnTip;
 				roomInput.focus()
@@ -751,20 +785,22 @@ export function loginFormHandler(modal) {
 // Generate login form HTML
 export function generateLoginForm(isModal = false) {
 	const idPrefix = isModal ? '-modal' : '';
+	const showPwdLabel = escapeHTML(t('ui.show_password', 'Show password'));
 	return `		<div class="input-group">
 			<input id="userName${idPrefix}" type="text" autocomplete="username" required minlength="1" maxlength="32" placeholder="">
 			<label for="userName${idPrefix}" class="floating-label">${t('ui.username', 'Username')}</label>
 		</div>
 		<div class="input-group">
 			<input id="roomName${idPrefix}" type="text" required minlength="1" maxlength="32" placeholder="">
-			<label for="roomName${idPrefix}" class="floating-label">${t('ui.node_name', 'Node Name')}</label>
+			<label for="roomName${idPrefix}" class="floating-label">${t('ui.node_name', 'Room Name')}</label>
 		</div>
-		<div class="input-group">
+		<div class="input-group password-input-group">
 			<input id="password${idPrefix}" type="password" autocomplete="${isModal ? 'off' : 'current-password'}" minlength="1" maxlength="64" placeholder="">
-			<label for="password${idPrefix}" class="floating-label">${t('ui.node_password', 'Node Password')} <span class="optional">${t('ui.optional', '(optional)')}</span></label>
+			<label for="password${idPrefix}" class="floating-label">${t('ui.node_password', 'Room Password')} <span class="optional">${t('ui.optional', '(optional)')}</span></label>
+			<button type="button" class="password-toggle-btn" id="togglePasswordBtn${idPrefix}" aria-label="${showPwdLabel}" aria-pressed="false" title="${showPwdLabel}">${PASSWORD_EYE_ICON}</button>
 		</div>
 		<div class="login-btn-group">
-			<button type="button" class="random-node-btn" id="randomNodeBtn${idPrefix}">${t('ui.random_node', 'Generate Random Node')}</button>
+			<button type="button" class="random-node-btn" id="randomNodeBtn${idPrefix}">${t('ui.random_node', 'Generate Random Room')}</button>
 			<button type="submit" class="login-btn">${t('ui.enter', 'ENTER')}</button>
 		</div>
 	`;
@@ -772,7 +808,7 @@ export function generateLoginForm(isModal = false) {
 export function openLoginModal() {
 	const modal = document.createElement('div');
 	modal.className = 'login-modal';
-	modal.innerHTML = `<div class="login-modal-bg"></div><div class="login-modal-card"><button class="login-modal-close login-modal-close-abs">&times;</button><h1>${t('ui.enter_node', 'Enter a Node')}</h1><form id="login-form-modal">${generateLoginForm(true)}</form></div>`;
+	modal.innerHTML = `<div class="login-modal-bg"></div><div class="login-modal-card"><button class="login-modal-close login-modal-close-abs">&times;</button><h1>${t('ui.enter_node', 'Enter a Room')}</h1><form id="login-form-modal">${generateLoginForm(true)}</form></div>`;
 	document.body.appendChild(modal);
 	modal.querySelector('.login-modal-close').onclick = () => modal.remove();
 	setupLoginFormControls(modal, '-modal');
@@ -859,10 +895,15 @@ export async function autofillRoomPwd(formPrefix = '') {
 
 		// Always lock password field when coming from a share link
 		const pwdInput = document.getElementById('password' + formPrefix);
+		const toggleBtn = document.getElementById('togglePasswordBtn' + formPrefix);
 		if (pwdInput) {
 			pwdInput.value = pwdValue;
 			pwdInput.readOnly = true;
 			pwdInput.style.background = isPlaintext ? '#fff9e6' : '#f5f5f5';
+			setPasswordVisibility(pwdInput, toggleBtn, false);
+			if (toggleBtn) {
+				toggleBtn.style.display = 'none';
+			}
 
 			// Add visual indicator for no password and keep label floating
 			if (!pwdValue) {
@@ -926,6 +967,7 @@ window.addEventListener('regenerateLoginForm', () => {
 	const prevUser = document.getElementById('userName');
 	const prevRoom = document.getElementById('roomName');
 	const prevPwd = document.getElementById('password');
+	const prevToggle = document.getElementById('togglePasswordBtn');
 	const snapshot = {
 		userVal: prevUser ? prevUser.value : '',
 		roomVal: prevRoom ? prevRoom.value : '',
@@ -933,9 +975,11 @@ window.addEventListener('regenerateLoginForm', () => {
 		roomBg: prevRoom ? prevRoom.style.background : '',
 		pwdVal: prevPwd ? prevPwd.value : '',
 		pwdReadOnly: prevPwd ? prevPwd.readOnly : false,
+		pwdType: prevPwd ? prevPwd.type : 'password',
 		pwdBg: prevPwd ? prevPwd.style.background : '',
 		pwdColor: prevPwd ? prevPwd.style.color : '',
-		pwdPlaceholder: prevPwd ? prevPwd.placeholder : ''
+		pwdPlaceholder: prevPwd ? prevPwd.placeholder : '',
+		toggleDisplay: prevToggle ? prevToggle.style.display : ''
 	};
 
 	loginFormContainer.innerHTML = generateLoginForm(false);
@@ -943,20 +987,30 @@ window.addEventListener('regenerateLoginForm', () => {
 	const nextUser = document.getElementById('userName');
 	const nextRoom = document.getElementById('roomName');
 	const nextPwd = document.getElementById('password');
+	const nextToggle = document.getElementById('togglePasswordBtn');
 	if (nextUser && snapshot.userVal) nextUser.value = snapshot.userVal;
 	if (nextRoom && snapshot.roomVal) {
 		nextRoom.value = snapshot.roomVal;
 		nextRoom.readOnly = snapshot.roomReadOnly;
 		nextRoom.style.background = snapshot.roomBg;
 	}
-	if (nextPwd && (snapshot.pwdVal || snapshot.pwdReadOnly)) {
-		nextPwd.value = snapshot.pwdVal;
-		nextPwd.readOnly = snapshot.pwdReadOnly;
-		nextPwd.style.background = snapshot.pwdBg;
-		nextPwd.style.color = snapshot.pwdColor;
-		nextPwd.placeholder = snapshot.pwdReadOnly && !snapshot.pwdVal.trim()
-			? t('file.no_password_required', 'No password required')
-			: snapshot.pwdPlaceholder;
+	if (nextPwd) {
+		if (snapshot.pwdVal || snapshot.pwdReadOnly) {
+			nextPwd.value = snapshot.pwdVal;
+			nextPwd.readOnly = snapshot.pwdReadOnly;
+			nextPwd.style.background = snapshot.pwdBg;
+			nextPwd.style.color = snapshot.pwdColor;
+			nextPwd.placeholder = snapshot.pwdReadOnly && !snapshot.pwdVal.trim()
+				? t('file.no_password_required', 'No password required')
+				: snapshot.pwdPlaceholder;
+		}
+		if (snapshot.pwdReadOnly) {
+			setPasswordVisibility(nextPwd, nextToggle, false);
+			if (nextToggle) nextToggle.style.display = 'none';
+		} else {
+			setPasswordVisibility(nextPwd, nextToggle, snapshot.pwdType === 'text');
+			if (nextToggle) nextToggle.style.display = snapshot.toggleDisplay;
+		}
 	}
 
 	setupLoginFormControls(loginFormContainer, '');

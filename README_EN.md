@@ -1,170 +1,162 @@
 # NodeCrypt
 
-🌐 **[中文版 README](README.md)**
+🌐 **[简体中文 README](README.md)**
 
-## 🚀 Deployment Instructions
+NodeCrypt (`v2.0.0`) is a zero-knowledge, ephemeral, **Post-Quantum Hybrid End-to-End Encrypted (PQ-E2EE)** real-time chat room application. All key agreement, password key derivation, encryption, and decryption execute locally in the browser; the relay server (Cloudflare Workers + Durable Objects or self-hosted Node.js) blindly forwards routing metadata and opaque ciphertexts without storing history or accessing plaintext.
 
-### Method 1: One-Click Deploy to Cloudflare Workers
+## Key Features
 
-Click the button below for one-click deployment to Cloudflare Workers:
-[![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button?projectName=NodeCrypt)](https://deploy.workers.cloudflare.com/?url=https://github.com/shuaiplus/NodeCrypt)
-> Note: This method creates a new project based on the main repository. Future updates to the main repository will not be automatically synchronized.
+- **Post-Quantum Hybrid E2EE (v2.0.0)**: Peer-to-peer communication uses ephemeral `X25519 + ML-KEM-768 (FIPS 203)` hybrid key agreement, `PBKDF2-SHA256` (210,000 iterations) room password KDF, `HKDF-SHA256` transcript-bound directional keys, `AES-256-GCM` AEAD with anti-replay counters, and a **128-bit Safety Number** (`8 × 4` uppercase hex) for out-of-band MITM verification.
+- **Zero Storage & No History**: No database and no persistent message logs; rooms exist only in memory and vanish when empty, and newly joined peers cannot read past messages.
+- **Multi-Room & 1-to-1 Private Chat**: Join multiple encrypted rooms simultaneously with unread badges; click a peer in `#member-list` to toggle encrypted 1-to-1 private messaging, or click the shield icon to verify their Safety Number without activating private mode.
+- **Encrypted File Transfers**: Single-file and multi-file archive uploads compressed asynchronously with `fflate` Web Workers, split into **96 KB chunks** (`DEFAULT_VOLUME_SIZE`) to stay within the **512 KB WebSocket frame cap**, verified with **SHA-256** on download, and protected by a **50 MB per-transfer size guard** and WebSocket backpressure throttling.
+- **Adaptive Image Paste**: Paste images directly into the composer (8 MB input limit), adaptively resized and encoded (WebP / JPEG) to fit within the `180 KB` data URL relay budget, encrypted end-to-end with lightbox preview.
+- **Encrypted Share Links (`#r=&p=`)**: Selecting `Share` from the room menu encrypts the room name and password with AES-GCM into the URL fragment (`#r=...&p=...`, never sent to HTTP servers or logs); recipients receive pre-filled, `readOnly` locked credentials (with the password toggle hidden) and immediate URL scrubbing via `history.replaceState`.
+- **One-Click Random Secure Room & Password Toggle**: Password visibility toggles on both the login card and join-room modal; clicking `Generate Random Room` fills a random `room-xxxxxx` name and 16-character strong password and automatically reveals the password input for immediate copying.
+- **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
+- **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` scoped for `fflate` workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
-### Method 2: Auto-Sync Fork and Deploy (Recommended for Long-term Maintenance)
-1. First, fork this project to your own GitHub account.
-2. Open the Cloudflare Workers console, select "Import from GitHub," and choose your forked repository for deployment.
-> This project has built-in auto-sync workflow. After forking, no action is required. Updates from the main repository will automatically sync to your fork, and Cloudflare will automatically redeploy without manual maintenance.
+## Security Architecture (v2.0.0)
 
-### Method 3: Docker One-Click Deployment (Recommended for Self-hosting)
+NodeCrypt strictly separates **peer-to-peer content encryption** from **zero-knowledge relay signaling**:
 
-```bash
-docker run -d --name nodecrypt -p 80:80 ghcr.io/shuaiplus/nodecrypt
-```
+### 1. Peer-to-Peer E2EE Layer (`client/js/crypto.pq.js`)
 
-Access http://localhost:80
+Implemented with audited `@noble/*` pure-JavaScript cryptography; all user content is protected at this layer:
 
-### Method 4: Local Development Deployment
-After cloning the project and installing dependencies, use `npm run dev` to start the development server.
-Use `npm run deploy` to deploy to Cloudflare Workers.
+- **Hybrid Key Agreement**: Deterministic role assignment via relay-assigned `clientId` pairs an ephemeral `X25519` (RFC 7748) exchange with `ML-KEM-768` (FIPS 203), defending against both classical and harvest-now-decrypt-later (HNDL) quantum adversaries.
+- **Room Password KDF**: `PBKDF2-SHA256` (210,000 iterations, salted with the room hash) derives room-isolated key material; the relay server never sees room passwords, and peers with different passwords remain cryptographically isolated.
+- **Transcript-Bound Key Schedule**: `HKDF-SHA256` binds `(X25519_SS || ML-KEM-768_SS || PBKDF2_RoomKey)` and the length-prefixed handshake transcript (room hash, peer IDs, ephemeral public keys, and KEM ciphertext) into independent directional keys (`nc-v2-i2r` / `nc-v2-r2i`) and a **128-bit Safety Number** (`8 × 4` uppercase hex groups).
+- **Authenticated Encryption & Anti-Replay**: All public messages, private chats, inline images, and file volumes use `AES-256-GCM` AEAD (NIST SP 800-38D) with random-prefix + 64-bit monotonic counter IVs, sender/recipient/sequence AAD binding, and strict directional anti-replay verification.
 
-## 📝 Project Introduction
+### 2. Zero-Knowledge Relay Signaling Layer (`worker/index.js` / `server/server.js`)
 
-NodeCrypt is a truly end-to-end encrypted chat system that implements a complete zero-knowledge architecture. The entire system design ensures that servers, network intermediaries, and even system administrators cannot access any plaintext message content. All encryption and decryption operations are performed locally on the client side, with the server serving only as a blind relay for encrypted data.
+- Runs over `TLS 1.3` (WSS in production) with ephemeral `RSA-2048` server authentication (rotated every 24 hours in Cloudflare Durable Objects), `ECDH P-384` client-server key agreement, and `AES-256-CBC` signaling transport.
+- Carries only hashed room identifiers, peer routing metadata, and opaque peer-to-peer PQ-E2EE ciphertexts; the relay server never observes plaintext usernames, passwords, messages, images, or files.
 
-### System Architecture
-- **Frontend**: ES6+ modular JavaScript, no framework dependencies
-- **Backend**: Cloudflare Workers + Durable Objects
-- **Communication**: Real-time bidirectional WebSocket communication
-- **Build**: Vite modern build tool
-
-## 🔐 Zero-Knowledge Architecture Design
-
-### Core Principles
-- **Server Blind Relay**: The server can never decrypt message content, only responsible for encrypted data relay
-- **No Database Storage**: The system does not use any persistent storage; all data exists only temporarily in memory
-- **End-to-End Encryption**: Messages are encrypted from sender to receiver throughout the entire process; no intermediate node can decrypt them
-- **Forward Secrecy**: Even if keys are compromised, historical messages cannot be decrypted because there are no historical messages at all
-- **Anonymous Communication**: Users do not need to register real identities; supports temporary anonymous chat
-- **Rich Experience**: Support for sending images and files, with optional themes and languages
-
-### Privacy Protection Mechanisms
-
-- **Real-time Member Notifications**: The room online list is completely transparent; any member joining or leaving will notify all members in real-time
-- **No Historical Messages**: Newly joined users cannot see any historical chat records
-- **Private Chat Encryption**: Clicking on a user's avatar can initiate end-to-end encrypted private conversations that are completely invisible to other room members
-
-### Room Password Mechanism
-
-Room passwords serve as **key derivation factors** in end-to-end encryption: `Final Shared Key = ECDH_Shared_Key XOR SHA256(Room Password)`
-
-- **Password Error Isolation**: Rooms with different passwords cannot decrypt each other's messages
-- **Server Blind Spot**: The server can never know the room password
-
-### Three-Layer Security System
-
-#### Layer 1: RSA-2048 Server Identity Authentication
-- Server generates temporary RSA-2048 key pairs on startup, automatically rotated every 24 hours
-- Client verifies server public key on connection to prevent man-in-the-middle attacks
-- Private keys exist only in server memory and are never persistently stored
-
-#### Layer 2: ECDH-P384 Key Agreement
-- Each client generates independent elliptic curve key pairs (P-384 curve)
-- Establishes shared keys through Elliptic Curve Diffie-Hellman key exchange protocol
-- Each client has an independent encrypted channel with the server
-
-#### Layer 3: Hybrid Symmetric Encryption
-- **Server Communication**: Uses AES-256-CBC to encrypt control messages between client and server
-- **Client Communication**: Uses ChaCha20 to encrypt actual chat content between clients
-- Each message uses independent initialization vectors (IV) and nonces
-
-## 🔄 Complete Encryption Process
+### Handshake & Encryption Flow
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
-    participant S as Server
-    participant O as Other Clients
+    participant A as Client A (Initiator)
+    participant S as Zero-Knowledge Relay Server
+    participant B as Client B (Responder)
 
-    Note over C,S: Phase 1: Server Identity Authentication (RSA-2048)
-    C->>S: WebSocket Connection
-    S->>C: RSA-2048 Public Key
-    
-    Note over C,S: Phase 2: Client-Server Key Exchange (P-384 ECDH)
-    C->>S: P-384 ECDH Public Key
-    S->>C: P-384 Public Key + RSA Signature
-    Note over C: Verify RSA signature and derive AES-256 key
-    Note over S: Derive AES-256 key from P-384 ECDH
-    
-    Note over C,S: Phase 3: Room Authentication
-    C->>S: Join Request (Room Hash, AES-256 encrypted)
-    Note over S: Add client to room/channel
-    S->>C: Member List (Other client IDs, encrypted)
-    
-    Note over C,O: Phase 4: Inter-Client Key Exchange (Curve25519)
-    Note over C: Generate Curve25519 key pair for each member
-    C->>S: Curve25519 Public Key Bundle (AES-256 encrypted)
-    S->>O: Forward Client C's public key
-    O->>S: Return other clients' Curve25519 public keys
-    S->>C: Forward other clients' public keys
-    
-    Note over C,O: Phase 5: Password-Enhanced Key Derivation
-    Note over C: Client Key = ECDH_Curve25519(own private key, other's public key) XOR SHA256(password)
-    Note over O: Client Key = ECDH_Curve25519(own private key, other's public key) XOR SHA256(password)
-    
-    Note over C,O: Phase 6: Identity Authentication
-    C->>S: Username (ChaCha20 encrypted with client key)
-    S->>O: Forward encrypted username
-    O->>S: Username (ChaCha20 encrypted with client key)
-    S->>C: Forward encrypted username
-    Note over C,O: Both clients now verify each other's identity
-    
-    Note over C,O: Phase 7: Secure Message Transmission (Double-layer encryption)
-    Note over C: 1. ChaCha20 encrypt(message content)<br/>2. AES-256 encrypt(transport layer wrapper)
-    C->>S: Double-layer encrypted message
-    Note over S: Decrypt AES-256 transport layer<br/>Extract ChaCha20 encrypted data<br/>Cannot decrypt message content
-    S->>O: Forward ChaCha20 encrypted data
-    Note over O: Decrypt AES-256 transport layer<br/>ChaCha20 decrypt to get message content
+    Note over A,B: Relay Signaling: TLS 1.3 + RSA-2048 / ECDH P-384 / AES-256-CBC
+    A->>S: WSS Connect + ECDH P-384 Handshake (verify RSA-2048 signature)
+    S-->>A: Assign clientId + establish AES-256-CBC signaling channel
+    B->>S: WSS Connect + ECDH P-384 Handshake (verify RSA-2048 signature)
+    S-->>B: Assign clientId + establish AES-256-CBC signaling channel
+
+    A->>S: Join Room (SHA-256 room hash only)
+    B->>S: Join Room (SHA-256 room hash only)
+    S-->>A: Encrypted member ID list (with selfId)
+    S-->>B: Encrypted member ID list (with selfId)
+
+    Note over A,B: PQ-E2EE Layer: Derive room key locally via PBKDF2-SHA256 (210k)
+    Note over A: Deterministic role (A.id < B.id): generate ephemeral X25519 + ML-KEM-768 keys
+    A->>S: pq-init (X25519 public key + ML-KEM-768 public key)
+    S-->>B: Blind relay pq-init
+    Note over B: Compute X25519 ECDH + ML-KEM-768 encapsulation
+    B->>S: pq-resp (X25519 public key + ML-KEM-768 ciphertext)
+    S-->>A: Blind relay pq-resp
+
+    Note over A,B: HKDF-SHA256(hybrid secrets + room key + handshake transcript)
+    Note over A,B: Derive directional AES-256-GCM keys + 128-bit Safety Number (8 × 4 hex)
+    A->>S: AES-256-GCM ciphertext (username / message / image / 96 KB file chunk)
+    S-->>B: Blind relay E2EE ciphertext (server cannot decrypt)
+    Note over B: Verify anti-replay counter & GCM tag, then decrypt
 ```
 
-## 🛠️ Technical Implementation
+### Cryptographic & Tech Stack
 
-- **Web Cryptography API**: Native browser encryption implementation with hardware acceleration
-- **elliptic.js**: Elliptic curve cryptography library implementing Curve25519 and P-384
-- **aes-js**: Pure JavaScript AES implementation supporting multiple modes
-- **js-chacha20**: JavaScript implementation of ChaCha20 stream cipher
-- **js-sha256**: SHA-256 hash algorithm implementation
+| Layer | Implementation |
+| --- | --- |
+| Peer-to-Peer E2EE | `@noble/post-quantum` (`ML-KEM-768`), `@noble/curves` (`X25519`), `@noble/ciphers` (`AES-256-GCM`), `@noble/hashes` (`HKDF-SHA256`, `PBKDF2-SHA256`, `SHA-256`) |
+| Browser Crypto | Web Cryptography API (`RSA-2048`, `ECDH P-384`, `PBKDF2`, share-link `AES-GCM`) |
+| Relay Signaling | `aes-js` (`AES-256-CBC`), `js-sha256` |
+| Client & Safety | Vanilla ES6+, Vite, `fflate` (async Blob Workers), `DOMPurify`, `@dicebear/core` |
+| Server Runtime | Cloudflare Workers + Durable Objects (primary) or Node.js `ws` (`server/server.js`) |
 
-## 🔬 Security Verification
+## Deployment
 
-### Encryption Process Verification
-Users can observe the complete encryption and decryption process through browser developer tools to verify that messages are indeed encrypted during transmission.
+### Option 1: Cloudflare Workers (Recommended)
 
-### Network Traffic Analysis
-Network packet capture tools can verify that all WebSocket transmitted data is unreadable encrypted content.
+Requires Node.js 22+ and a Cloudflare account:
 
-### Code Security Audit
-All encryption-related code is completely open source, using standard cryptographic algorithms. Security researchers are welcome to conduct independent audits.
+```bash
+git clone https://github.com/Banezzz/NodeCrypt.git
+cd NodeCrypt
+npm install
+npm run build
+npm run deploy
+```
 
-## ⚠️ Security Recommendations
+> Note: `wrangler.toml` binds static `ASSETS` and the `ChatRoom` Durable Object with `workers_dev = false` by default for custom-domain setups. Attach your custom domain/route or set `workers_dev = true` as needed.
 
-- **Use Strong Room Passwords**: Room passwords directly affect end-to-end encryption strength; complex passwords are recommended
-- **Password Confidentiality**: If a room password is leaked, all communication content in that room may be decrypted
-- **Use Latest Modern Browsers**: Ensure security and performance of cryptographic APIs
+You can also deploy continuously via **Cloudflare Workers Builds (GitHub integration)**:
 
-## 🤝 Security Contributions
+1. Fork or connect `Banezzz/NodeCrypt` in the Cloudflare Workers dashboard (*Import from GitHub*).
+2. Set the build command to `npm run build` and the deploy command to `npm run deploy`.
+3. Attach a custom domain with HTTPS enabled (Cloudflare serves TLS 1.3 automatically).
 
-Security researchers are welcome to report vulnerabilities and conduct security audits. Critical security issues will be fixed within 24 hours.
+### Option 2: Docker or Self-Hosted Node.js (`server/server.js`)
 
-## 📄 Open Source License
+**Build and run with Docker:**
 
-This project uses the ISC open source license.
+```bash
+git clone https://github.com/Banezzz/NodeCrypt.git
+cd NodeCrypt
+docker build -t nodecrypt .
+docker run -d --name nodecrypt -p 8080:80 nodecrypt
+```
 
-## ⚠️ Disclaimer
+**Standalone Node.js relay server:**
 
-This project is for educational and technical research purposes only and must not be used for any illegal or criminal activities. Users should comply with the relevant laws and regulations of their country and region. The project author assumes no legal responsibility for any consequences arising from the use of this software. Please use this project legally and compliantly.
+```bash
+npm install
+npm run build
+cd server && npm install && node server.js
+```
 
----
+`server/server.js` listens on `127.0.0.1:8088` for WebSocket upgrades (with full v2.0.0 `clientId` and member `selfId` relay metadata). Put Nginx or Caddy in front to serve `dist/` and proxy WebSocket upgrades to `127.0.0.1:8088`.
 
-**NodeCrypt** - True End-to-End Encrypted Communication 🔐
+> Note: Outside `localhost`, browsers require **HTTPS / WSS** for Web Cryptography API (`crypto.subtle`) access. Always terminate TLS at your reverse proxy when self-hosting.
 
-*"In the digital age, encryption is the last line of defense for privacy"*
+## Local Development & Verification
+
+Requires Node.js 22+:
+
+```bash
+# Install dependencies
+npm install
+
+# Build client assets and launch local Cloudflare Workers + Durable Objects dev server
+npm run build
+npm run dev
+
+# Unit test suite (Vitest + happy-dom)
+npm test
+
+# Static Worker/Client contract gates (workerd exports, CSP blob workers, chunk cap, PQ enforcement)
+npm run verify:contract
+
+# Real two-peer headless Chrome E2E verification (Doctor/CSP, PQ Safety Number parity & modal,
+# encrypted messaging, and 2 KB + 350 KB multi-volume file SHA-256 integrity)
+npm run build && npm run verify:e2e -- --evidence-dir /tmp/verify-nodecrypt-proof
+
+# Lint
+npm run lint
+```
+
+## Security Recommendations
+
+- **Use strong room passwords**: Use `Generate Random Room` or a high-entropy room password and share it through a trusted channel.
+- **Verify 128-bit Safety Numbers**: For sensitive conversations, click a peer's shield icon and compare the 8-group Safety Number out-of-band to detect active MITM attacks.
+- **Use modern browsers over HTTPS**: Keep browsers up to date and serve production deployments strictly over HTTPS / WSS.
+
+## Attribution, License & Disclaimer
+
+- Maintained at [`Banezzz/NodeCrypt`](https://github.com/Banezzz/NodeCrypt), originally forked from [`@shuaiplus/NodeCrypt`](https://github.com/shuaiplus/NodeCrypt).
+- License: **ISC**.
+- Disclaimer: Provided for educational, privacy communication, and security research purposes. Users are responsible for complying with applicable laws and regulations.

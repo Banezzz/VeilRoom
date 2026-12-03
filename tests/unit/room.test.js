@@ -451,3 +451,227 @@ describe('multi-room file reception, roomId cleanup, and connection lifecycle', 
 		}
 	});
 });
+
+describe('login password visibility toggle, random room reveal, and i18n parity', () => {
+	let uiModule;
+	let cryptoModule;
+	let i18nModule;
+
+	beforeEach(async () => {
+		if (!uiModule) {
+			uiModule = await vi.importActual('../../client/js/ui.js');
+			cryptoModule = await vi.importActual('../../client/js/util.crypto.js');
+			i18nModule = await vi.importActual('../../client/js/util.i18n.js');
+		}
+		document.body.innerHTML = '<form id="login-form"></form>';
+		window.history.replaceState({}, '', '/');
+	});
+
+	afterEach(() => {
+		document.body.innerHTML = '';
+		window.history.replaceState({}, '', '/');
+	});
+
+	it('places password toggle button after floating label and toggles type and aria-pressed', () => {
+		uiModule.initLoginForm();
+
+		const pwdGroup = document.querySelector('.password-input-group');
+		const pwdInput = document.getElementById('password');
+		const pwdLabel = pwdGroup?.querySelector('label.floating-label');
+		const toggleBtn = document.getElementById('togglePasswordBtn');
+
+		expect(pwdGroup).not.toBeNull();
+		expect(pwdInput).not.toBeNull();
+		expect(pwdLabel).not.toBeNull();
+		expect(toggleBtn).not.toBeNull();
+
+		// Critical CSS invariant: label must stay immediately after input for `input + .floating-label`
+		expect(pwdInput.nextElementSibling).toBe(pwdLabel);
+		expect(pwdLabel.nextElementSibling).toBe(toggleBtn);
+
+		expect(pwdInput.type).toBe('password');
+		expect(toggleBtn.getAttribute('aria-pressed')).toBe('false');
+		expect(toggleBtn.getAttribute('aria-label')).toBe('Show password');
+
+		toggleBtn.click();
+		expect(pwdInput.type).toBe('text');
+		expect(toggleBtn.getAttribute('aria-pressed')).toBe('true');
+		expect(toggleBtn.getAttribute('aria-label')).toBe('Hide password');
+
+		toggleBtn.click();
+		expect(pwdInput.type).toBe('password');
+		expect(toggleBtn.getAttribute('aria-pressed')).toBe('false');
+		expect(toggleBtn.getAttribute('aria-label')).toBe('Show password');
+	});
+
+	it('clicking #randomNodeBtn generates room-xxxxxx name + 16-char password and auto-reveals password', () => {
+		uiModule.initLoginForm();
+
+		const roomInput = document.getElementById('roomName');
+		const pwdInput = document.getElementById('password');
+		const toggleBtn = document.getElementById('togglePasswordBtn');
+		const randomBtn = document.getElementById('randomNodeBtn');
+
+		expect(pwdInput.type).toBe('password');
+		randomBtn.click();
+
+		expect(roomInput.value).toMatch(/^room-[a-z0-9]{6}$/);
+		expect(pwdInput.value).toHaveLength(16);
+		expect(pwdInput.type).toBe('text');
+		expect(toggleBtn.style.display).toBe('');
+		expect(toggleBtn.getAttribute('aria-pressed')).toBe('true');
+
+		// User can still hide the generated password afterward
+		toggleBtn.click();
+		expect(pwdInput.type).toBe('password');
+		expect(toggleBtn.getAttribute('aria-pressed')).toBe('false');
+	});
+
+	it('locks share-link readOnly password, hides toggle button, and keeps type=password', async () => {
+		uiModule.initLoginForm();
+
+		const pwdInput = document.getElementById('password');
+		const toggleBtn = document.getElementById('togglePasswordBtn');
+
+		// Reveal password first to verify autofillRoomPwd forces it back to masked
+		toggleBtn.click();
+		expect(pwdInput.type).toBe('text');
+
+		const encRoom = await cryptoModule.encryptShareData('secret-room');
+		const encPwd = await cryptoModule.encryptShareData('S3cur3!Pass#99');
+		window.history.replaceState(
+			{},
+			'',
+			`/#r=${encodeURIComponent(encRoom)}&p=${encodeURIComponent(encPwd)}`
+		);
+
+		await uiModule.autofillRoomPwd();
+
+		expect(pwdInput.readOnly).toBe(true);
+		expect(pwdInput.value).toBe('S3cur3!Pass#99');
+		expect(pwdInput.type).toBe('password');
+		expect(toggleBtn.style.display).toBe('none');
+		expect(toggleBtn.getAttribute('aria-pressed')).toBe('false');
+
+		// Programmatic click on hidden toggle button must be a no-op while readOnly
+		toggleBtn.click();
+		expect(pwdInput.type).toBe('password');
+		expect(toggleBtn.getAttribute('aria-pressed')).toBe('false');
+
+		// Generating a random room unlocks readOnly, restores toggle button, and reveals new password
+		document.getElementById('randomNodeBtn').click();
+		expect(pwdInput.readOnly).toBe(false);
+		expect(pwdInput.type).toBe('text');
+		expect(toggleBtn.style.display).toBe('');
+		expect(toggleBtn.getAttribute('aria-pressed')).toBe('true');
+	});
+
+	it('preserves password visibility and locked state across regenerateLoginForm language switches', () => {
+		uiModule.initLoginForm();
+
+		const pwdInput = document.getElementById('password');
+		const toggleBtn = document.getElementById('togglePasswordBtn');
+		pwdInput.value = 'MyP@ssw0rd!';
+		toggleBtn.click();
+		expect(pwdInput.type).toBe('text');
+
+		window.dispatchEvent(new window.CustomEvent('regenerateLoginForm'));
+
+		const nextPwd = document.getElementById('password');
+		const nextToggle = document.getElementById('togglePasswordBtn');
+		expect(nextPwd.value).toBe('MyP@ssw0rd!');
+		expect(nextPwd.type).toBe('text');
+		expect(nextToggle.getAttribute('aria-pressed')).toBe('true');
+		expect(nextToggle.style.display).toBe('');
+
+		// Now lock as readOnly and regenerate again
+		nextPwd.readOnly = true;
+		nextToggle.style.display = 'none';
+		window.dispatchEvent(new window.CustomEvent('regenerateLoginForm'));
+
+		const lockedPwd = document.getElementById('password');
+		const lockedToggle = document.getElementById('togglePasswordBtn');
+		expect(lockedPwd.readOnly).toBe(true);
+		expect(lockedPwd.type).toBe('password');
+		expect(lockedToggle.style.display).toBe('none');
+		expect(lockedToggle.getAttribute('aria-pressed')).toBe('false');
+	});
+
+	it('supports password toggle and auto-reveal in the join-room modal', () => {
+		uiModule.openLoginModal();
+
+		const modalRoom = document.getElementById('roomName-modal');
+		const modalPwd = document.getElementById('password-modal');
+		const modalToggle = document.getElementById('togglePasswordBtn-modal');
+		const modalRandom = document.getElementById('randomNodeBtn-modal');
+
+		expect(modalPwd.type).toBe('password');
+		modalToggle.click();
+		expect(modalPwd.type).toBe('text');
+		modalToggle.click();
+		expect(modalPwd.type).toBe('password');
+
+		modalRandom.click();
+		expect(modalRoom.value).toMatch(/^room-[a-z0-9]{6}$/);
+		expect(modalPwd.value).toHaveLength(16);
+		expect(modalPwd.type).toBe('text');
+		expect(modalToggle.getAttribute('aria-pressed')).toBe('true');
+	});
+
+	it('maintains exact en and zh i18n key parity and unified Room terminology', async () => {
+		const fs = await import('node:fs');
+		const path = await import('node:path');
+		const i18nSrc = fs.readFileSync(path.resolve('client/js/util.i18n.js'), 'utf8');
+
+		const enMatch = i18nSrc.match(/\ben:\s*\{[\s\S]*?translations:\s*\{([\s\S]*?)\n\t\t\}\n\t\},/);
+		const zhMatch = i18nSrc.match(/\bzh:\s*\{[\s\S]*?translations:\s*\{([\s\S]*?)\n\t\t\}\n\t\}\n\};/);
+		expect(enMatch).not.toBeNull();
+		expect(zhMatch).not.toBeNull();
+
+		const extractKeys = (block) => Array.from(block.matchAll(/'([a-z0-9_.]+)'\s*:/g), (m) => m[1]);
+		const enKeys = extractKeys(enMatch[1]);
+		const zhKeys = extractKeys(zhMatch[1]);
+
+		// No duplicate keys within either dictionary
+		expect(new Set(enKeys).size).toBe(enKeys.length);
+		expect(new Set(zhKeys).size).toBe(zhKeys.length);
+
+		// Exact key set parity between en and zh
+		expect([...enKeys].sort()).toEqual([...zhKeys].sort());
+
+		// Required new & updated keys exist and resolve to unified Room/房间 terminology
+		expect(enKeys).toContain('ui.show_password');
+		expect(enKeys).toContain('ui.hide_password');
+
+		i18nModule.setLanguage('en');
+		expect(i18nModule.t('ui.enter_node')).toBe('Enter a Room');
+		expect(i18nModule.t('ui.node_name')).toBe('Room Name');
+		expect(i18nModule.t('ui.node_password')).toBe('Room Password');
+		expect(i18nModule.t('ui.node_exists')).toBe('Room already exists');
+		expect(i18nModule.t('ui.random_node')).toBe('Generate Random Room');
+		expect(i18nModule.t('ui.show_password')).toBe('Show password');
+		expect(i18nModule.t('ui.hide_password')).toBe('Hide password');
+		expect(i18nModule.t('system.not_connected')).toBe('Not connected to room. Waiting to reconnect...');
+		expect(i18nModule.t('system.reconnect_failed')).toBe('Unable to reconnect to room. Please refresh or rejoin.');
+
+		i18nModule.setLanguage('zh');
+		expect(i18nModule.t('ui.enter_node')).toBe('进入新的房间');
+		expect(i18nModule.t('ui.node_name')).toBe('房间名称');
+		expect(i18nModule.t('ui.node_password')).toBe('房间密码');
+		expect(i18nModule.t('ui.node_exists')).toBe('此房间已存在');
+		expect(i18nModule.t('ui.random_node')).toBe('随机生成安全房间');
+		expect(i18nModule.t('ui.show_password')).toBe('显示密码');
+		expect(i18nModule.t('ui.hide_password')).toBe('隐藏密码');
+		expect(i18nModule.t('system.not_connected')).toBe('未连接到房间，正在等待重连...');
+		expect(i18nModule.t('system.reconnect_failed')).toBe('重连房间失败，请刷新页面或重新加入房间。');
+
+		// Every single key resolves to a non-empty string in both languages
+		for (const lang of ['en', 'zh']) {
+			i18nModule.setLanguage(lang);
+			for (const key of enKeys) {
+				const value = i18nModule.t(key, '');
+				expect(value, `${lang} value for ${key}`).toBeTruthy();
+			}
+		}
+	});
+});
