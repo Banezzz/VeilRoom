@@ -1,8 +1,8 @@
 {
   "name": "nodecrypt",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
-  "description": "端到端加密节点",
+  "description": "端到端加密聊天房间（后量子混合加密）",
   "main": "worker/index.js",
   "scripts": {
     "build": "vite build",
@@ -45,7 +45,7 @@
     "wrangler": "^4.16.1"
   },
   "dependencies": {
-    "@dicebear/core": "^9.2.2",
+    "@dicebear/core": "^9.4.3",
     "@dicebear/micah": "^9.2.2",
     "@noble/ciphers": "^2.4.0",
     "@noble/curves": "^2.4.0",
@@ -53,9 +53,9 @@
     "@noble/post-quantum": "^0.7.1",
     "aes-js": "^3.1.2",
     "buffer": "^6.0.3",
-    "dompurify": "^3.2.6",
+    "dompurify": "^3.5.1",
     "emoji-picker-element": "^1.26.3",
-    "fflate": "^0.8.2",
+    "fflate": "^0.8.3",
     "js-sha256": "^0.11.0"
   }
 }
