@@ -1,6 +1,6 @@
 // 导入 NodeCrypt 模块（加密功能模块）
 // Import the NodeCrypt module (used for encryption)
-import './NodeCrypt.js';
+import { MAX_SERVER_FRAME_BYTES } from './NodeCrypt.js';
 
 // 导入全局错误处理（自动注册全局监听器）
 // Import global error handling (auto-registers global listeners)
@@ -22,7 +22,8 @@ import {
 // 从 util.image.js 中导入图片处理功能
 // Import image processing functions from util.image.js
 import {
-	setupImagePaste
+	setupImagePaste,
+	MAX_IMAGE_DATA_URL_CHARS
 } from './util.image.js';
 
 // 从 util.emoji.js 中导入设置表情选择器的函数
@@ -96,10 +97,12 @@ import {
 
 // 从 ui.js 中导入 UI 界面相关的功能
 // Import user interface functions from ui.js
-import {	renderUserList,       // 渲染用户列表 / Render user list
+import {
+	renderUserList,       // 渲染用户列表 / Render user list
 	renderMainHeader,     // 渲染主标题栏 / Render main header
 	setupMoreBtnMenu,     // 设置更多按钮的下拉菜单 / Setup "more" button menu
 	preventSpaceInput,    // 防止输入空格 / Prevent space input in form fields
+	preventPasswordSpaces, // 禁止密码首尾空白 / Prevent leading/trailing spaces in password fields
 	loginFormHandler,     // 登录表单提交处理器 / Login form handler
 	openLoginModal,       // 打开登录窗口 / Open login modal
 	setupTabs,            // 设置页面标签切换 / Setup tab switching
@@ -109,12 +112,26 @@ import {	renderUserList,       // 渲染用户列表 / Render user list
 	setupSecurityInfoButton // 设置安全信息按钮 / Setup security info button
 } from './ui.js';
 
+// Enable debug logging only on local dev hosts or when ?debug=1 is explicitly passed
+// 仅在本地开发环境或显式传入 ?debug=1 时开启调试日志，避免生产控制台泄露明文消息
+function isDebugEnabled() {
+	try {
+		const host = window.location.hostname;
+		if (host === 'localhost' || host === '127.0.0.1') {
+			return true;
+		}
+		const params = new URLSearchParams(window.location.search);
+		return params.get('debug') === '1';
+	} catch {
+		return false;
+	}
+}
+
 // 设置全局配置参数
 // Set global configuration parameters
 window.config = {
 	wsAddress: `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`, // WebSocket 服务器地址 / WebSocket server address
-	//wsAddress: `wss://crypt.works`,
-	debug: true                       // 是否开启调试模式 / Enable debug mode
+	debug: isDebugEnabled()           // 生产环境默认关闭调试日志 / Disabled in production by default
 };
 
 // 在文档开始加载前就初始化语言设置，防止闪烁
@@ -159,11 +176,12 @@ window.addEventListener('DOMContentLoaded', () => {
 	if (joinBtn) {
 		joinBtn.onclick = openLoginModal; // 点击打开登录窗口 / Click to open login modal
 	}
-	// 阻止用户输入用户名、房间名和密码时输入空格
-	// Prevent space input for username, room name, and password fields
+	// 阻止用户名/节点名输入空白及不安全字符；密码仅禁止首尾空白并允许强密码符号
+	// Guard username/roomName inputs; only trim leading/trailing spaces on password fields
 	preventSpaceInput($id('userName'));
 	preventSpaceInput($id('roomName'));
-	preventSpaceInput($id('password'));
+	preventPasswordSpaces($id('password'));
+	initScreenshotProtection();
 	
 	// 初始化翻转卡片功能 / Initialize flip card functionality
 	initFlipCard();
@@ -219,92 +237,159 @@ window.addEventListener('DOMContentLoaded', () => {
 		});
 	}
 	
+	// Show a one-time notice per empty-room period when sending without online peers
+	// 房间内暂无其他在线成员时，每个空房周期提示一次消息不会离线留存
+	function maybeNotifyEmptyRoom(rd) {
+		if (!rd) return;
+		const hasPeers = Array.isArray(rd.userList) && (
+			rd.myId !== null && rd.myId !== undefined
+				? rd.userList.some(u => u.clientId !== rd.myId)
+				: rd.userList.length > 0
+		);
+		if (hasPeers) {
+			rd._emptyRoomNoticeShown = false;
+			return;
+		}
+		if (!rd._emptyRoomNoticeShown) {
+			rd._emptyRoomNoticeShown = true;
+			addSystemMsg(t('system.empty_room_notice', 'No other online members in this room. Messages are not stored for offline users.'));
+		}
+	}
+
+	// Encrypt and send a private message/file payload to rd.privateChatTargetId
+	// 加密并发送私聊消息或文件载荷，返回布尔发送结果
+	function sendPrivatePayload(rd, msgType, data, isFile = false) {
+		const targetClient = rd.chat.channel[rd.privateChatTargetId];
+		if (!targetClient || !targetClient.shared) {
+			const failedPrefix = isFile
+				? t('system.private_file_failed', 'Cannot send private file to')
+				: t('system.private_message_failed', 'Cannot send private message to');
+			addSystemMsg(`${failedPrefix} ${rd.privateChatTargetName}. ${t('system.user_not_connected', 'User might not be fully connected.')}`);
+			return false;
+		}
+
+		const clientMessagePayload = {
+			a: 'm',
+			t: msgType,
+			d: data
+		};
+		const encryptedClientMessage = rd.chat.encryptClientMessage(clientMessagePayload, targetClient.shared);
+		if (!encryptedClientMessage) {
+			if (!isFile) {
+				addSystemMsg(t('system.send_failed', 'Message failed to send. It may be too large or the connection was lost.'));
+			}
+			return false;
+		}
+		const serverRelayPayload = {
+			a: 'c',
+			p: encryptedClientMessage,
+			c: rd.privateChatTargetId
+		};
+		const encryptedMessageForServer = rd.chat.encryptServerMessage(serverRelayPayload, rd.chat.serverShared);
+		if (!encryptedMessageForServer || encryptedMessageForServer.length > MAX_SERVER_FRAME_BYTES) {
+			if (!isFile) {
+				addSystemMsg(t('system.send_failed', 'Message failed to send. It may be too large or the connection was lost.'));
+			}
+			return false;
+		}
+		const sent = Boolean(rd.chat.sendMessage(encryptedMessageForServer));
+		if (!sent && !isFile) {
+			addSystemMsg(t('system.send_failed', 'Message failed to send. It may be too large or the connection was lost.'));
+		}
+		return sent;
+	}
+
 	// 发送消息的统一函数
 	// Unified function to send messages
 	function sendMessage() {
 		const text = input.innerText.trim(); // 获取输入的文本 / Get input text
 		const images = imagePasteHandler ? imagePasteHandler.getCurrentImages() : []; // 获取所有图片
 
-		if (!text && images.length === 0) return; // 如果没有文本且没有图片，则不发送
+		if (!text && images.length === 0) return false; // 如果没有文本且没有图片，则不发送
 		const rd = roomsData[activeRoomIndex]; // 当前房间数据 / Current room data
-		
-		if (rd && rd.chat) {
-			if (images.length > 0) {
-				// 发送包含图片的消息 (支持多图和文字合并)
-				// Send message with images (supports multiple images and text combined)
-				const messageContent = {
-					text: text || '', // 包含文字内容，如果有的话
-					images: images    // 包含所有图片数据
-				};
 
-				if (rd.privateChatTargetId) {
-					// 私聊图片消息加密并发送
-					// Encrypt and send private image message
-					const targetClient = rd.chat.channel[rd.privateChatTargetId];
-					if (targetClient && targetClient.shared) {
-						const clientMessagePayload = {
-							a: 'm',
-							t: 'image_private',
-							d: messageContent
-						};
-						const encryptedClientMessage = rd.chat.encryptClientMessage(clientMessagePayload, targetClient.shared);
-						const serverRelayPayload = {
-							a: 'c',
-							p: encryptedClientMessage,
-							c: rd.privateChatTargetId
-						};
-						const encryptedMessageForServer = rd.chat.encryptServerMessage(serverRelayPayload, rd.chat.serverShared);						rd.chat.sendMessage(encryptedMessageForServer);
-						addMsg(messageContent, false, 'image_private');
-					} else {
-						addSystemMsg(`${t('system.private_message_failed', 'Cannot send private message to')} ${rd.privateChatTargetName}. ${t('system.user_not_connected', 'User might not be fully connected.')}`)
-					}
-				} else {
-					// 公共频道图片消息发送
-					// Send image message to public channel
-					rd.chat.sendChannelMessage('image', messageContent);
-					addMsg(messageContent, false, 'image');
-				}
-				
-				imagePasteHandler.clearImages(); // 清除所有图片预览
-			} else if (text) {
-				// 发送纯文本消息
-				// Send text-only message
-				if (rd.privateChatTargetId) {
-					// 私聊消息加密并发送
-					// Encrypt and send private message
-					const targetClient = rd.chat.channel[rd.privateChatTargetId];
-					if (targetClient && targetClient.shared) {
-						const clientMessagePayload = {
-							a: 'm',
-							t: 'text_private',
-							d: text
-						};
-						const encryptedClientMessage = rd.chat.encryptClientMessage(clientMessagePayload, targetClient.shared);
-						const serverRelayPayload = {
-							a: 'c',
-							p: encryptedClientMessage,
-							c: rd.privateChatTargetId
-						};
-						const encryptedMessageForServer = rd.chat.encryptServerMessage(serverRelayPayload, rd.chat.serverShared);
-						rd.chat.sendMessage(encryptedMessageForServer);					addMsg(text, false, 'text_private');
-					} else {
-						addSystemMsg(`${t('system.private_message_failed', 'Cannot send private message to')} ${rd.privateChatTargetName}. ${t('system.user_not_connected', 'User might not be fully connected.')}`)
-					}
-				} else {
-					// 公共频道消息发送
-					// Send public message
-					rd.chat.sendChannelMessage('text', text);
-					addMsg(text);				}
-			}
-			
-			// 清空输入框并触发 input 事件
-			// Clear input and trigger input event
-			input.innerHTML = ''; // 清空输入框内容 / Clear input field content
-			if (imagePasteHandler && typeof imagePasteHandler.refreshPlaceholder === 'function') {
-				imagePasteHandler.refreshPlaceholder(); // 更新 placeholder 状态
-			}
-			autoGrowInput(); // 调整输入框高度
+		if (!rd || !rd.chat) {
+			addSystemMsg(t('system.not_connected', 'Not connected to node. Waiting to reconnect...'));
+			return false;
 		}
+
+		if (typeof rd.chat.isOpen === 'function' && !rd.chat.isOpen()) {
+			addSystemMsg(t('system.not_connected', 'Not connected to node. Waiting to reconnect...'));
+			return false;
+		}
+
+		let allSent = true;
+		let anySent = false;
+
+		if (images.length > 0) {
+			// Split multi-image pastes when combined size exceeds the ~180 KB single-message budget
+			// 多张粘贴图片合计超过约 180 KB 预算时逐张拆分发送，避免超过 512 KB 帧上限被丢弃
+			const totalImageChars = images.reduce((sum, img) => sum + (img ? img.length : 0), 0);
+			const payloads = (images.length > 1 && totalImageChars > MAX_IMAGE_DATA_URL_CHARS)
+				? images.map((img, idx) => ({
+					text: idx === 0 ? (text || '') : '',
+					images: [img]
+				}))
+				: [{
+					text: text || '',
+					images
+				}];
+
+			for (const messageContent of payloads) {
+				if (rd.privateChatTargetId) {
+					const sent = sendPrivatePayload(rd, 'image_private', messageContent, false);
+					if (!sent) {
+						allSent = false;
+						break;
+					}
+					addMsg(messageContent, false, 'image_private');
+					anySent = true;
+				} else {
+					const sent = Boolean(rd.chat.sendChannelMessage('image', messageContent));
+					if (!sent) {
+						addSystemMsg(t('system.send_failed', 'Message failed to send. It may be too large or the connection was lost.'));
+						allSent = false;
+						break;
+					}
+					addMsg(messageContent, false, 'image');
+					maybeNotifyEmptyRoom(rd);
+					anySent = true;
+				}
+			}
+
+			if (allSent && imagePasteHandler) {
+				imagePasteHandler.clearImages();
+			}
+		} else if (text) {
+			if (rd.privateChatTargetId) {
+				const sent = sendPrivatePayload(rd, 'text_private', text, false);
+				if (!sent) {
+					return false;
+				}
+				addMsg(text, false, 'text_private');
+				anySent = true;
+			} else {
+				const sent = Boolean(rd.chat.sendChannelMessage('text', text));
+				if (!sent) {
+					addSystemMsg(t('system.send_failed', 'Message failed to send. It may be too large or the connection was lost.'));
+					return false;
+				}
+				addMsg(text);
+				maybeNotifyEmptyRoom(rd);
+				anySent = true;
+			}
+		}
+
+		if (anySent) {
+			// Clear input only when message actually sent
+			input.innerHTML = '';
+			if (imagePasteHandler && typeof imagePasteHandler.refreshPlaceholder === 'function') {
+				imagePasteHandler.refreshPlaceholder();
+			}
+			autoGrowInput();
+		}
+
+		return allSent;
 	}
 	
 	// 为发送按钮添加点击事件
@@ -322,45 +407,32 @@ window.addEventListener('DOMContentLoaded', () => {
 		fileInputSelector: '.new-message-wrapper input[type="file"]', // 文件输入框选择器 / File input selector
 		onSend: (message) => {
 			const rd = roomsData[activeRoomIndex];
-			if (rd && rd.chat) {
-				const userName = rd.myUserName || '';
-				const msgWithUser = { ...message, userName };
-				if (rd.privateChatTargetId) {
-					// 私聊文件加密并发送
-					// Encrypt and send private file message
-					const targetClient = rd.chat.channel[rd.privateChatTargetId];
-					if (targetClient && targetClient.shared) {
-						const clientMessagePayload = {
-							a: 'm',
-							t: msgWithUser.type + '_private',
-							d: msgWithUser
-						};
-						const encryptedClientMessage = rd.chat.encryptClientMessage(clientMessagePayload, targetClient.shared);
-						const serverRelayPayload = {
-							a: 'c',
-							p: encryptedClientMessage,
-							c: rd.privateChatTargetId
-						};
-						const encryptedMessageForServer = rd.chat.encryptServerMessage(serverRelayPayload, rd.chat.serverShared);
-						rd.chat.sendMessage(encryptedMessageForServer);
-						
-						// 添加到自己的聊天记录
-						if (msgWithUser.type === 'file_start') {
-							addMsg(msgWithUser, false, 'file_private');
-						}					} else {
-						addSystemMsg(`${t('system.private_file_failed', 'Cannot send private file to')} ${rd.privateChatTargetName}. ${t('system.user_not_connected', 'User might not be fully connected.')}`)
-					}
-				} else {
-					// 公共频道文件发送
-					// Send file to public channel
-					rd.chat.sendChannelMessage(msgWithUser.type, msgWithUser);
-					
-					// 添加到自己的聊天记录
-					if (msgWithUser.type === 'file_start') {
-						addMsg(msgWithUser, false, 'file');
-					}
+			if (!rd || !rd.chat) {
+				addSystemMsg(t('system.not_connected', 'Not connected to node. Waiting to reconnect...'));
+				return false;
+			}
+			if (typeof rd.chat.isOpen === 'function' && !rd.chat.isOpen()) {
+				addSystemMsg(t('system.not_connected', 'Not connected to node. Waiting to reconnect...'));
+				return false;
+			}
+
+			const userName = rd.myUserName || '';
+			const msgWithUser = { ...message, userName };
+			if (rd.privateChatTargetId) {
+				const sent = sendPrivatePayload(rd, msgWithUser.type + '_private', msgWithUser, true);
+				if (sent && msgWithUser.type === 'file_start') {
+					addMsg(msgWithUser, false, 'file_private');
 				}
-			}		}
+				return sent;
+			} else {
+				const sent = Boolean(rd.chat.sendChannelMessage(msgWithUser.type, msgWithUser));
+				if (sent && msgWithUser.type === 'file_start') {
+					addMsg(msgWithUser, false, 'file');
+					maybeNotifyEmptyRoom(rd);
+				}
+				return sent;
+			}
+		}
 	});
 
 
