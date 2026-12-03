@@ -102,12 +102,14 @@ export default {
   }
 };
 
-export class ChatRoom {  constructor(state, _env) {
+export class ChatRoom {
+  constructor(state, _env) {
     this.state = state;
-    
+
     // Use objects like original server.js instead of Maps
     this.clients = {};
     this.channels = {};
+    this.keyRotationPromise = null;
     
     this.config = {
       seenTimeout: 60000,
@@ -208,6 +210,10 @@ export class ChatRoom {  constructor(state, _env) {
       this.initPromise = null;
     }
 
+    if (this.keyRotationPromise) {
+      await this.keyRotationPromise;
+    }
+
     // Ensure RSA keys are initialized
     if (!this.keyPair) {
       await this.initRSAKeyPair();
@@ -223,11 +229,22 @@ export class ChatRoom {  constructor(state, _env) {
       status: 101,
       webSocket: client,
     });
-  }  // WebSocket connection event handler
-  async handleSession(connection) {    connection.accept();
+  }
 
-    // 清理旧连接
+  // WebSocket connection event handler
+  async handleSession(connection) {
+    connection.accept();
+
+    // Clean up stale connections before registering the new session
     await this.cleanupOldConnections();
+
+    if (this.keyRotationPromise) {
+      await this.keyRotationPromise;
+    }
+
+    if (!this.keyPair) {
+      await this.initRSAKeyPair();
+    }
 
     const clientId = generateClientId();
 
@@ -283,13 +300,13 @@ export class ChatRoom {  constructor(state, _env) {
             clientPublicKeyHex.length % 2 !== 0 ||
             !/^[0-9a-fA-F]+$/.test(clientPublicKeyHex)
           ) {
-            this.closeConnection(connection);
+            this.removeClient(clientId, { closeSocket: true });
             return;
           }
 
           const hexPairs = clientPublicKeyHex.match(/.{1,2}/g);
           if (!hexPairs) {
-            this.closeConnection(connection);
+            this.removeClient(clientId, { closeSocket: true });
             return;
           }
 
@@ -334,7 +351,13 @@ export class ChatRoom {  constructor(state, _env) {
             },
             keys.privateKey,
             384 // P-384 produces 48 bytes (384 bits)
-          );          // Take bytes 8-40 (32 bytes) for AES-256 key
+          );
+
+          if (!this.clients[clientId]) {
+            return;
+          }
+
+          // Take bytes 8-40 (32 bytes) for AES-256 key
           this.clients[clientId].shared = new Uint8Array(sharedSecretBits).slice(8, 40);
 
           const response = Array.from(new Uint8Array(publicKeyBuffer))
@@ -345,7 +368,7 @@ export class ChatRoom {  constructor(state, _env) {
 
         } catch (error) {
           logEvent('message-key', [clientId, error], 'error');
-          this.closeConnection(connection);
+          this.removeClient(clientId, { closeSocket: true });
         }
 
         return;
@@ -355,41 +378,18 @@ export class ChatRoom {  constructor(state, _env) {
       if (this.clients[clientId].shared && message.length <= MAX_WS_MESSAGE_BYTES) {
         this.processEncryptedMessage(clientId, message);
       }
-    });    // Handle connection close
-    connection.addEventListener('close', async (event) => {
+    });
+
+    // Handle connection close
+    connection.addEventListener('close', (event) => {
       logEvent('close', [clientId, event], 'debug');
+      this.removeClient(clientId);
+    });
 
-      const channel = this.clients[clientId].channel;
-
-      if (channel && this.channels[channel]) {
-        this.channels[channel].splice(this.channels[channel].indexOf(clientId), 1);
-
-        if (this.channels[channel].length === 0) {
-          delete(this.channels[channel]);
-        } else {
-          try {
-            const members = this.channels[channel];
-
-            for (const member of members) {
-              const client = this.clients[member];              if (this.isClientInChannel(client, channel)) {
-                this.sendMessage(client.connection, encryptMessage({
-                  a: 'l',
-                  p: members.filter((value) => {
-                    return (value !== member ? true : false);
-                  })
-                }, client.shared));
-              }
-            }
-
-          } catch (error) {
-            logEvent('close-list', [clientId, error], 'error');
-          }
-        }
-      }
-
-      if (this.clients[clientId]) {
-        delete(this.clients[clientId]);
-      }
+    // Handle connection error
+    connection.addEventListener('error', (event) => {
+      logEvent('error', [clientId, event], 'error');
+      this.removeClient(clientId, { closeSocket: true });
     });
   }
   // Process encrypted messages
@@ -503,6 +503,9 @@ export class ChatRoom {  constructor(state, _env) {
   broadcastMemberList(channel) {
     try {
       const members = this.channels[channel];
+      if (!Array.isArray(members)) {
+        return;
+      }
 
       for (const member of members) {
         const client = this.clients[member];
@@ -524,7 +527,9 @@ export class ChatRoom {  constructor(state, _env) {
     } catch (error) {
       logEvent('broadcast-member-list', error, 'error');
     }
-  }  // Check if client is in channel
+  }
+
+  // Check if client is in channel
   isClientInChannel(client, channel) {
     return (
       client &&
@@ -536,6 +541,7 @@ export class ChatRoom {  constructor(state, _env) {
       false
     );
   }
+
   // Send message helper
   sendMessage(connection, message) {
     try {
@@ -546,47 +552,122 @@ export class ChatRoom {  constructor(state, _env) {
     } catch (error) {
       logEvent('sendMessage', error, 'error');
     }
-  }  // Close connection helper
+  }
+
+  // Close connection helper
   closeConnection(connection) {
     try {
-      connection.close();    } catch (error) {
+      if (connection && typeof connection.close === 'function') {
+        connection.close();
+      }
+    } catch (error) {
       logEvent('closeConnection', error, 'error');
     }
   }
-  
-  // 连接清理方法
+
+  // Unified client cleanup across close, error, and stale connection sweeps
+  removeClient(clientId, { closeSocket = false } = {}) {
+    const client = this.clients[clientId];
+    if (!client) {
+      return false;
+    }
+
+    const { channel, connection } = client;
+    delete this.clients[clientId];
+
+    if (channel && Array.isArray(this.channels[channel])) {
+      const members = this.channels[channel];
+      const memberIndex = members.indexOf(clientId);
+      if (memberIndex !== -1) {
+        members.splice(memberIndex, 1);
+      }
+
+      if (members.length === 0) {
+        delete this.channels[channel];
+      } else if (memberIndex !== -1) {
+        this.broadcastMemberList(channel);
+      }
+    }
+
+    if (closeSocket && connection) {
+      this.closeConnection(connection);
+    }
+
+    if (Object.keys(this.clients).length === 0 && Object.keys(this.channels).length === 0) {
+      const rotationPromise = this.checkPendingKeyRotation();
+      if (this.state && typeof this.state.waitUntil === 'function') {
+        this.state.waitUntil(rotationPromise);
+      }
+    }
+
+    return true;
+  }
+
+  // Safely perform pending RSA key rotation when the room is empty
+  async checkPendingKeyRotation() {
+    if (this.keyRotationPromise) {
+      return this.keyRotationPromise;
+    }
+
+    if (
+      Object.keys(this.clients).length !== 0 ||
+      Object.keys(this.channels).length !== 0 ||
+      !this.state ||
+      !this.state.storage
+    ) {
+      return;
+    }
+
+    this.keyRotationPromise = (async () => {
+      try {
+        const pendingRotation = await this.state.storage.get('pendingKeyRotation');
+        if (
+          pendingRotation &&
+          Object.keys(this.clients).length === 0 &&
+          Object.keys(this.channels).length === 0
+        ) {
+          console.log('没有活跃客户端或房间，执行密钥轮换...');
+          await this.state.storage.delete('rsaKeyPair');
+          await this.state.storage.delete('pendingKeyRotation');
+          this.keyPair = null;
+          await this.initRSAKeyPair();
+        }
+      } catch (error) {
+        logEvent('pending-key-rotation', error, 'error');
+      } finally {
+        this.keyRotationPromise = null;
+      }
+    })();
+
+    return this.keyRotationPromise;
+  }
+
+  // Clean up stale connections
   async cleanupOldConnections() {
     const seenThreshold = getTime() - this.config.seenTimeout;
     const clientsToRemove = [];
 
-    // 先收集需要移除的客户端，避免在迭代时修改对象
-    for (const clientId in this.clients) {
+    // Collect stale client IDs first to avoid mutating while iterating
+    for (const clientId of Object.keys(this.clients)) {
       if (this.clients[clientId].seen < seenThreshold) {
         clientsToRemove.push(clientId);
       }
     }
 
-    // 然后一次性移除所有过期客户端
+    // Remove all stale clients through the unified cleanup path
+    let removedCount = 0;
     for (const clientId of clientsToRemove) {
-      try {
-        logEvent('connection-seen', clientId, 'debug');
-        this.clients[clientId].connection.close();
-        delete this.clients[clientId];
-      } catch (error) {
-        logEvent('connection-seen', error, 'error');      }
-    }
-    
-    // 如果没有任何客户端和房间，检查是否需要轮换密钥
-    if (Object.keys(this.clients).length === 0 && Object.keys(this.channels).length === 0) {
-      const pendingRotation = await this.state.storage.get('pendingKeyRotation');
-      if (pendingRotation) {
-        console.log('没有活跃客户端或房间，执行密钥轮换...');
-        await this.state.storage.delete('rsaKeyPair');        await this.state.storage.delete('pendingKeyRotation');
-        this.keyPair = null;
-        await this.initRSAKeyPair();
+      logEvent('connection-seen', clientId, 'debug');
+      if (this.removeClient(clientId, { closeSocket: true })) {
+        removedCount += 1;
       }
     }
-    
-    return clientsToRemove.length; // 返回清理的连接数量
+
+    // Wait for pending key rotation if no active clients or channels remain
+    if (Object.keys(this.clients).length === 0 && Object.keys(this.channels).length === 0) {
+      await this.checkPendingKeyRotation();
+    }
+
+    return removedCount;
   }
 }
