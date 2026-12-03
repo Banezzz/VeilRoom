@@ -21,6 +21,11 @@ import {
 	createElement
 } from './util.dom.js';
 import { t } from './util.i18n.js';
+import {
+	handleFileMessage,
+	cleanupRoomFileTransfers,
+	clearRoomFileTransfers
+} from './util.file.js';
 
 // Maximum messages to keep per room to prevent memory growth
 // 每个房间最大消息数量，防止内存增长
@@ -28,6 +33,50 @@ const MAX_MESSAGES_PER_ROOM = 500;
 
 let roomsData = [];
 let activeRoomIndex = -1;
+let roomIdCounter = 0;
+
+// Generate a stable unique room ID
+// 生成稳定的唯一房间 ID
+function generateRoomId() {
+	roomIdCounter += 1;
+	return `room_${Date.now()}_${roomIdCounter}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+// Dispatch connectionStateChange event for a room
+// 派发房间连接状态变更事件
+function emitConnectionStateChange(rd) {
+	if (!rd) return;
+	if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+		window.dispatchEvent(new CustomEvent('connectionStateChange', {
+			detail: { roomId: rd.roomId, state: rd.connectionState }
+		}));
+	}
+}
+
+// Update room connectionState and emit event if changed
+// 更新房间连接状态并在状态变化时派发事件
+function setRoomConnectionState(rd, state) {
+	if (!rd || rd.connectionState === state) return false;
+	rd.connectionState = state;
+	emitConnectionStateChange(rd);
+	return true;
+}
+
+// Append a system message to a specific room and render if active
+// 向指定房间追加系统消息，仅在当前激活房间时立即渲染
+function appendRoomSystemMsg(rd, text) {
+	if (!rd || !rd.messages) return;
+	const ts = Date.now();
+	pushMessage(rd, {
+		type: 'system',
+		text,
+		timestamp: ts
+	});
+	const currentIdx = roomsData.indexOf(rd);
+	if (currentIdx !== -1 && activeRoomIndex === currentIdx) {
+		addSystemMsg(text, true, ts);
+	}
+}
 
 // Trim messages array if it exceeds the limit
 // 如果消息数组超过限制则裁剪
@@ -49,7 +98,9 @@ export function pushMessage(rd, msg) {
 // 获取一个新的房间数据对象
 export function getNewRoomData() {
 	return {
+		roomId: generateRoomId(),
 		roomName: '',
+		connectionState: 'connecting',
 		userList: [],
 		userMap: {},
 		myId: null,
@@ -61,7 +112,7 @@ export function getNewRoomData() {
 		unreadCount: 0,
 		privateChatTargetId: null,
 		privateChatTargetName: null
-	}
+	};
 }
 
 // Switch to another room by index
@@ -97,6 +148,7 @@ export function setSidebarAvatar(userName) {
 // 渲染房间列表
 export function renderRooms(activeId = 0) {
 	const roomList = $id('room-list');
+	if (!roomList) return;
 	roomList.innerHTML = '';
 	roomsData.forEach((rd, i) => {
 		const div = createElement('div', {
@@ -120,45 +172,85 @@ export function joinRoom(userName, roomName, password, modal = null, onResult) {
 	newRd.roomName = roomName;
 	newRd.myUserName = userName;
 	newRd.password = password;
+	newRd.connectionState = 'connecting';
 	roomsData.push(newRd);
 	const idx = roomsData.length - 1;
 	switchRoom(idx);
+	emitConnectionStateChange(newRd);
 	const sidebarUsername = $id('sidebar-username');
 	if (sidebarUsername) sidebarUsername.textContent = userName;
 	setSidebarAvatar(userName);
 	let closed = false;
+	const getRoomIndex = () => roomsData.indexOf(newRd);
+	let chatInst = null;
 	const callbacks = {
-		onServerClosed: () => {
-			setStatus('Node connection closed');
+		onServerClosed: (info) => {
+			const hasCredentials = Boolean(chatInst && chatInst.credentials);
+			const isReconnecting = info && typeof info.reconnecting === 'boolean'
+				? info.reconnecting
+				: hasCredentials;
+			const maxRetriesReached = Boolean(info && info.maxRetriesReached);
+			if (!maxRetriesReached) {
+				const nextState = isReconnecting ? 'reconnecting' : 'disconnected';
+				const changed = setRoomConnectionState(newRd, nextState);
+				if (changed) {
+					const msg = nextState === 'reconnecting'
+						? t('system.reconnecting', 'Connection lost. Reconnecting...')
+						: t('system.disconnected', 'Connection closed.');
+					appendRoomSystemMsg(newRd, msg);
+				}
+			}
 			if (onResult && !closed) {
 				closed = true;
-				onResult(false)
+				onResult(false);
 			}
-		},		onServerSecured: () => {
+		},
+		onReconnectFailed: () => {
+			const changed = setRoomConnectionState(newRd, 'disconnected');
+			if (changed) {
+				appendRoomSystemMsg(
+					newRd,
+					t('system.reconnect_failed', 'Unable to reconnect to the node. Please rejoin the room.')
+				);
+			}
+			if (onResult && !closed) {
+				closed = true;
+				onResult(false);
+			}
+		},
+		onServerSecured: () => {
+			setRoomConnectionState(newRd, 'connected');
 			if (modal) modal.remove();
 			else {
 				const loginContainer = $id('login-container');
 				if (loginContainer) loginContainer.style.display = 'none';
 				const chatContainer = $id('chat-container');
 				if (chatContainer) chatContainer.style.display = '';
-				
-
 			}
 			if (onResult && !closed) {
 				closed = true;
-				onResult(true)
+				onResult(true);
 			}
-			addSystemMsg(t('system.secured', 'connection secured'))
+			appendRoomSystemMsg(newRd, t('system.secured', 'connection secured'));
 		},
-		onClientSecured: (user) => handleClientSecured(idx, user),
-		onClientList: (list, selfId) => handleClientList(idx, list, selfId),
-		onClientLeft: (clientId) => handleClientLeft(idx, clientId),
-		onClientMessage: (msg) => handleClientMessage(idx, msg)
+		onClientSecured: (user) => handleClientSecured(getRoomIndex(), user),
+		onClientList: (list, selfId) => handleClientList(getRoomIndex(), list, selfId),
+		onClientLeft: (clientId) => handleClientLeft(getRoomIndex(), clientId),
+		onClientMessage: (msg) => handleClientMessage(getRoomIndex(), msg),
+		onClientDecryptFailed: () => {
+			appendRoomSystemMsg(
+				newRd,
+				t(
+					'system.password_mismatch',
+					'Could not decrypt a member in this room. Please verify that everyone is using the same room password.'
+				)
+			);
+		}
 	};
-	const chatInst = new window.NodeCrypt(window.config, callbacks);
+	chatInst = new window.NodeCrypt(window.config, callbacks);
 	chatInst.setCredentials(userName, roomName, password);
+	newRd.chat = chatInst;
 	chatInst.connect();
-	roomsData[idx].chat = chatInst
 }
 
 // Handle the client list update
@@ -259,7 +351,7 @@ export function handleClientMessage(idx, msg) {
 	if (!newRd) return;
 
 	// Prevent processing own messages unless it's a private message sent to oneself
-	if (msg.clientId === newRd.myId && msg.userName === newRd.myUserName && !msg.type.includes('_private')) {
+	if (msg.clientId === newRd.myId && msg.userName === newRd.myUserName && !(msg.type || '').includes('_private')) {
 		return;
 	}
 
@@ -267,14 +359,17 @@ export function handleClientMessage(idx, msg) {
 
 	// Handle file messages
 	if (msgType.startsWith('file_')) {
+		const isPrivate = msgType.includes('_private');
+		const isActiveRoom = activeRoomIndex === idx;
+
 		// Part 1: Update message history and send notifications (for 'file_start' type)
 		if (msgType === 'file_start' || msgType === 'file_start_private') {
-			let realUserName = msg.userName;
+			let realUserName = msg.userName || msg.username || (msg.data && msg.data.userName);
 			if (!realUserName && msg.clientId && newRd.userMap[msg.clientId]) {
 				realUserName = newRd.userMap[msg.clientId].userName || newRd.userMap[msg.clientId].username || newRd.userMap[msg.clientId].name;
 			}
 			const historyMsgType = msgType === 'file_start_private' ? 'file_private' : 'file';
-			
+
 			const fileId = msg.data && msg.data.fileId;
 			if (fileId) { // Only proceed if we have a fileId
 				const messageAlreadyInHistory = newRd.messages.some(
@@ -293,25 +388,22 @@ export function handleClientMessage(idx, msg) {
 				}
 			}
 
-			const notificationMsgType = msgType.includes('_private') ? 'private file' : 'file';
+			const notificationMsgType = isPrivate ? 'private file' : 'file';
 			if (window.notifyMessage && msg.data && msg.data.fileName) {
 				window.notifyMessage(newRd.roomName, notificationMsgType, `${msg.data.fileName}`, realUserName);
 			}
 		}
 
-		// Part 2: Handle UI interaction (rendering in active room, or unread count in inactive room)
-		if (activeRoomIndex === idx) {
-			// If it's the active room, delegate to util.file.js to handle UI and file transfer state.
-			// This applies to all file-related messages (file_start, file_volume, file_end, etc.)
-			if (window.handleFileMessage) {
-				window.handleFileMessage(msg.data, msgType.includes('_private'), idx);
-			}
-		} else {
-			// If it's not the active room, only increment unread count for 'file_start' messages.
-			if (msgType === 'file_start' || msgType === 'file_start_private') {
-				newRd.unreadCount = (newRd.unreadCount || 0) + 1;
-				renderRooms(activeRoomIndex);
-			}
+		// Part 2: Always pass file protocol messages to file engine (even for inactive rooms)
+		const fileMessageHandler = (typeof window !== 'undefined' && typeof window.handleFileMessage === 'function')
+			? window.handleFileMessage
+			: handleFileMessage;
+		fileMessageHandler(msg.data, isPrivate, newRd.roomId, isActiveRoom);
+
+		// Part 3: Increment unread badge for inactive rooms on file_start
+		if (!isActiveRoom && (msgType === 'file_start' || msgType === 'file_start_private')) {
+			newRd.unreadCount = (newRd.unreadCount || 0) + 1;
+			renderRooms(activeRoomIndex);
 		}
 		return; // File messages are fully handled.
 	}
@@ -375,33 +467,21 @@ export function togglePrivateChat(targetId, targetName) {
 }
 
 
-// Clean up file transfers for a specific room
-// 清理特定房间的文件传输
-function cleanupRoomFileTransfers(roomIndex) {
-	if (!window.fileTransfers) return;
-	for (const [fileId, transfer] of window.fileTransfers.entries()) {
-		// Clean up all transfers belonging to this room (regardless of status)
-		if (transfer.roomIndex === roomIndex) {
-			window.fileTransfers.delete(fileId);
-		}
-		// For backwards compatibility: clean up completed transfers without roomIndex
-		else if (transfer.roomIndex === undefined && transfer.status === 'completed') {
-			window.fileTransfers.delete(fileId);
-		}
-	}
-}
-
 // Exit the current room
 // 退出当前房间
 export function exitRoom() {
 	if (activeRoomIndex >= 0 && roomsData[activeRoomIndex]) {
 		const rd = roomsData[activeRoomIndex];
+		const exitingRoomId = rd.roomId;
 
 		// 1. Disconnect chat instance
 		if (rd.chat?.destruct) rd.chat.destruct();
 		else if (rd.chat?.disconnect) rd.chat.disconnect();
 
-		// 2. Clean up all room data to avoid dangling references
+		// 2. Clean up file transfers for this room by stable roomId
+		cleanupRoomFileTransfers(exitingRoomId);
+
+		// 3. Clean up all room data to avoid dangling references
 		rd.chat = null;
 		if (rd.messages) {
 			rd.messages.length = 0;
@@ -420,9 +500,6 @@ export function exitRoom() {
 		rd.privateChatTargetId = null;
 		rd.privateChatTargetName = null;
 
-		// 3. Clean up file transfers for this room
-		cleanupRoomFileTransfers(activeRoomIndex);
-
 		// 4. Remove room from array
 		roomsData.splice(activeRoomIndex, 1);
 
@@ -438,20 +515,22 @@ export function exitRoom() {
 	return false;
 }
 
-export { roomsData, activeRoomIndex };
+export { roomsData, activeRoomIndex, cleanupRoomFileTransfers, clearRoomFileTransfers };
 
 // Listen for sidebar username update event
 // 监听侧边栏用户名更新事件
-window.addEventListener('updateSidebarUsername', () => {
-	if (activeRoomIndex >= 0 && roomsData[activeRoomIndex]) {
-		const rd = roomsData[activeRoomIndex];
-		const sidebarUsername = document.getElementById('sidebar-username');
-		if (sidebarUsername && rd.myUserName) {
-			sidebarUsername.textContent = rd.myUserName;
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+	window.addEventListener('updateSidebarUsername', () => {
+		if (activeRoomIndex >= 0 && roomsData[activeRoomIndex]) {
+			const rd = roomsData[activeRoomIndex];
+			const sidebarUsername = document.getElementById('sidebar-username');
+			if (sidebarUsername && rd.myUserName) {
+				sidebarUsername.textContent = rd.myUserName;
+			}
+			// Also update the avatar to ensure consistency
+			if (rd.myUserName) {
+				setSidebarAvatar(rd.myUserName);
+			}
 		}
-		// Also update the avatar to ensure consistency
-		if (rd.myUserName) {
-			setSidebarAvatar(rd.myUserName);
-		}
-	}
-});
+	});
+}
