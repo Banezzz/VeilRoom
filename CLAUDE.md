@@ -69,10 +69,37 @@ Room password creates isolated encryption: `ECDH_shared_key XOR SHA256(password)
 - Static assets served from `dist/` via ASSETS binding
 - RSA key pair rotates every 24 hours
 
+## Verification & Contract Gates
+
+Use Node 22 (`export PATH="/opt/homebrew/opt/node@22/bin:$PATH"`) for all build, test, and verification commands:
+
+```bash
+# Unit test suite (Vitest + happy-dom)
+npm test
+
+# Static Worker/Client contract gates (run before deploy or PR)
+npm run verify:contract
+
+# Real-surface E2E verification (builds/launches isolated wrangler dev + 2 headless Chrome tabs)
+npm run build && npm run verify:e2e -- --evidence-dir /tmp/verify-nodecrypt-proof
+```
+
+For full real-browser verification procedures and user-POV journeys (including `--url <deployed-url>` and `--doctor-only`), use the project-local skill in `.agents/skills/verify-nodecrypt/SKILL.md` and its feature map in `.agents/skills/verify-nodecrypt/features/README.md`.
+
+### Rule ↔ Gate Enforcement Table
+
+| Engineering Invariant | Enforcing Gate / Test |
+| --- | --- |
+| `worker/index.js` only exports handler functions/classes (`default.fetch` + Durable Object/helper functions); constants live in `worker/utils.js` (workerd entrypoint safety) | `npm run verify:contract` — Gate A (`scripts/check-worker-contract.mjs`) |
+| When `client/js/` imports async `fflate` (`deflate`/`inflate`), Worker CSP includes `worker-src 'self' blob:` while `script-src` excludes `'unsafe-inline'` and `blob:` | `npm run verify:contract` — Gate B (`scripts/check-worker-contract.mjs`), `tests/unit/worker.test.js`, `npm run verify:e2e` |
+| Client file volume size fits inside Worker WS frame cap (`Math.ceil(DEFAULT_VOLUME_SIZE * 2.5) <= MAX_WS_MESSAGE_BYTES`) and multi-peer batches stay `<= 512 KB` | `npm run verify:contract` — Gate C (`scripts/check-worker-contract.mjs`), `tests/unit/fileTransfer.test.js` |
+| Durable Object RSA cold-start serialized via `blockConcurrencyWhile`, WebSocket `Origin` checked, malformed handshakes/oversized frames rejected without logging secrets | `npm test` (`tests/unit/worker.test.js`) |
+| End-to-end room join, encrypted messaging, small + multi-volume (350 KB random) file relay & SHA-256 download integrity with 0 CSP/runtime errors | `npm run verify:e2e` (`.agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs`) |
+
 ## Development Notes
 
 - Client is vanilla ES6+ JavaScript (no framework)
 - All crypto libraries are pure JS (aes-js, elliptic, js-chacha20, js-sha256)
 - HTML sanitization via DOMPurify
 - Global config available at `window.config = { wsAddress, debug }`
-- No formal testing framework currently in place
+- Unit tests use Vitest (`tests/unit/*.test.js`); real-browser E2E checks live in `.agents/skills/verify-nodecrypt/`
