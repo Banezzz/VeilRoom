@@ -272,15 +272,17 @@ describe('ChatRoom & Worker WebSocket security', () => {
 		expect(room.clients[stale.clientId]).toBeUndefined();
 		expect(room.channels[channel]).toEqual([alice.clientId, bob.clientId]);
 
-		// Remaining peers must receive updated member list (a: 'l') excluding stale client
+		// Remaining peers must receive updated member list (a: 'l') excluding stale client, with selfId s
 		expect(alice.socket.sent.length).toBe(aliceSentBefore + 1);
 		expect(bob.socket.sent.length).toBe(bobSentBefore + 1);
 		expect(decryptMessage(alice.socket.sent.at(-1), alice.sharedKey)).toEqual({
 			a: 'l',
+			s: alice.clientId,
 			p: [bob.clientId]
 		});
 		expect(decryptMessage(bob.socket.sent.at(-1), bob.sharedKey)).toEqual({
 			a: 'l',
+			s: bob.clientId,
 			p: [alice.clientId]
 		});
 
@@ -313,6 +315,7 @@ describe('ChatRoom & Worker WebSocket security', () => {
 		expect(alice.socket.sent.length).toBe(aliceSentBefore + 1);
 		expect(decryptMessage(alice.socket.sent.at(-1), alice.sharedKey)).toEqual({
 			a: 'l',
+			s: alice.clientId,
 			p: []
 		});
 
@@ -376,6 +379,56 @@ describe('ChatRoom & Worker WebSocket security', () => {
 		}
 		expect(workerMod.ChatRoom).toBe(ChatRoom);
 		expect('MAX_WS_MESSAGE_BYTES' in workerMod).toBe(false);
+	});
+
+	it('includes clientId in server-key and selfId (s) in member list broadcasts on join and leave', async () => {
+		const state = createMockDoState();
+		const room = new ChatRoom(state, {});
+		await Promise.all(state.barriers);
+
+		const channel = 'room-self-id-metadata';
+		const alice = await connectAndJoinChannel(room, channel);
+		const aliceServerKey = JSON.parse(alice.socket.sent[0]);
+		expect(aliceServerKey).toEqual({
+			type: 'server-key',
+			key: room.keyPair.rsaPublic,
+			clientId: alice.clientId
+		});
+
+		const aliceInitialList = decryptMessage(alice.socket.sent.at(-1), alice.sharedKey);
+		expect(aliceInitialList).toEqual({
+			a: 'l',
+			s: alice.clientId,
+			p: []
+		});
+
+		const bob = await connectAndJoinChannel(room, channel);
+		const bobServerKey = JSON.parse(bob.socket.sent[0]);
+		expect(bobServerKey).toEqual({
+			type: 'server-key',
+			key: room.keyPair.rsaPublic,
+			clientId: bob.clientId
+		});
+		expect(bob.clientId).not.toBe(alice.clientId);
+
+		expect(decryptMessage(alice.socket.sent.at(-1), alice.sharedKey)).toEqual({
+			a: 'l',
+			s: alice.clientId,
+			p: [bob.clientId]
+		});
+		expect(decryptMessage(bob.socket.sent.at(-1), bob.sharedKey)).toEqual({
+			a: 'l',
+			s: bob.clientId,
+			p: [alice.clientId]
+		});
+
+		// Removing Bob broadcasts updated member list still carrying Alice's selfId s
+		room.removeClient(bob.clientId, { closeSocket: true });
+		expect(decryptMessage(alice.socket.sent.at(-1), alice.sharedKey)).toEqual({
+			a: 'l',
+			s: alice.clientId,
+			p: []
+		});
 	});
 
 	it('attaches message listener synchronously before fetch returns 101 even when stale cleanup triggers RSA rotation', async () => {
