@@ -3,14 +3,22 @@
 import crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { WebSocketServer, WebSocket } from 'ws';
-import {
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
+import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
+import { x25519 } from '@noble/curves/ed25519.js';
+import { gcm } from '@noble/ciphers/aes.js';
+import { hkdf } from '@noble/hashes/hkdf.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { createRelayCrypto } from '../shared/relay-crypto-core.js';
+
+const {
 	generateServerIdentity,
 	createServerHello,
 	completeServerHandshake,
 	encryptRelayMessage,
 	decryptRelayMessage,
 	zeroBytes
-} from '../shared/relay-crypto.js';
+} = createRelayCrypto({ ml_dsa65, ml_kem768, x25519, gcm, hkdf, sha256 });
 
 const MAX_WS_MESSAGE_BYTES = 512 * 1024;
 const MAX_CLIENT_HELLO_BYTES = 4096;
@@ -19,7 +27,8 @@ const MAX_CHANNEL_NAME_BYTES = 256;
 const identity = generateServerIdentity();
 console.log('ML-DSA-65 server identity generated successfully');
 
-const parsedPort = process.env.WS_PORT !== undefined ? Number(process.env.WS_PORT) : 8088;
+const rawPort = process.env.WS_PORT;
+const parsedPort = rawPort !== undefined && rawPort.trim() !== '' ? Number(rawPort) : 8088;
 const config = {
 	identity,
 	wsHost: process.env.WS_HOST || '127.0.0.1',

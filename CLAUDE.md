@@ -123,6 +123,6 @@ For full real-browser verification procedures and user-POV journeys (including `
 - HTML sanitization via DOMPurify
 - User-facing terminology is unified on **"Room / 房间"** (`Enter a Room` / `进入新的房间`, `Room Name` / `房间名称`, `Room Password` / `房间密码`, `Generate Random Room` / `随机生成安全房间`, generated prefix `room-xxxxxx`), while the brand name `NodeCrypt` and existing i18n keys (`ui.enter_node`, `ui.node_name`, etc.) remain stable for compatibility
 - Login & join-room modal password visibility toggles (`#togglePasswordBtn` / `#togglePasswordBtn-modal`, `.password-toggle-btn`) must be placed strictly **after** `<label class="floating-label">` to preserve `input + .floating-label` CSS animations; `#randomNodeBtn` auto-reveals generated passwords (`type="text"`), while share-link `readOnly` locked passwords stay masked (`type="password"`) with `.password-toggle-btn` hidden
-- `server/server.js` uses ESM (`"type": "module"`), `ws@^8`, and `../shared/relay-crypto.js`, including `clientId` on `server-key` and `s: member` on member lists (`a: 'l'`) for full PQ v3 / v2 parity with `worker/index.js`
+- `server/server.js` uses ESM (`"type": "module"`), `ws@^8`, and `../shared/relay-crypto-core.js` (resolving `@noble/*` directly from `server/node_modules`), emitting `clientId` on `server-hello` and `s: member` on member lists (`a: 'l'`) for full PQ v3 / v2 parity with `worker/index.js`
 - Global config available at `window.config = { wsAddress, debug }`
 - Unit tests use Vitest (`tests/unit/*.test.js`); real-browser E2E checks live in `.agents/skills/verify-nodecrypt/`

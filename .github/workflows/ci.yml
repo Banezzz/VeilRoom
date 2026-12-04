@@ -44,5 +44,20 @@ jobs:
       - name: Build production client
         run: npm run build
 
-      - name: Verify standalone Node.js relay server
-        run: cd server && npm ci && node --check server.js
+      - name: Verify standalone Node.js relay server (isolated without root node_modules)
+        run: |
+          cd server && npm ci && node --check server.js
+          ISO=$(mktemp -d)
+          trap 'rm -rf "$ISO"' EXIT
+          cp -R "$GITHUB_WORKSPACE/server" "$ISO/server"
+          cp -R "$GITHUB_WORKSPACE/shared" "$ISO/shared"
+          printf '{"type":"module"}\n' > "$ISO/package.json"
+          (cd "$ISO/server" && WS_HOST=127.0.0.1 WS_PORT=0 node --input-type=module -e "
+            import { spawn } from 'node:child_process';
+            const p = spawn(process.execPath, ['server.js'], { stdio: ['ignore', 'pipe', 'pipe'] });
+            let out = '', err = '';
+            p.stdout.on('data', d => { out += d; if (out.includes('server started')) { p.kill('SIGTERM'); } });
+            p.stderr.on('data', d => { err += d; });
+            const t = setTimeout(() => { p.kill('SIGKILL'); console.error('TIMEOUT', out, err); process.exit(1); }, 8000);
+            p.on('exit', () => { clearTimeout(t); if (!out.includes('server started')) { console.error(out, err); process.exit(1); } console.log(out.trim()); });
+          ")
