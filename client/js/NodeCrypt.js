@@ -29,17 +29,23 @@ const MAX_BATCH_PLAIN_BYTES = 380 * 1024;
 
 function buildShardWsUrl(baseAddress, channelHash) {
 	const shard = computeRoomShardKey(channelHash);
+	const str = String(baseAddress || '');
 	try {
-		const parsed = new URL(baseAddress);
+		const parsed = new URL(str);
 		parsed.searchParams.set('r', shard);
 		return parsed.toString();
 	} catch {
-		const str = String(baseAddress || '');
-		const hashIdx = str.indexOf('#');
-		const withoutHash = hashIdx === -1 ? str : str.slice(0, hashIdx);
-		const hashSuffix = hashIdx === -1 ? '' : str.slice(hashIdx);
-		const sep = withoutHash.includes('?') ? '&' : '?';
-		return `${withoutHash}${sep}r=${shard}${hashSuffix}`;
+		try {
+			const rel = new URL(str, 'https://placeholder.invalid');
+			rel.searchParams.set('r', shard);
+			return `${rel.pathname}${rel.search}${rel.hash}`;
+		} catch {
+			const hashIdx = str.indexOf('#');
+			const withoutHash = hashIdx === -1 ? str : str.slice(0, hashIdx);
+			const hashSuffix = hashIdx === -1 ? '' : str.slice(hashIdx);
+			const sep = withoutHash.includes('?') ? '&' : '?';
+			return `${withoutHash}${sep}r=${shard}${hashSuffix}`;
+		}
 	}
 }
 
@@ -955,7 +961,9 @@ class NodeCrypt {
 
 	isClosed() {
 		return Boolean(
-			!this.connection || !this.connection.readyState || this.connection.readyState === WebSocket.CLOSED
+			!this.connection ||
+			typeof this.connection.readyState !== 'number' ||
+			this.connection.readyState === WebSocket.CLOSED
 		);
 	}
 

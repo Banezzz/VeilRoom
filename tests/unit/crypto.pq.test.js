@@ -1400,4 +1400,42 @@ describe('NodeCrypt Full Post-Quantum (E2EE v2 + Relay PQ v3) protocol & reconne
 		expect(c2.serverS2cKey).toBeNull();
 		expect(c2.credentials).toBeNull();
 	});
+
+	it('replaces existing ?r= shard parameter on relative WebSocket URLs and treats CONNECTING (0) as not closed', () => {
+		const createdUrls = [];
+		const OrigWS = globalThis.WebSocket;
+		class MockWS {
+			static CONNECTING = 0;
+			static OPEN = 1;
+			static CLOSING = 2;
+			static CLOSED = 3;
+			constructor(url) {
+				createdUrls.push(url);
+				this.readyState = 0; // CONNECTING
+				this.closed = false;
+			}
+			close() {
+				this.closed = true;
+				this.readyState = 3;
+			}
+		}
+		globalThis.WebSocket = MockWS;
+		try {
+			const c = new NodeCrypt({ wsAddress: '/ws?r=0000000000000000&foo=1#frag', debug: false });
+			c.setCredentials('alice', 'room-rel', '');
+			c.connect();
+			const expectedShard = computeRoomShardKey(c.credentials.channel);
+			expect(createdUrls[0]).toBe(`/ws?r=${expectedShard}&foo=1#frag`);
+			expect(createdUrls[0].match(/[?&]r=/g)).toHaveLength(1);
+
+			// CONNECTING (readyState === 0) must NOT be misclassified as closed
+			expect(c.isClosed()).toBe(false);
+			c.disconnect();
+			expect(c.connection.closed).toBe(true);
+			expect(c.isClosed()).toBe(true);
+			c.destruct();
+		} finally {
+			globalThis.WebSocket = OrigWS;
+		}
+	});
 });
