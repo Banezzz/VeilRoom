@@ -12,11 +12,8 @@ export default defineConfig({
 		coverage: {
 			provider: 'v8',
 			reporter: ['text', 'lcov', 'html'],
-			include: ['client/js/**/*.js', 'worker/**/*.js'],
+			include: ['shared/**/*.js', 'client/js/**/*.js', 'worker/**/*.js'],
 			exclude: ['**/node_modules/**', '**/dist/**']
 		}
-	},
-	esbuild: {
-		target: 'esnext'
 	}
 });

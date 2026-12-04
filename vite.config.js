@@ -47,7 +47,7 @@ export default defineConfig({
 				// 手动分块
 				manualChunks: (id) => {
 					if (id.includes('node_modules')) {
-						if (/aes-js|js-sha256|@noble/.test(id)) {
+						if (/@noble/.test(id)) {
 							return 'crypto-libs'
 						}
 						return 'vendor-deps'
@@ -90,6 +90,6 @@ export default defineConfig({
 	optimizeDeps: {
 		// Include
 		// 包含
-		include: ['buffer', 'aes-js', 'js-sha256', '@noble/post-quantum', '@noble/curves', '@noble/ciphers', '@noble/hashes', '@dicebear/core', '@dicebear/micah'],
+		include: ['buffer', '@noble/post-quantum', '@noble/curves', '@noble/ciphers', '@noble/hashes', '@dicebear/core', '@dicebear/micah'],
 	},
 });

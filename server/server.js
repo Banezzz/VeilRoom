@@ -1,286 +1,266 @@
-#!/usr/bin/env nodejs
+#!/usr/bin/env node
 
-'use strict';
+import crypto from 'node:crypto';
+import { Buffer } from 'node:buffer';
+import { WebSocketServer, WebSocket } from 'ws';
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
+import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
+import { x25519 } from '@noble/curves/ed25519.js';
+import { gcm } from '@noble/ciphers/aes.js';
+import { hkdf } from '@noble/hashes/hkdf.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { createRelayCrypto } from '../shared/relay-crypto-core.js';
 
-const crypto = require('crypto');
-const ws = require('ws');
+const {
+	generateServerIdentity,
+	createServerHello,
+	completeServerHandshake,
+	encryptRelayMessage,
+	decryptRelayMessage,
+	zeroBytes
+} = createRelayCrypto({ ml_dsa65, ml_kem768, x25519, gcm, hkdf, sha256 });
 
-// Generate a new RSA key pair
-// 生成一个新的 RSA 密钥对
-const generateRSAKeyPair = () => {
-	try {
-		console.log('Generating new RSA keypair...');
-		const {
-			publicKey,
-			privateKey
-		} = crypto.generateKeyPairSync('rsa', {
-			modulusLength: 2048,
-			publicKeyEncoding: {
-				type: 'spki',
-				format: 'der'
-			},
-			privateKeyEncoding: {
-				type: 'pkcs8',
-				format: 'der'
-			}
-		});
+const MAX_WS_MESSAGE_BYTES = 512 * 1024;
+const MAX_CLIENT_HELLO_BYTES = 4096;
+const MAX_CHANNEL_NAME_BYTES = 256;
 
-		return {
-			rsaPublic: Buffer.from(publicKey).toString('base64'),
-			rsaPrivate: crypto.createPrivateKey({
-				key: privateKey,
-				format: 'der',
-				type: 'pkcs8'
-			})
-		};
-	} catch (error) {
-		console.error('Error generating RSA key pair:', error);
-		process.exit(1);
-	}
-};
+const identity = generateServerIdentity();
+console.log('ML-DSA-65 server identity generated successfully');
 
-const keyPair = generateRSAKeyPair();
-console.log('RSA key pair generated successfully');
-
+const rawPort = process.env.WS_PORT;
+const parsedPort = rawPort !== undefined && rawPort.trim() !== '' ? Number(rawPort) : 8088;
 const config = {
-	rsaPrivate: keyPair.rsaPrivate,
-	rsaPublic: keyPair.rsaPublic,
-	wsHost: '127.0.0.1',
-	wsPort: 8088,
+	identity,
+	wsHost: process.env.WS_HOST || '127.0.0.1',
+	wsPort: Number.isInteger(parsedPort) && parsedPort >= 0 && parsedPort <= 65535 ? parsedPort : 8088,
 	seenTimeout: 60000,
 	debug: false
 };
 
-
-const wss = new ws.Server({
+const wss = new WebSocketServer({
 	host: config.wsHost,
 	port: config.wsPort,
-	perMessageDeflate: false
+	perMessageDeflate: false,
+	maxPayload: MAX_WS_MESSAGE_BYTES
 });
 
-console.log('server started', config.wsHost, config.wsPort);
+wss.on('listening', () => {
+	const addr = wss.address();
+	if (addr && typeof addr === 'object') {
+		console.log('server started', addr.address, addr.port);
+	} else {
+		console.log('server started', config.wsHost, config.wsPort);
+	}
+});
 
+const clients = Object.create(null);
+const channels = Object.create(null);
 
-var clients = {};
-var channels = {};
+const decodeTextFrame = (raw) => {
+	if (typeof raw === 'string') {
+		return raw;
+	}
+	if (Buffer.isBuffer(raw)) {
+		if (raw.byteLength > MAX_WS_MESSAGE_BYTES) {
+			return null;
+		}
+		return raw.toString('utf8');
+	}
+	if (Array.isArray(raw)) {
+		let total = 0;
+		for (const chunk of raw) {
+			total += chunk.byteLength;
+			if (total > MAX_WS_MESSAGE_BYTES) {
+				return null;
+			}
+		}
+		return Buffer.concat(raw).toString('utf8');
+	}
+	if (raw instanceof ArrayBuffer) {
+		if (raw.byteLength > MAX_WS_MESSAGE_BYTES) {
+			return null;
+		}
+		return Buffer.from(raw).toString('utf8');
+	}
+	return null;
+};
 
-// WebSocket server connection event handler
-// WebSocket 服务器连接事件处理程序
 wss.on('connection', (connection) => {
-
-	if (
-		!connection
-	) {
+	if (!connection) {
 		return;
 	}
 
-
-	const seenThreshold = (getTime() - config.seenTimeout);
-
-	for (
-		const clientId in clients
-	) {
-		if (
-			clients[clientId].seen < seenThreshold
-		) {
-			try {
-				logEvent('connection-seen', clientId, 'debug');
-				clients[clientId].connection.terminate();
-			} catch (error) {
-				logEvent('connection-seen', error, 'error');
-			}
+	const seenThreshold = getTime() - config.seenTimeout;
+	for (const existingId of Object.keys(clients)) {
+		if (clients[existingId].seen < seenThreshold) {
+			logEvent('connection-seen', existingId, 'debug');
+			removeClient(existingId, { terminateSocket: true });
 		}
 	}
 
-
 	const clientId = generateClientId();
+	if (!clientId || clients[clientId]) {
+		closeConnection(connection);
+		return;
+	}
 
-	if (
-		!clientId ||
-		clients[clientId]
-	) {
+	let hello;
+	try {
+		hello = createServerHello({ clientId, identity: config.identity });
+	} catch (error) {
+		logEvent('create-server-hello', [clientId, error], 'error');
 		closeConnection(connection);
 		return;
 	}
 
 	logEvent('connection', clientId, 'debug');
-
-
 	clients[clientId] = {
-		connection: connection,
+		connection,
 		seen: getTime(),
-		key: null,
-		channel: null
+		channel: null,
+		pending: hello.pending,
+		ephemeralMlkemSecret: hello.ephemeralMlkemSecret,
+		c2sKey: null,
+		s2cKey: null,
+		sendSeq: 0,
+		lastRecvSeq: 0
 	};
 
-	try {
-		logEvent('sending-public-key', clientId, 'debug');
-		sendMessage(connection, JSON.stringify({
-			type: 'server-key',
-			key: config.rsaPublic,
-			clientId: clientId
-		}));
-	} catch (error) {
-		logEvent('sending-public-key', error, 'error');
-	}
+	connection.on('message', (data, isBinary) => {
+		const client = clients[clientId];
+		if (isBinary || !client) {
+			return;
+		}
 
-
-
-	connection.on('message', (message) => {
+		const message = decodeTextFrame(data);
+		if (!isString(message)) {
+			return;
+		}
 
 		if (
-			!isString(message) ||
-			!clients[clientId]
+			message.length > MAX_WS_MESSAGE_BYTES ||
+			Buffer.byteLength(message, 'utf8') > MAX_WS_MESSAGE_BYTES
 		) {
 			return;
 		}
 
-		clients[clientId].seen = getTime();
+		client.seen = getTime();
 
-		if (
-			message === 'ping'
-		) {
+		if (message === 'ping') {
 			sendMessage(connection, 'pong');
 			return;
 		}
 
-		logEvent('message', [clientId, message], 'debug');
+		if (!client.c2sKey) {
+			if (message.length > MAX_CLIENT_HELLO_BYTES || !client.pending) {
+				removeClient(clientId, { closeSocket: true });
+				return;
+			}
 
-		if (
-			!clients[clientId].shared &&
-			message.length < 2048
-		) {
-
-
+			let clientHelloObj;
 			try {
-
-				const keys = crypto.createECDH('secp384r1');
-
-				keys.generateKeys();
-
-				const publicKey = keys.getPublicKey();
-				const signature = crypto.sign('sha256', publicKey, {
-					key: config.rsaPrivate,
-					padding: crypto.constants.RSA_PKCS1_PADDING,
-					dsaEncoding: 'ieee-p1363'
-				});
-
-				clients[clientId].shared = keys.computeSecret(message, 'hex', null).slice(8, 40);
-
-				sendMessage(connection, publicKey.toString('hex') + '|' + signature.toString('base64'));
-
-			} catch (error) {
-				logEvent('message-key', [clientId, error], 'error');
-				closeConnection(connection);
+				clientHelloObj = JSON.parse(message);
+			} catch {
+				removeClient(clientId, { closeSocket: true });
+				return;
 			}
 
-			return;
+			const pending = client.pending;
+			const ephemeralMlkemSecret = client.ephemeralMlkemSecret;
+			client.pending = null;
+			client.ephemeralMlkemSecret = null;
 
-		}
-
-		if (
-			clients[clientId].shared &&
-			message.length <= (8 * 1024 * 1024)
-		) {
-
-			processEncryptedMessage(clientId, message);
-
-		}
-
-	});
-
-
-
-	connection.on('close', (event) => {
-
-		logEvent('close', [clientId, event], 'debug');
-
-
-		const channel = clients[clientId].channel;
-
-		if (
-			channel &&
-			channels[channel]
-		) {
-
-			channels[channel].splice(channels[channel].indexOf(clientId), 1);
-
-			if (
-				channels[channel].length === 0
-			) {
-
-
-				delete(channels[channel]);
-
-			} else {
-
-
-				try {
-
-					const members = channels[channel];
-
-					for (
-						const member of members
-					) {
-
-						const client = clients[member];
-
-						if (
-							isClientInChannel(client, channel)
-						) {
-							sendMessage(client.connection, encryptMessage({
-								a: 'l',
-								p: members.filter((value) => {
-									return (
-										value !== member ?
-										true :
-										false
-									);
-								}),
-								s: member
-							}, client.shared));
-						}
-
-					}
-
-				} catch (error) {
-					logEvent('close-list', [clientId, error], 'error');
+			const session = completeServerHandshake({
+				clientId,
+				pending,
+				clientHelloObj,
+				ephemeralMlkemSecret
+			});
+			if (!session || !clients[clientId]) {
+				if (session) {
+					zeroBytes(session.c2sKey, session.s2cKey);
 				}
-
+				removeClient(clientId, { closeSocket: true });
+				return;
 			}
 
+			client.c2sKey = session.c2sKey;
+			client.s2cKey = session.s2cKey;
+			client.sendSeq = 0;
+			client.lastRecvSeq = 0;
+			return;
 		}
 
-
-		if (
-			clients[clientId]
-		) {
-			delete(clients[clientId]);
-		}
-
+		processEncryptedMessage(clientId, message);
 	});
 
+	connection.on('close', (code) => {
+		logEvent('close', [clientId, code], 'debug');
+		removeClient(clientId);
+	});
+
+	connection.on('error', (error) => {
+		logEvent('error', [clientId, error], 'error');
+		removeClient(clientId, { closeSocket: true });
+	});
+
+	logEvent('sending-server-hello', clientId, 'debug');
+	sendMessage(connection, hello.wire);
 });
 
-// Process encrypted messages
-// 处理加密消息
-const processEncryptedMessage = (clientId, message) => {
-	let decrypted = null;
-
+const sendEncryptedToClient = (targetClientId, messageObj) => {
+	const client = clients[targetClientId];
+	if (
+		!client ||
+		!client.connection ||
+		!(client.s2cKey instanceof Uint8Array) ||
+		client.connection.readyState !== WebSocket.OPEN
+	) {
+		return false;
+	}
 	try {
-		decrypted = decryptMessage(message, clients[clientId].shared);
+		const nextSeq = client.sendSeq + 1;
+		const encrypted = encryptRelayMessage(messageObj, {
+			key: client.s2cKey,
+			seq: nextSeq,
+			clientId: targetClientId,
+			dir: 's2c'
+		});
+		client.connection.send(encrypted);
+		client.sendSeq = nextSeq;
+		return true;
+	} catch (error) {
+		logEvent('sendEncryptedToClient', [targetClientId, error], 'error');
+		return false;
+	}
+};
 
-		logEvent('message-decrypted', [clientId, decrypted], 'debug');
+const processEncryptedMessage = (clientId, message) => {
+	const client = clients[clientId];
+	if (!client || !(client.c2sKey instanceof Uint8Array)) {
+		return;
+	}
 
-		if (
-			!isObject(decrypted) ||
-			!isString(decrypted.a)
-		) {
+	let decrypted = null;
+	try {
+		const result = decryptRelayMessage(message, {
+			key: client.c2sKey,
+			lastRecvSeq: client.lastRecvSeq,
+			clientId,
+			dir: 'c2s'
+		});
+		if (!result) {
+			return;
+		}
+
+		client.lastRecvSeq = result.seq;
+		decrypted = result.payload;
+
+		if (!isObject(decrypted) || !isString(decrypted.a)) {
 			return;
 		}
 
 		const action = decrypted.a;
-
 		if (action === 'j') {
 			handleJoinChannel(clientId, decrypted);
 		} else if (action === 'c') {
@@ -288,7 +268,6 @@ const processEncryptedMessage = (clientId, message) => {
 		} else if (action === 'w') {
 			handleChannelMessage(clientId, decrypted);
 		}
-
 	} catch (error) {
 		logEvent('process-encrypted-message', [clientId, error], 'error');
 	} finally {
@@ -296,20 +275,20 @@ const processEncryptedMessage = (clientId, message) => {
 	}
 };
 
-// Handle channel join requests
-// 处理加入频道请求
 const handleJoinChannel = (clientId, decrypted) => {
+	const client = clients[clientId];
 	if (
+		!client ||
 		!isString(decrypted.p) ||
-		clients[clientId].channel
+		Buffer.byteLength(decrypted.p, 'utf8') > MAX_CHANNEL_NAME_BYTES ||
+		client.channel
 	) {
 		return;
 	}
 
 	try {
 		const channel = decrypted.p;
-
-		clients[clientId].channel = channel;
+		client.channel = channel;
 
 		if (!channels[channel]) {
 			channels[channel] = [clientId];
@@ -318,25 +297,19 @@ const handleJoinChannel = (clientId, decrypted) => {
 		}
 
 		broadcastMemberList(channel);
-
 	} catch (error) {
 		logEvent('message-join', [clientId, error], 'error');
 	}
 };
 
-// Handle client messages
-// 处理客户端消息
 const handleClientMessage = (clientId, decrypted) => {
-	if (
-		!isString(decrypted.p) ||
-		!isString(decrypted.c) ||
-		!clients[clientId].channel
-	) {
+	const sender = clients[clientId];
+	if (!sender || !isString(decrypted.p) || !isString(decrypted.c) || !sender.channel) {
 		return;
 	}
 
 	try {
-		const channel = clients[clientId].channel;
+		const channel = sender.channel;
 		const targetClient = clients[decrypted.c];
 
 		if (isClientInChannel(targetClient, channel)) {
@@ -345,77 +318,55 @@ const handleClientMessage = (clientId, decrypted) => {
 				p: decrypted.p,
 				c: clientId
 			};
-
-			const encrypted = encryptMessage(messageObj, targetClient.shared);
-			sendMessage(targetClient.connection, encrypted);
-
+			sendEncryptedToClient(decrypted.c, messageObj);
 			messageObj.p = null;
 		}
-
 	} catch (error) {
 		logEvent('message-client', [clientId, error], 'error');
 	}
 };
 
-// Handle channel messages
-// 处理频道消息
 const handleChannelMessage = (clientId, decrypted) => {
-	if (
-		!isObject(decrypted.p) ||
-		!clients[clientId].channel
-	) {
+	const sender = clients[clientId];
+	if (!sender || !isObject(decrypted.p) || !sender.channel) {
 		return;
 	}
 
 	try {
-		const channel = clients[clientId].channel;
-
-		for (const member in decrypted.p) {
+		const channel = sender.channel;
+		for (const member of Object.keys(decrypted.p)) {
 			const targetClient = clients[member];
-
-			if (
-				isString(decrypted.p[member]) &&
-				isClientInChannel(targetClient, channel)
-			) {
+			if (isString(decrypted.p[member]) && isClientInChannel(targetClient, channel)) {
 				const messageObj = {
 					a: 'c',
 					p: decrypted.p[member],
 					c: clientId
 				};
-
-				const encrypted = encryptMessage(messageObj, targetClient.shared);
-				sendMessage(targetClient.connection, encrypted);
-
+				sendEncryptedToClient(member, messageObj);
 				messageObj.p = null;
 			}
 		}
-
 	} catch (error) {
 		logEvent('message-channel', [clientId, error], 'error');
 	}
 };
 
-// Broadcast member list to channel
-// 向频道广播成员列表
 const broadcastMemberList = (channel) => {
 	try {
 		const members = channels[channel];
+		if (!Array.isArray(members)) {
+			return;
+		}
 
 		for (const member of members) {
 			const client = clients[member];
-
 			if (isClientInChannel(client, channel)) {
-				const filteredMembers = members.filter(value => value !== member);
-
 				const listObj = {
 					a: 'l',
-					p: filteredMembers,
-					s: member
+					s: member,
+					p: members.filter((value) => value !== member)
 				};
-
-				const encrypted = encryptMessage(listObj, client.shared);
-				sendMessage(client.connection, encrypted);
-
+				sendEncryptedToClient(member, listObj);
 				listObj.p = null;
 			}
 		}
@@ -424,39 +375,81 @@ const broadcastMemberList = (channel) => {
 	}
 };
 
-
-
-// Log events with timestamps and levels
-// 记录带时间戳和级别的事件
-const logEvent = (source, message, level) => {
-	if (
-		level !== 'debug' ||
-		config.debug
-	) {
-
-		const date = new Date(),
-			dateString = date.getFullYear() + '-' +
-			('0' + (date.getMonth() + 1)).slice(-2) + '-' +
-			('0' + date.getDate()).slice(-2) + ' ' +
-			('0' + date.getHours()).slice(-2) + ':' +
-			('0' + date.getMinutes()).slice(-2) + ':' +
-			('0' + date.getSeconds()).slice(-2);
-
-		console.log('[' + dateString + ']', (level ? level.toUpperCase() : 'INFO'), source + (message ? ':' : ''), (message ? message : ''));
-
+const removeClient = (clientId, { closeSocket = false, terminateSocket = false } = {}) => {
+	const client = clients[clientId];
+	if (!client) {
+		return false;
 	}
+
+	const { channel, connection } = client;
+	zeroBytes(client.ephemeralMlkemSecret, client.c2sKey, client.s2cKey);
+	client.ephemeralMlkemSecret = null;
+	client.pending = null;
+	client.c2sKey = null;
+	client.s2cKey = null;
+	delete clients[clientId];
+
+	if (channel && Array.isArray(channels[channel])) {
+		const members = channels[channel];
+		const idx = members.indexOf(clientId);
+		if (idx !== -1) {
+			members.splice(idx, 1);
+		}
+		if (members.length === 0) {
+			delete channels[channel];
+		} else if (idx !== -1) {
+			broadcastMemberList(channel);
+		}
+	}
+
+	if (connection) {
+		if (terminateSocket && typeof connection.terminate === 'function') {
+			try {
+				connection.terminate();
+			} catch (error) {
+				logEvent('terminateConnection', error, 'error');
+			}
+		} else if (closeSocket) {
+			closeConnection(connection);
+		}
+	}
+
+	return true;
 };
 
+const logEvent = (source, message, level) => {
+	if (level !== 'debug' || config.debug) {
+		const date = new Date();
+		const dateString =
+			date.getFullYear() +
+			'-' +
+			('0' + (date.getMonth() + 1)).slice(-2) +
+			'-' +
+			('0' + date.getDate()).slice(-2) +
+			' ' +
+			('0' + date.getHours()).slice(-2) +
+			':' +
+			('0' + date.getMinutes()).slice(-2) +
+			':' +
+			('0' + date.getSeconds()).slice(-2);
+
+		console.log(
+			'[' + dateString + ']',
+			level ? level.toUpperCase() : 'INFO',
+			source + (message ? ':' : ''),
+			message ? message : ''
+		);
+	}
+};
 
 const generateClientId = () => {
 	try {
-		return (crypto.randomBytes(8).toString('hex'));
+		return crypto.randomBytes(8).toString('hex');
 	} catch (error) {
 		logEvent('generateClientId', error, 'error');
-		return (null);
+		return null;
 	}
 };
-
 
 const closeConnection = (connection) => {
 	try {
@@ -466,26 +459,20 @@ const closeConnection = (connection) => {
 	}
 };
 
-
 const isClientInChannel = (client, channel) => {
-	return (
+	return Boolean(
 		client &&
-		client.connection &&
-		client.shared &&
-		client.channel &&
-		client.channel === channel ?
-		true :
-		false
+			client.connection &&
+			client.c2sKey instanceof Uint8Array &&
+			client.s2cKey instanceof Uint8Array &&
+			client.channel &&
+			client.channel === channel
 	);
 };
 
-
 const sendMessage = (connection, message) => {
 	try {
-		if (
-			connection.readyState &&
-			connection.readyState === ws.OPEN
-		) {
+		if (connection && connection.readyState === WebSocket.OPEN) {
 			connection.send(message);
 		}
 	} catch (error) {
@@ -493,97 +480,20 @@ const sendMessage = (connection, message) => {
 	}
 };
 
-
-const encryptMessage = (message, key) => {
-
-	let encrypted = '';
-
-	try {
-
-		const messageBuffer = Buffer.from(JSON.stringify(message), 'utf8');
-
-		const paddedBuffer = (messageBuffer.length % 16) !== 0 ?
-			Buffer.concat([messageBuffer, Buffer.alloc(16 - (messageBuffer.length % 16))]) :
-			messageBuffer;
-
-		const iv = crypto.randomBytes(16);
-		const cipher = crypto.createCipheriv('aes-256-cbc', key, iv);
-		cipher.setAutoPadding(false);
-
-		encrypted = iv.toString('base64') + '|' + cipher.update(paddedBuffer, '', 'base64') + cipher.final('base64');
-
-	} catch (error) {
-		logEvent('encryptMessage', error, 'error');
-	}
-
-	return (encrypted);
-
-};
-
-
-const decryptMessage = (message, key) => {
-
-	let decrypted = {};
-
-	try {
-
-		const parts = message.split('|');
-		const decipher = crypto.createDecipheriv(
-			'aes-256-cbc',
-			key,
-			Buffer.from(parts[0], 'base64')
-		);
-
-		decipher.setAutoPadding(false);
-
-		const decryptedText = decipher.update(parts[1], 'base64', 'utf8') + decipher.final('utf8');
-		decrypted = JSON.parse(decryptedText.replace(/\0+$/, ''));
-
-	} catch (error) {
-		logEvent('decryptMessage', error, 'error');
-	}
-
-	return (decrypted);
-
-};
-
-
 const getTime = () => {
-	return (new Date().getTime());
+	return new Date().getTime();
 };
-
 
 const isString = (value) => {
-	return (
-		value &&
-		Object.prototype.toString.call(value) === '[object String]' ?
-		true :
-		false
-	);
+	return Boolean(value && Object.prototype.toString.call(value) === '[object String]');
 };
-
-
-const isArray = (value) => {
-	return (
-		value &&
-		Object.prototype.toString.call(value) === '[object Array]' ?
-		true :
-		false
-	);
-};
-
 
 const isObject = (value) => {
-	return (
-		value &&
-		Object.prototype.toString.call(value) === '[object Object]' ?
-		true :
-		false
-	);
+	return Boolean(value && Object.prototype.toString.call(value) === '[object Object]');
 };
 
 setInterval(() => {
 	if (global.gc) {
 		global.gc();
 	}
-}, 30000);
+}, 30000).unref();

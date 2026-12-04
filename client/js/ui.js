@@ -439,7 +439,7 @@ export function createUserItem(user, isMe) {
 				});
 			});
 		}
-		div.onclick = () => togglePrivateChat(user.clientId, safeUserName);
+		div.onclick = () => togglePrivateChat(user.clientId, rawName);
 	}
 	return div;
 }
@@ -1204,21 +1204,21 @@ export function showSecurityInfoModal() {
 		<div class="security-info-card">
 			<button type="button" class="security-info-close" aria-label="${escapeHTML(t('security.close', 'Close'))}">&times;</button>
 			<h3 id="security-modal-title">🛡️ ${escapeHTML(t('security.framework_title', 'Security Architecture'))}</h3>
-			<p>${escapeHTML(t('security.framework_intro', 'NodeCrypt separates Post-Quantum Hybrid peer-to-peer E2EE from the zero-knowledge relay signaling layer:'))}</p>
+			<p>${escapeHTML(t('security.framework_intro', 'NodeCrypt uses full-stack Post-Quantum Hybrid cryptography, separating peer-to-peer E2EE from the zero-knowledge relay signaling layer:'))}</p>
 			<div class="security-architecture-layers">
 				<div class="security-layer-card">
 					<div class="security-layer-header">
 						<span class="security-layer-tag security-layer-tag-pq">${escapeHTML(t('security.p2p_layer_badge', 'PQ E2EE'))}</span>
 						<strong>${escapeHTML(t('security.p2p_layer_title', 'Peer-to-Peer E2EE (Post-Quantum Hybrid)'))}</strong>
 					</div>
-					<small>${escapeHTML(t('security.p2p_layer_desc', 'X25519 + ML-KEM-768 (FIPS 203) hybrid key exchange, PBKDF2-SHA256 (210k) room password KDF, HKDF-SHA256 transcript-bound key schedule, AES-256-GCM AEAD with directional anti-replay counters, and Safety Number verification.'))}</small>
+					<small>${escapeHTML(t('security.p2p_layer_desc', 'X25519 + ML-KEM-768 (FIPS 203) + PBKDF2-SHA256 (210k) + HKDF-SHA256 + AES-256-GCM AEAD with directional anti-replay counters and 128-bit Safety Number verification.'))}</small>
 				</div>
 				<div class="security-layer-card">
 					<div class="security-layer-header">
 						<span class="security-layer-tag security-layer-tag-relay">${escapeHTML(t('security.relay_layer_badge', 'RELAY'))}</span>
-						<strong>${escapeHTML(t('security.relay_layer_title', 'Relay Signaling Layer'))}</strong>
+						<strong>${escapeHTML(t('security.relay_layer_title', 'Relay Signaling Layer (Post-Quantum Hybrid)'))}</strong>
 					</div>
-					<small>${escapeHTML(t('security.relay_layer_desc', 'TLS 1.3 + RSA-2048 / ECDH P-384 / AES-256-CBC carries routing metadata and E2EE ciphertexts only; the server remains zero-knowledge.'))}</small>
+					<small>${escapeHTML(t('security.relay_layer_desc', 'TLS 1.3 + ML-DSA-65 (FIPS 204) + X25519 + ML-KEM-768 + AES-256-GCM over per-room sharded Durable Objects (with WebSocket Hibernation), carrying only routing metadata and E2EE ciphertexts; the server remains zero-knowledge.'))}</small>
 				</div>
 			</div>
 			<div class="security-highlights">

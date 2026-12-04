@@ -26,6 +26,7 @@ import { showFileUploadModal } from '../../client/js/util.fileUpload.js';
 import { roomsData, getNewRoomData, switchRoom } from '../../client/js/room.js';
 import { ChatRoom } from '../../worker/index.js';
 import { MAX_WS_MESSAGE_BYTES } from '../../worker/utils.js';
+import { encryptRelayMessage, decryptRelayMessage } from '../../shared/relay-crypto.js';
 
 function createMockSocket() {
 	const listeners = new Map();
@@ -119,7 +120,10 @@ function createSenderWithPeers(peerSpecs, senderId = 'sender_0') {
 	const sentFrames = [];
 	const sender = new NodeCrypt({ debug: false });
 	sender.clientId = senderId;
-	sender.serverShared = crypto.randomBytes(32);
+	sender.serverC2sKey = new Uint8Array(crypto.randomBytes(32));
+	sender.serverS2cKey = new Uint8Array(crypto.randomBytes(32));
+	sender.serverSendSeq = 0;
+	sender.serverLastRecvSeq = 0;
 	sender.connection = {
 		readyState: 1,
 		send(frame) {
@@ -163,30 +167,37 @@ describe('File transfer chunk sizing & multi-peer frame batching', () => {
 
 		const channelHash = 'room-file-transfer-test';
 		const passwordKey = await deriveRoomPasswordKey('transfer-secret', channelHash);
-		const senderServerKey = crypto.randomBytes(32);
+		const senderC2sKey = new Uint8Array(crypto.randomBytes(32));
+		const senderS2cKey = new Uint8Array(crypto.randomBytes(32));
 		const senderSocket = createMockSocket();
-		await room.handleSession(senderSocket);
+		room.handleSession(senderSocket);
 		const [senderId] = Object.keys(room.clients);
-		room.clients[senderId].shared = senderServerKey;
+		room.clients[senderId].c2sKey = senderC2sKey;
+		room.clients[senderId].s2cKey = senderS2cKey;
+		room.clients[senderId].pending = null;
 		room.clients[senderId].channel = channelHash;
 		room.channels[channelHash] = [senderId];
 
 		const peers = [];
 		for (let i = 0; i < 3; i++) {
 			const socket = createMockSocket();
-			await room.handleSession(socket);
+			room.handleSession(socket);
 			const id = Object.keys(room.clients).find((cid) => room.clients[cid].connection === socket);
-			const serverShared = crypto.randomBytes(32);
+			const peerC2sKey = new Uint8Array(crypto.randomBytes(32));
+			const peerS2cKey = new Uint8Array(crypto.randomBytes(32));
 			const { initSession, respSession } = establishPqSessionPair(channelHash, senderId, id, passwordKey);
-			room.clients[id].shared = serverShared;
+			room.clients[id].c2sKey = peerC2sKey;
+			room.clients[id].s2cKey = peerS2cKey;
+			room.clients[id].pending = null;
 			room.clients[id].channel = channelHash;
 			room.channels[channelHash].push(id);
-			socket.sent.length = 0; // ignore initial server-key frame
+			socket.sent.length = 0; // ignore initial server-hello frame
 			peers.push({
 				id,
 				username: `peer_${i}`,
 				socket,
-				serverShared,
+				s2cKey: peerS2cKey,
+				lastRelaySeq: 0,
 				sendKey: initSession.initToRespKey,
 				recvKey: initSession.respToInitKey,
 				peerRecvKey: respSession.initToRespKey,
@@ -195,7 +206,8 @@ describe('File transfer chunk sizing & multi-peer frame batching', () => {
 		}
 
 		const { sender, sentFrames } = createSenderWithPeers(peers, senderId);
-		sender.serverShared = senderServerKey;
+		sender.serverC2sKey = senderC2sKey;
+		sender.serverS2cKey = senderS2cKey;
 
 		// Full DEFAULT_VOLUME_SIZE (96 KB) volume encoded as base64
 		const rawVolume = crypto.randomBytes(DEFAULT_VOLUME_SIZE);
@@ -220,10 +232,17 @@ describe('File transfer chunk sizing & multi-peer frame batching', () => {
 		}
 
 		// Every peer must receive and decrypt the exact PQ AEAD volume payload via ChatRoom
-		const verifier = new NodeCrypt({ debug: false });
 		for (const peer of peers) {
 			expect(peer.socket.sent).toHaveLength(1);
-			const serverDecrypted = verifier.decryptServerMessage(peer.socket.sent[0], peer.serverShared);
+			const serverResult = decryptRelayMessage(peer.socket.sent[0], {
+				key: peer.s2cKey,
+				lastRecvSeq: peer.lastRelaySeq,
+				clientId: peer.id,
+				dir: 's2c'
+			});
+			expect(serverResult).not.toBeNull();
+			peer.lastRelaySeq = serverResult.seq;
+			const serverDecrypted = serverResult.payload;
 			expect(serverDecrypted.a).toBe('c');
 			expect(serverDecrypted.c).toBe(senderId);
 
@@ -249,7 +268,14 @@ describe('File transfer chunk sizing & multi-peer frame batching', () => {
 		await senderSocket.emitMessage(privFrame);
 
 		expect(peers[0].socket.sent).toHaveLength(2);
-		const privServerDec = verifier.decryptServerMessage(peers[0].socket.sent[1], peers[0].serverShared);
+		const privServerRes = decryptRelayMessage(peers[0].socket.sent[1], {
+			key: peers[0].s2cKey,
+			lastRecvSeq: peers[0].lastRelaySeq,
+			clientId: peers[0].id,
+			dir: 's2c'
+		});
+		expect(privServerRes).not.toBeNull();
+		const privServerDec = privServerRes.payload;
 		const privClientRes = decryptPeerMessage(privServerDec.p, {
 			key: peers[0].peerRecvKey,
 			expectedSenderId: senderId,
@@ -296,6 +322,7 @@ describe('File transfer chunk sizing & multi-peer frame batching', () => {
 		const hugePayload = 'X'.repeat(350 * 1024); // expands > 512 KB after double encryption+base64
 		expect(sender.sendChannelMessage('text', hugePayload)).toBe(false);
 		expect(sentFrames).toHaveLength(0);
+		expect(sender.serverSendSeq).toBe(0);
 		expect(sender.channel['peer_0'].sendSeq).toBe(0);
 		expect(sender.channel['peer_1'].sendSeq).toBe(0);
 	});
@@ -521,9 +548,13 @@ describe('NodeCrypt password mismatch detection and drop deduplication', () => {
 		const alicePwKey = await alice.ensurePasswordKey();
 		const bobPwKey = await bob.ensurePasswordKey();
 
-		const aliceServerKey = crypto.randomBytes(32);
+		const aliceC2sKey = new Uint8Array(crypto.randomBytes(32));
+		const aliceS2cKey = new Uint8Array(crypto.randomBytes(32));
 		alice.clientId = 'alice_0';
-		alice.serverShared = aliceServerKey;
+		alice.serverC2sKey = aliceC2sKey;
+		alice.serverS2cKey = aliceS2cKey;
+		alice.serverSendSeq = 0;
+		alice.serverLastRecvSeq = 0;
 		alice.connection = { readyState: 1, send: vi.fn(), close: vi.fn() };
 
 		const { initSession: aliceSession, respSession: bobSession } = establishPqSessionPair(
@@ -558,7 +589,10 @@ describe('NodeCrypt password mismatch detection and drop deduplication', () => {
 				recipientId: 'alice_0'
 			}
 		);
-		const serverFrame1 = alice.encryptServerMessage({ a: 'c', c: 'bob_1', p: bobPayload1 }, aliceServerKey);
+		const serverFrame1 = encryptRelayMessage(
+			{ a: 'c', c: 'bob_1', p: bobPayload1 },
+			{ key: aliceS2cKey, seq: 1, clientId: 'alice_0', dir: 's2c' }
+		);
 
 		await alice.onMessage({ data: serverFrame1 });
 		expect(onDecryptFailed).toHaveBeenCalledTimes(1);
@@ -575,7 +609,10 @@ describe('NodeCrypt password mismatch detection and drop deduplication', () => {
 				recipientId: 'alice_0'
 			}
 		);
-		const serverFrame2 = alice.encryptServerMessage({ a: 'c', c: 'bob_1', p: bobPayload2 }, aliceServerKey);
+		const serverFrame2 = encryptRelayMessage(
+			{ a: 'c', c: 'bob_1', p: bobPayload2 },
+			{ key: aliceS2cKey, seq: 2, clientId: 'alice_0', dir: 's2c' }
+		);
 
 		await alice.onMessage({ data: serverFrame2 });
 		expect(onDecryptFailed).toHaveBeenCalledTimes(1);

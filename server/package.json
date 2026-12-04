@@ -1,13 +1,16 @@
 {
   "name": "nodecrypt-server",
-  "version": "2.0.0",
+  "version": "2.1.0",
+  "type": "module",
   "description": "NodeCrypt Server",
   "main": "server.js",
   "author": "Zoltan Hajdu",
   "license": "ISC",
   "dependencies": {
-    "ws": "^7.3.1",
-    "bufferutil": "^4.0.1",
-    "utf-8-validate": "^5.0.2"
+    "@noble/ciphers": "^2.4.0",
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
+    "@noble/post-quantum": "^0.7.1",
+    "ws": "^8.23.1"
   }
 }

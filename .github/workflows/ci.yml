@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify static contracts
+        run: npm run verify:contract
+
+      - name: Lint client and worker
+        run: npm run lint
+
+      - name: Lint shared module and unit tests
+        run: npx eslint shared tests/unit/crypto.pq.test.js tests/unit/fileTransfer.test.js tests/unit/room.test.js tests/unit/worker.test.js
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build production client
+        run: npm run build
+
+      - name: Verify standalone Node.js relay server (isolated without root node_modules)
+        run: |
+          cd server && npm ci && node --check server.js
+          ISO=$(mktemp -d)
+          trap 'rm -rf "$ISO"' EXIT
+          cp -R "$GITHUB_WORKSPACE/server" "$ISO/server"
+          cp -R "$GITHUB_WORKSPACE/shared" "$ISO/shared"
+          printf '{"type":"module"}\n' > "$ISO/package.json"
+          (cd "$ISO/server" && WS_HOST=127.0.0.1 WS_PORT=0 node --input-type=module -e "
+            import { spawn } from 'node:child_process';
+            const p = spawn(process.execPath, ['server.js'], { stdio: ['ignore', 'pipe', 'pipe'] });
+            let out = '', err = '';
+            p.stdout.on('data', d => { out += d; if (out.includes('server started')) { p.kill('SIGTERM'); } });
+            p.stderr.on('data', d => { err += d; });
+            const t = setTimeout(() => { p.kill('SIGKILL'); console.error('TIMEOUT', out, err); process.exit(1); }, 8000);
+            p.on('exit', () => { clearTimeout(t); if (!out.includes('server started')) { console.error(out, err); process.exit(1); } console.log(out.trim()); });
+          ")

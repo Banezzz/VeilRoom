@@ -1,15 +1,5 @@
-﻿// NodeCrypt core cryptographic client for secure chat (Post-Quantum Hybrid E2EE v2)
-// NodeCrypt 安全聊天的核心加密客户端（后量子混合端到端加密 v2）
+﻿// NodeCrypt core cryptographic client for secure chat (Full Post-Quantum E2EE v2 + Relay PQ v3)
 
-import {
-	sha256
-} from 'js-sha256';
-import {
-	ModeOfOperation
-} from 'aes-js';
-import {
-	Buffer
-} from 'buffer';
 import {
 	CIPHER_SUITE_LABEL,
 	deriveRoomPasswordKey,
@@ -21,31 +11,53 @@ import {
 	decryptPeerMessage,
 	encodePqInit,
 	encodePqResp,
-	parsePqHandshake,
-	zeroBytes
+	parsePqHandshake
 } from './crypto.pq.js';
-
-if (typeof window !== 'undefined') {
-	window.Buffer = Buffer;
-}
+import {
+	sha256Hex,
+	computeRoomShardKey,
+	processServerHello,
+	encryptRelayMessage,
+	decryptRelayMessage,
+	zeroBytes
+} from '../../shared/relay-crypto.js';
 
 // Keep each outbound frame within the Cloudflare Worker WebSocket frame cap (512 KB)
 const MAX_SERVER_FRAME_BYTES = 512 * 1024;
-// Account for AES-CBC + Base64 expansion (4/3) plus IV and padding overhead
+// Account for AES-256-GCM tag + Base64 expansion (4/3) plus r3 header and IV overhead
 const MAX_BATCH_PLAIN_BYTES = 380 * 1024;
 
+function buildShardWsUrl(baseAddress, channelHash) {
+	const shard = computeRoomShardKey(channelHash);
+	const str = String(baseAddress || '');
+	try {
+		const parsed = new URL(str);
+		parsed.searchParams.set('r', shard);
+		return parsed.toString();
+	} catch {
+		try {
+			const rel = new URL(str, 'https://placeholder.invalid');
+			rel.searchParams.set('r', shard);
+			return `${rel.pathname}${rel.search}${rel.hash}`;
+		} catch {
+			const hashIdx = str.indexOf('#');
+			const withoutHash = hashIdx === -1 ? str : str.slice(0, hashIdx);
+			const hashSuffix = hashIdx === -1 ? '' : str.slice(hashIdx);
+			const sep = withoutHash.includes('?') ? '&' : '?';
+			return `${withoutHash}${sep}r=${shard}${hashSuffix}`;
+		}
+	}
+}
+
 // Main NodeCrypt class for secure communication
-// 用于安全通信的 NodeCrypt 主类
 class NodeCrypt {
-	// Initialize NodeCrypt instance
-	// 初始化 NodeCrypt 实例
 	constructor(config = {}, callbacks = {}) {
 		this.config = {
-			rsaPublic: config.rsaPublic || '',
+			serverSigPub: config.serverSigPub || '',
 			wsAddress: config.wsAddress || '',
 			reconnectDelay: config.reconnectDelay || 3000,
 			pingInterval: config.pingInterval || 20000,
-			debug: config.debug || false,
+			debug: config.debug || false
 		};
 		// Exponential backoff reconnection settings
 		this.reconnectAttempts = 0;
@@ -59,11 +71,13 @@ class NodeCrypt {
 			onClientList: callbacks.onClientList || null,
 			onClientMessage: callbacks.onClientMessage || null,
 			onReconnectFailed: callbacks.onReconnectFailed || null,
-			onClientDecryptFailed: callbacks.onClientDecryptFailed || null,
+			onClientDecryptFailed: callbacks.onClientDecryptFailed || null
 		};
 		this.SERVER_KEY_STORAGE = 'nodecrypt_server_key';
-		this.serverKeys = null;
-		this.serverShared = null;
+		this.serverC2sKey = null;
+		this.serverS2cKey = null;
+		this.serverSendSeq = 0;
+		this.serverLastRecvSeq = 0;
 		this.clientId = null;
 		this.passwordKey = null;
 		this.passwordKeyPromise = null;
@@ -97,6 +111,51 @@ class NodeCrypt {
 		this.getPeerSafetyNumber = this.getPeerSafetyNumber.bind(this);
 		this.encryptServerMessage = this.encryptServerMessage.bind(this);
 		this.decryptServerMessage = this.decryptServerMessage.bind(this);
+	}
+
+	_hasServerSession() {
+		return Boolean(
+			this.serverC2sKey instanceof Uint8Array &&
+				this.serverS2cKey instanceof Uint8Array &&
+				this.isString(this.clientId)
+		);
+	}
+
+	_wipeServerKeys() {
+		zeroBytes(this.serverC2sKey, this.serverS2cKey);
+		this.serverC2sKey = null;
+		this.serverS2cKey = null;
+		this.serverSendSeq = 0;
+		this.serverLastRecvSeq = 0;
+	}
+
+	_isStaleSocket(socket, event) {
+		const source = socket || (event && (event.currentTarget || event.target)) || null;
+		return Boolean(source && this.connection !== source);
+	}
+
+	_detachAndCloseSocket(socket) {
+		if (!socket) {
+			return;
+		}
+		socket.onopen = null;
+		socket.onmessage = null;
+		socket.onerror = null;
+		socket.onclose = null;
+		try {
+			if (typeof socket.removeAllListeners === 'function') {
+				socket.removeAllListeners();
+			}
+		} catch (error) {
+			this.logEvent('_detachAndCloseSocket', error, 'error');
+		}
+		try {
+			if (typeof socket.close === 'function' && socket.readyState !== WebSocket.CLOSED) {
+				socket.close();
+			}
+		} catch (error) {
+			this.logEvent('_detachAndCloseSocket', error, 'error');
+		}
 	}
 
 	// Zero ephemeral and session keys held for a single peer
@@ -154,11 +213,10 @@ class NodeCrypt {
 	}
 
 	// Set user credentials (username, channel, password)
-	// 设置用户凭证（用户名、频道、密码）
 	setCredentials(username, channel, password) {
 		this.logEvent('setCredentials');
 		try {
-			const channelHash = sha256(channel);
+			const channelHash = sha256Hex(channel);
 			if (this.passwordKey instanceof Uint8Array) {
 				zeroBytes(this.passwordKey);
 			}
@@ -185,27 +243,31 @@ class NodeCrypt {
 		return true;
 	}
 
-	// Connect to the server
-	// 连接到服务器
+	// Connect to the relay server with per-room double-hashed shard query parameter
 	connect() {
 		if (!this.credentials) {
 			return false;
 		}
-		this.logEvent('connect', this.config.wsAddress);
+		const previousSocket = this.connection;
+		this.connection = null;
+		this._detachAndCloseSocket(previousSocket);
+
+		const targetUrl = buildShardWsUrl(this.config.wsAddress, this.credentials.channel);
+		this.logEvent('connect', targetUrl);
 		this.stopReconnect();
 		this.stopPing();
-		this.serverKeys = null;
-		this.serverShared = null;
+		this._wipeServerKeys();
 		this.clientId = null;
 		this.closeNotified = false;
 		this._messageQueue = Promise.resolve();
 		this._wipeAllPeers();
 		try {
-			this.connection = new WebSocket(this.config.wsAddress);
-			this.connection.onopen = this.onOpen;
-			this.connection.onmessage = this.onMessage;
-			this.connection.onerror = this.onError;
-			this.connection.onclose = this.onClose;
+			const socket = new WebSocket(targetUrl);
+			this.connection = socket;
+			socket.onopen = (event) => this.onOpen(event, socket);
+			socket.onmessage = (event) => this.onMessage(event, socket);
+			socket.onerror = (event) => this.onError(event, socket);
+			socket.onclose = (event) => this.onClose(event, socket);
 		} catch (error) {
 			this.logEvent('connect', error, 'error');
 			return false;
@@ -214,7 +276,6 @@ class NodeCrypt {
 	}
 
 	// Clean up and disconnect
-	// 清理并断开连接
 	destruct() {
 		this.logEvent('destruct');
 		this.stopReconnect();
@@ -222,11 +283,11 @@ class NodeCrypt {
 		this.reconnect = null;
 		this.ping = null;
 		this.config = {
-			rsaPublic: '',
+			serverSigPub: '',
 			wsAddress: '',
 			reconnectDelay: 3000,
 			pingInterval: 15000,
-			debug: false,
+			debug: false
 		};
 		this.callbacks.onServerClosed = null;
 		this.callbacks.onServerSecured = null;
@@ -236,11 +297,7 @@ class NodeCrypt {
 		this.callbacks.onReconnectFailed = null;
 		this.callbacks.onClientDecryptFailed = null;
 		this.closeNotified = true;
-		this.serverKeys = null;
-		if (this.serverShared instanceof Uint8Array) {
-			zeroBytes(this.serverShared);
-		}
-		this.serverShared = null;
+		this._wipeServerKeys();
 		this.clientId = null;
 		if (this.passwordKey instanceof Uint8Array) {
 			zeroBytes(this.passwordKey);
@@ -249,65 +306,46 @@ class NodeCrypt {
 		this.passwordKeyPromise = null;
 		this._messageQueue = Promise.resolve();
 		this.credentials = null;
-		if (this.connection) {
-			this.connection.onopen = null;
-			this.connection.onmessage = null;
-			this.connection.onerror = null;
-			this.connection.onclose = null;
-			try {
-				if (typeof this.connection.removeAllListeners === 'function') {
-					this.connection.removeAllListeners();
-				}
-			} catch (error) {
-				this.logEvent('destruct', error, 'error');
-			}
-			try {
-				this.connection.close();
-			} catch (error) {
-				this.logEvent('destruct', error, 'error');
-			}
-		}
+		const previousSocket = this.connection;
 		this.connection = null;
+		this._detachAndCloseSocket(previousSocket);
 		this._wipeAllPeers();
 		return true;
 	}
 
 	// WebSocket open event handler
-	// WebSocket 连接打开事件处理
-	async onOpen() {
+	async onOpen(event, socket = null) {
+		if (this._isStaleSocket(socket, event)) {
+			return;
+		}
+		const activeSocket = socket || this.connection;
 		this.logEvent('onOpen');
-		// Reset reconnect attempts on successful connection
 		this.reconnectAttempts = 0;
 		this.closeNotified = false;
 		this.startPing();
 		try {
-			const [serverKeys, passwordKey] = await Promise.all([
-				crypto.subtle.generateKey({
-					name: 'ECDH',
-					namedCurve: 'P-384'
-				}, false, ['deriveKey', 'deriveBits']),
-				this.ensurePasswordKey()
-			]);
-			if (!this.credentials || !passwordKey || !this.isOpen()) {
+			const passwordKey = await this.ensurePasswordKey();
+			if (
+				!this.credentials ||
+				!passwordKey ||
+				(activeSocket && this.connection !== activeSocket) ||
+				!this.isOpen()
+			) {
 				return;
 			}
-			this.serverKeys = serverKeys;
-			this.serverShared = null;
-			const exportedPublic = await crypto.subtle.exportKey('raw', this.serverKeys.publicKey);
-			if (!this.credentials || !this.isOpen()) {
-				this.serverKeys = null;
-				return;
-			}
-			this.sendMessage(Buffer.from(exportedPublic).toString('hex'));
 		} catch (error) {
 			this.logEvent('onOpen', error, 'error');
 		}
 	}
 
-	// Serialize incoming WebSocket frames so async crypto steps never reorder peer handshakes or counters
-	onMessage(event) {
+	// Serialize incoming WebSocket frames so async crypto steps never reorder handshakes or counters
+	onMessage(event, socket = null) {
+		if (this._isStaleSocket(socket, event)) {
+			return Promise.resolve();
+		}
+		const activeSocket = socket || this.connection;
 		this._messageQueue = this._messageQueue
-			.then(() => this._processMessage(event))
+			.then(() => this._processMessage(event, activeSocket))
 			.catch((error) => {
 				this.logEvent('onMessage', error, 'error');
 			});
@@ -315,8 +353,10 @@ class NodeCrypt {
 	}
 
 	// WebSocket message event handler (serialized)
-	// WebSocket 消息事件处理（串行化）
-	async _processMessage(event) {
+	async _processMessage(event, activeSocket = null) {
+		if (activeSocket && this.connection !== activeSocket) {
+			return;
+		}
 		if (!event || !this.isString(event.data)) {
 			return;
 		}
@@ -325,69 +365,61 @@ class NodeCrypt {
 		}
 		this.logEvent('onMessage', event.data);
 
-		try {
-			const data = JSON.parse(event.data);
-			if (this.isObject(data) && data.type === 'server-key') {
-				await this.handleServerKey(data.key, data.clientId);
+		// 1-RTT Relay PQ v3 handshake: server sends signed server-hello first
+		if (!this._hasServerSession()) {
+			if (!this.credentials) {
 				return;
 			}
-		} catch { /* ignore JSON parse errors */ }
-
-		if (!this.serverShared) {
-			const parts = event.data.split('|');
-			if (!parts[0] || !parts[1]) {
-				return;
-			}
+			let data;
 			try {
-				const verified = await crypto.subtle.verify(
-					{ name: 'RSASSA-PKCS1-v1_5' },
-					await crypto.subtle.importKey(
-						'spki',
-						Buffer.from(this.config.rsaPublic, 'base64'),
-						{ name: 'RSASSA-PKCS1-v1_5', hash: { name: 'SHA-256' } },
-						false,
-						['verify']
-					),
-					Buffer.from(parts[1], 'base64'),
-					Buffer.from(parts[0], 'hex')
-				);
-				if (verified === true) {
-					this.serverShared = Buffer.from(
-						await crypto.subtle.deriveBits(
-							{
-								name: 'ECDH',
-								namedCurve: 'P-384',
-								public: await crypto.subtle.importKey(
-									'raw',
-									Buffer.from(parts[0], 'hex'),
-									{ name: 'ECDH', namedCurve: 'P-384' },
-									true,
-									[]
-								)
-							},
-							this.serverKeys.privateKey,
-							384
-						)
-					).slice(8, 40);
-					this.sendMessage(this.encryptServerMessage({
-						a: 'j',
-						p: this.credentials.channel
-					}, this.serverShared));
-					if (this.callbacks.onServerSecured) {
-						try {
-							this.callbacks.onServerSecured();
-						} catch (error) {
-							this.logEvent('onMessage-server-secured-callback', error, 'error');
-						}
-					}
+				data = JSON.parse(event.data);
+			} catch {
+				return;
+			}
+			const handshake = processServerHello(data);
+			if (!handshake) {
+				this.logEvent('onMessage-server-hello', 'Rejected invalid or tampered server-hello', 'error');
+				return;
+			}
+			if (!this.credentials || (activeSocket && this.connection !== activeSocket) || !this.isOpen()) {
+				zeroBytes(handshake.c2sKey, handshake.s2cKey);
+				return;
+			}
+
+			this.clientId = handshake.clientId;
+			this.serverC2sKey = handshake.c2sKey;
+			this.serverS2cKey = handshake.s2cKey;
+			this.serverSendSeq = 0;
+			this.serverLastRecvSeq = 0;
+			this._persistServerKey(handshake.sigPub);
+
+			const sentHello = this.sendMessage(handshake.clientHelloWire);
+			const sentJoin = sentHello && this._sendServerPayload({
+				a: 'j',
+				p: this.credentials.channel
+			});
+			if (sentJoin && this.callbacks.onServerSecured) {
+				try {
+					this.callbacks.onServerSecured();
+				} catch (error) {
+					this.logEvent('onMessage-server-secured-callback', error, 'error');
 				}
-			} catch (error) {
-				this.logEvent('onMessage', error, 'error');
 			}
 			return;
 		}
 
-		const serverDecrypted = this.decryptServerMessage(event.data, this.serverShared);
+		// Strictly require authenticated r3| AES-256-GCM frames with monotonic sequence numbers
+		const serverResult = decryptRelayMessage(event.data, {
+			key: this.serverS2cKey,
+			lastRecvSeq: this.serverLastRecvSeq,
+			clientId: this.clientId,
+			dir: 's2c'
+		});
+		if (!serverResult) {
+			return;
+		}
+		this.serverLastRecvSeq = serverResult.seq;
+		const serverDecrypted = serverResult.payload;
 		this.logEvent('onMessage-server-decrypted', serverDecrypted);
 		if (!this.isObject(serverDecrypted) || !this.isString(serverDecrypted.a)) {
 			return;
@@ -398,15 +430,36 @@ class NodeCrypt {
 			return;
 		}
 
-		if (serverDecrypted.a === 'c' && this.isString(serverDecrypted.p) && this.isString(serverDecrypted.c)) {
-			await this._handlePeerFrame(serverDecrypted.c, serverDecrypted.p);
+		if (
+			serverDecrypted.a === 'c' &&
+			this.isString(serverDecrypted.p) &&
+			this.isString(serverDecrypted.c)
+		) {
+			await this._handlePeerFrame(serverDecrypted.c, serverDecrypted.p, activeSocket);
 		}
+	}
+
+	// Send a single r3|-encrypted control frame to the relay server with monotonic seq commit
+	_sendServerPayload(messageObj) {
+		if (!this._hasServerSession() || !this.isOpen()) {
+			return false;
+		}
+		const nextSeq = this.serverSendSeq + 1;
+		const frame = this.encryptServerMessage(messageObj, { seq: nextSeq });
+		if (!frame || frame.length > MAX_SERVER_FRAME_BYTES) {
+			return false;
+		}
+		const sent = this.sendMessage(frame);
+		if (sent) {
+			this.serverSendSeq = nextSeq;
+		}
+		return sent;
 	}
 
 	// Process encrypted member list broadcast from relay server
 	_handleMemberList(serverDecrypted) {
 		try {
-			if (this.isString(serverDecrypted.s)) {
+			if (!this.clientId && this.isString(serverDecrypted.s)) {
 				this.clientId = serverDecrypted.s;
 			}
 
@@ -488,7 +541,7 @@ class NodeCrypt {
 	}
 
 	// Process peer-to-peer handshake or AEAD-encrypted application frame
-	async _handlePeerFrame(peerId, rawPayload) {
+	async _handlePeerFrame(peerId, rawPayload, activeSocket = null) {
 		if (!this.isString(peerId) || peerId === this.clientId) {
 			return;
 		}
@@ -506,7 +559,11 @@ class NodeCrypt {
 			}
 
 			const passwordKey = await this.ensurePasswordKey();
-			if (!this.serverShared || !this.credentials) {
+			if (
+				!this._hasServerSession() ||
+				!this.credentials ||
+				(activeSocket && this.connection !== activeSocket)
+			) {
 				return;
 			}
 			peer = this.channel[peerId];
@@ -549,11 +606,11 @@ class NodeCrypt {
 						decryptFailedNotified: false
 					};
 
-					this.sendMessage(this.encryptServerMessage({
+					this._sendServerPayload({
 						a: 'c',
 						p: encodePqResp(resp.x25519Public, resp.mlkemCipherText),
 						c: peerId
-					}, this.serverShared));
+					});
 
 					this._sendPeerPayload(peerId, {
 						a: 'u',
@@ -694,41 +751,45 @@ class NodeCrypt {
 		}
 	}
 
-	// Send an AEAD-encrypted v2 frame to a single established peer with monotonic sequence commit
+	// Send an AEAD-encrypted v2 frame to a single established peer with monotonic seq commit/rollback
 	_sendPeerPayload(peerId, payloadObj) {
 		const peer = this.channel[peerId];
 		if (
 			!peer ||
 			peer.state !== 'established' ||
 			!(peer.sendKey instanceof Uint8Array) ||
-			!this.serverShared ||
-			!this.clientId ||
+			!this._hasServerSession() ||
 			!this.isOpen()
 		) {
 			return false;
 		}
 		try {
-			const nextSeq = peer.sendSeq + 1;
+			const nextPeerSeq = peer.sendSeq + 1;
 			const encryptedClient = encryptPeerMessage(payloadObj, {
 				key: peer.sendKey,
-				seq: nextSeq,
+				seq: nextPeerSeq,
 				senderId: this.clientId,
 				recipientId: peerId
 			});
 			if (!encryptedClient) {
 				return false;
 			}
-			const encryptedServer = this.encryptServerMessage({
-				a: 'c',
-				p: encryptedClient,
-				c: peerId
-			}, this.serverShared);
+			const nextServerSeq = this.serverSendSeq + 1;
+			const encryptedServer = this.encryptServerMessage(
+				{
+					a: 'c',
+					p: encryptedClient,
+					c: peerId
+				},
+				{ seq: nextServerSeq }
+			);
 			if (!encryptedServer || encryptedServer.length > MAX_SERVER_FRAME_BYTES) {
 				return false;
 			}
 			const sent = this.sendMessage(encryptedServer);
 			if (sent) {
-				peer.sendSeq = nextSeq;
+				this.serverSendSeq = nextServerSeq;
+				peer.sendSeq = nextPeerSeq;
 			}
 			return sent;
 		} catch (error) {
@@ -739,7 +800,7 @@ class NodeCrypt {
 
 	// Send batched { a: 'w', p: { peerId: wireStr } } frames respecting the 512 KB cap
 	_sendBatchedChannelEntries(entries) {
-		if (!this.serverShared || !this.isOpen() || entries.length === 0) {
+		if (!this._hasServerSession() || !this.isOpen() || entries.length === 0) {
 			return false;
 		}
 		const batches = [];
@@ -764,19 +825,25 @@ class NodeCrypt {
 		}
 
 		const frames = [];
+		let tentativeServerSeq = this.serverSendSeq;
 		for (const batch of batches) {
-			const frame = this.encryptServerMessage({
-				a: 'w',
-				p: batch
-			}, this.serverShared);
-			if (!this.isOpen() || frame.length === 0 || frame.length > MAX_SERVER_FRAME_BYTES) {
+			tentativeServerSeq += 1;
+			const payload = this.encryptServerMessage(
+				{
+					a: 'w',
+					p: batch
+				},
+				{ seq: tentativeServerSeq }
+			);
+			if (!this.isOpen() || payload.length === 0 || payload.length > MAX_SERVER_FRAME_BYTES) {
 				return false;
 			}
-			frames.push(frame);
+			frames.push({ payload, serverSeq: tentativeServerSeq });
 		}
 
 		for (const frame of frames) {
-			this.connection.send(frame);
+			this.connection.send(frame.payload);
+			this.serverSendSeq = frame.serverSeq;
 		}
 		return true;
 	}
@@ -789,10 +856,10 @@ class NodeCrypt {
 		const peer = this.channel[targetClientId];
 		return Boolean(
 			peer &&
-			peer.state === 'established' &&
-			peer.sendKey instanceof Uint8Array &&
-			peer.recvKey instanceof Uint8Array &&
-			peer.username
+				peer.state === 'established' &&
+				peer.sendKey instanceof Uint8Array &&
+				peer.recvKey instanceof Uint8Array &&
+				peer.username
 		);
 	}
 
@@ -821,7 +888,6 @@ class NodeCrypt {
 	}
 
 	// Unified connection drop handler (deduplicates onError + onClose for the same drop)
-	// 统一处理连接断开（避免同一次断开同时触发 onError 和 onClose 导致重复回调）
 	handleConnectionDrop(source, event) {
 		if (this.closeNotified) {
 			return;
@@ -848,41 +914,60 @@ class NodeCrypt {
 	}
 
 	// WebSocket error event handler
-	// WebSocket 错误事件处理
-	async onError(event) {
+	async onError(event, socket = null) {
+		if (this._isStaleSocket(socket, event)) {
+			return;
+		}
 		this.handleConnectionDrop('onError', event);
 	}
 
 	// WebSocket close event handler
-	// WebSocket 关闭事件处理
-	async onClose(event) {
+	async onClose(event, socket = null) {
+		if (this._isStaleSocket(socket, event)) {
+			return;
+		}
 		this.handleConnectionDrop('onClose', event);
 	}
 
-	// Log events for debugging
-	// 记录事件日志用于调试
 	logEvent(source, message, level) {
 		if (this.config.debug) {
-			const date = new Date(),
-				dateString = date.getFullYear() + '-' + ('0' + (date.getMonth() + 1)).slice(-2) + '-' + ('0' + date.getDate()).slice(-2) + ' ' + ('0' + date.getHours()).slice(-2) + ':' + ('0' + date.getMinutes()).slice(-2) + ':' + ('0' + date.getSeconds()).slice(-2);
-			console.log('[' + dateString + ']', (level ? level.toUpperCase() : 'INFO'), source + (message ? ':' : ''), (message ? message : ''));
+			const date = new Date();
+			const dateString =
+				date.getFullYear() +
+				'-' +
+				('0' + (date.getMonth() + 1)).slice(-2) +
+				'-' +
+				('0' + date.getDate()).slice(-2) +
+				' ' +
+				('0' + date.getHours()).slice(-2) +
+				':' +
+				('0' + date.getMinutes()).slice(-2) +
+				':' +
+				('0' + date.getSeconds()).slice(-2);
+			console.log(
+				'[' + dateString + ']',
+				level ? level.toUpperCase() : 'INFO',
+				source + (message ? ':' : ''),
+				message ? message : ''
+			);
 		}
 	}
 
-	// Check if connection is open
-	// 检查连接是否已打开
 	isOpen() {
-		return (this.connection && this.connection.readyState && this.connection.readyState === WebSocket.OPEN ? true : false);
+		return Boolean(
+			this.connection && this.connection.readyState && this.connection.readyState === WebSocket.OPEN
+		);
 	}
 
-	// Check if connection is closed
-	// 检查连接是否已关闭
 	isClosed() {
-		return (!this.connection || !this.connection.readyState || this.connection.readyState === WebSocket.CLOSED ? true : false);
+		return Boolean(
+			!this.connection ||
+			typeof this.connection.readyState !== 'number' ||
+			this.connection.readyState === WebSocket.CLOSED
+		);
 	}
 
 	// Start reconnect timer with exponential backoff
-	// 启动带指数退避的重连定时器
 	startReconnect() {
 		if (this.reconnectAttempts >= this.maxReconnectAttempts) {
 			this.logEvent('startReconnect', 'Max reconnect attempts reached');
@@ -900,7 +985,10 @@ class NodeCrypt {
 			this.baseReconnectDelay * Math.pow(2, this.reconnectAttempts),
 			this.maxReconnectDelay
 		);
-		this.logEvent('startReconnect', `Attempt ${this.reconnectAttempts + 1}/${this.maxReconnectAttempts}, delay: ${delay}ms`);
+		this.logEvent(
+			'startReconnect',
+			`Attempt ${this.reconnectAttempts + 1}/${this.maxReconnectAttempts}, delay: ${delay}ms`
+		);
 		this.reconnect = setTimeout(() => {
 			this.reconnect = null;
 			this.reconnectAttempts++;
@@ -908,8 +996,6 @@ class NodeCrypt {
 		}, delay);
 	}
 
-	// Stop reconnect timer
-	// 停止重连定时器
 	stopReconnect() {
 		if (this.reconnect) {
 			this.logEvent('stopReconnect');
@@ -918,8 +1004,6 @@ class NodeCrypt {
 		}
 	}
 
-	// Start ping timer
-	// 启动心跳定时器
 	startPing() {
 		this.stopPing();
 		this.logEvent('startPing');
@@ -928,8 +1012,6 @@ class NodeCrypt {
 		}, this.config.pingInterval);
 	}
 
-	// Stop ping timer
-	// 停止心跳定时器
 	stopPing() {
 		if (this.ping) {
 			this.logEvent('stopPing');
@@ -938,8 +1020,6 @@ class NodeCrypt {
 		}
 	}
 
-	// Disconnect from server
-	// 从服务器断开连接
 	disconnect() {
 		this.stopReconnect();
 		this.stopPing();
@@ -953,8 +1033,6 @@ class NodeCrypt {
 		}
 	}
 
-	// Send a message to the server
-	// 向服务器发送消息
 	sendMessage(message) {
 		try {
 			if (this.isOpen()) {
@@ -967,10 +1045,9 @@ class NodeCrypt {
 		return false;
 	}
 
-	// Send a message to all secured peers in the channel
-	// 向频道内所有已完成安全握手的成员发送消息
+	// Send a message to all secured peers in the channel with atomic pre-flight seq validation
 	sendChannelMessage(type, data) {
-		if (!this.serverShared || !this.clientId || !this.isOpen()) {
+		if (!this._hasServerSession() || !this.isOpen()) {
 			return false;
 		}
 		try {
@@ -1027,20 +1104,26 @@ class NodeCrypt {
 			}
 
 			const frames = [];
+			let tentativeServerSeq = this.serverSendSeq;
 			for (const batch of batches) {
-				const payload = this.encryptServerMessage({
-					a: 'w',
-					p: batch.map
-				}, this.serverShared);
+				tentativeServerSeq += 1;
+				const payload = this.encryptServerMessage(
+					{
+						a: 'w',
+						p: batch.map
+					},
+					{ seq: tentativeServerSeq }
+				);
 				if (!this.isOpen() || payload.length === 0 || payload.length > MAX_SERVER_FRAME_BYTES) {
 					return false;
 				}
-				frames.push({ payload, peers: batch.peers });
+				frames.push({ payload, serverSeq: tentativeServerSeq, peers: batch.peers });
 			}
 
-			// Commit sendSeq only when each pre-validated frame is actually sent
+			// Commit both serverSendSeq and peer sendSeq only as each validated frame is sent
 			for (const frame of frames) {
 				this.connection.send(frame.payload);
+				this.serverSendSeq = frame.serverSeq;
 				for (const item of frame.peers) {
 					item.peer.sendSeq = item.nextSeq;
 				}
@@ -1052,71 +1135,57 @@ class NodeCrypt {
 		return false;
 	}
 
-	// Encrypt a message for the server (relay signaling layer, AES-256-CBC compatible with worker/utils.js)
-	// 加密发送给服务器的消息
-	encryptServerMessage(message, key) {
-		let encrypted = '';
+	// Encrypt a message for the relay server (PQ v3 AES-256-GCM r3| framing)
+	encryptServerMessage(message, opts = {}) {
 		try {
-			message = Buffer.from(JSON.stringify(message), 'utf8');
-			if ((message.length % 16) !== 0) {
-				message = Buffer.from([...message, ...Buffer.alloc(16 - (message.length % 16))]);
-			}
-			const iv = Buffer.from(crypto.getRandomValues(new Uint8Array(16)));
-			const cipher = new ModeOfOperation.cbc(key, iv);
-			encrypted = iv.toString('base64') + '|' + Buffer.from(cipher.encrypt(message)).toString('base64');
+			const key = opts.key || this.serverC2sKey;
+			const seq = opts.seq !== undefined ? opts.seq : this.serverSendSeq + 1;
+			const clientId = opts.clientId || this.clientId;
+			const dir = opts.dir || 'c2s';
+			return encryptRelayMessage(message, { key, seq, clientId, dir });
 		} catch (error) {
 			this.logEvent('encryptServerMessage', error, 'error');
+			return '';
 		}
-		return encrypted;
 	}
 
-	// Decrypt a message from the server (relay signaling layer, AES-256-CBC compatible with worker/utils.js)
-	// 解密来自服务器的消息
-	decryptServerMessage(message, key) {
-		let decrypted = {};
+	// Decrypt a message from the relay server (PQ v3 AES-256-GCM r3| framing, no CBC fallback)
+	decryptServerMessage(message, opts = {}) {
 		try {
-			const parts = message.split('|');
-			const decipher = new ModeOfOperation.cbc(key, Buffer.from(parts[0], 'base64'));
-			decrypted = JSON.parse(Buffer.from(decipher.decrypt(Buffer.from(parts[1], 'base64'))).toString('utf8').replace(/\0+$/, ''));
+			const key = opts.key || this.serverS2cKey;
+			const lastRecvSeq = opts.lastRecvSeq !== undefined ? opts.lastRecvSeq : this.serverLastRecvSeq;
+			const clientId = opts.clientId || this.clientId;
+			const dir = opts.dir || 's2c';
+			return decryptRelayMessage(message, { key, lastRecvSeq, clientId, dir });
 		} catch (error) {
 			this.logEvent('decryptServerMessage', error, 'error');
+			return null;
 		}
-		return decrypted;
 	}
 
-	// Check if value is a string
-	// 检查值是否为字符串
 	isString(value) {
-		return (value && Object.prototype.toString.call(value) === '[object String]' ? true : false);
+		return Boolean(value && Object.prototype.toString.call(value) === '[object String]');
 	}
 
-	// Check if value is an array
-	// 检查值是否为数组
 	isArray(value) {
-		return (value && Object.prototype.toString.call(value) === '[object Array]' ? true : false);
+		return Boolean(value && Object.prototype.toString.call(value) === '[object Array]');
 	}
 
-	// Check if value is an object
-	// 检查值是否为对象
 	isObject(value) {
-		return (value && Object.prototype.toString.call(value) === '[object Object]' ? true : false);
+		return Boolean(value && Object.prototype.toString.call(value) === '[object Object]');
 	}
 
-	// Handle server public key (and optional relay-assigned clientId)
-	// 处理服务器公钥及中继分配的 clientId
-	async handleServerKey(serverKey, clientId = null) {
-		this.logEvent('handleServerKey', 'Received server key');
+	_persistServerKey(serverSigPub) {
+		this.logEvent('persistServerKey', 'Stored server ML-DSA-65 public key');
 		if (typeof localStorage !== 'undefined') {
 			try {
 				localStorage.removeItem(this.SERVER_KEY_STORAGE);
-				localStorage.setItem(this.SERVER_KEY_STORAGE, serverKey);
-			} catch { /* ignore storage errors */ }
+				localStorage.setItem(this.SERVER_KEY_STORAGE, serverSigPub);
+			} catch {
+				/* ignore storage errors */
+			}
 		}
-		this.config.rsaPublic = serverKey;
-		if (this.isString(clientId)) {
-			this.clientId = clientId;
-		}
-		return true;
+		this.config.serverSigPub = serverSigPub;
 	}
 }
 
@@ -1124,4 +1193,4 @@ if (typeof window !== 'undefined') {
 	window.NodeCrypt = NodeCrypt;
 }
 
-export { NodeCrypt, MAX_SERVER_FRAME_BYTES, CIPHER_SUITE_LABEL };
+export { NodeCrypt, MAX_SERVER_FRAME_BYTES, CIPHER_SUITE_LABEL, buildShardWsUrl };

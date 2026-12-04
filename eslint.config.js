@@ -2,7 +2,36 @@ import security from 'eslint-plugin-security';
 
 export default [
 	{
-		ignores: ['dist/**', 'node_modules/**', 'coverage/**']
+		ignores: ['dist/**', 'node_modules/**', 'coverage/**', 'server/node_modules/**']
+	},
+	{
+		files: ['shared/**/*.js'],
+		languageOptions: {
+			ecmaVersion: 'latest',
+			sourceType: 'module',
+			globals: {
+				crypto: 'readonly',
+				btoa: 'readonly',
+				atob: 'readonly',
+				BigInt: 'readonly',
+				Uint8Array: 'readonly',
+				DataView: 'readonly',
+				TextEncoder: 'readonly',
+				TextDecoder: 'readonly'
+			}
+		},
+		plugins: {
+			security
+		},
+		rules: {
+			'no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+			'eqeqeq': ['error', 'always'],
+			'no-eval': 'error',
+			'no-implied-eval': 'error',
+			'security/detect-object-injection': 'warn',
+			'security/detect-non-literal-regexp': 'warn',
+			'security/detect-unsafe-regex': 'warn'
+		}
 	},
 	{
 		files: ['client/js/**/*.js'],
@@ -62,9 +91,18 @@ export default [
 				crypto: 'readonly',
 				Response: 'readonly',
 				WebSocket: 'readonly',
+				WebSocketPair: 'readonly',
+				WebSocketRequestResponsePair: 'readonly',
 				URL: 'readonly',
 				Map: 'readonly',
+				WeakMap: 'readonly',
 				Set: 'readonly',
+				Uint8Array: 'readonly',
+				BigInt: 'readonly',
+				TextEncoder: 'readonly',
+				TextDecoder: 'readonly',
+				btoa: 'readonly',
+				atob: 'readonly',
 				setTimeout: 'readonly',
 				setInterval: 'readonly',
 				clearTimeout: 'readonly',

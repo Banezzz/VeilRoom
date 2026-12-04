@@ -1,60 +1,53 @@
-# Use a Node.js 18 Alpine base image for the backend builder
-# 使用 Node.js 18 Alpine 基础镜像作为后端构建器
-FROM node:18-alpine AS backend-builder
+# Use a Node.js 22 Alpine base image for the backend builder
+FROM node:22-alpine AS backend-builder
 
 WORKDIR /app
 
-# Copy package.json first to leverage Docker's caching
-# 首先复制 package.json 以利用 Docker 的缓存
-COPY server/package.json ./server/
-# Install production dependencies
-# 安装生产依赖
-RUN cd server && npm install --production --no-package-lock --no-audit
+# Copy server manifest and lockfile first to leverage Docker layer caching
+COPY server/package.json server/package-lock.json ./server/
+# Install production dependencies reproducibly
+RUN cd server && npm ci --omit=dev --no-audit
 
-# Copy only the server.js file
-# 仅复制 server.js 文件
+# Copy the server entrypoint and shared PQ crypto module
 COPY server/server.js ./server/
+COPY shared/ ./shared/
 
 # Frontend build stage
-# 前端构建阶段
-FROM node:18-alpine AS frontend-builder
+FROM node:22-alpine AS frontend-builder
 
 WORKDIR /app
 
-# Copy frontend dependencies and configuration files
-# 复制前端依赖和配置文件
-COPY package.json package-lock.json* ./
-# Install dependencies
-# 安装依赖
-RUN npm ci --no-audit || npm install --no-audit
+# Copy frontend dependencies and lockfile
+COPY package.json package-lock.json ./
+# Install dependencies reproducibly
+RUN npm ci --no-audit
 
-# Copy source code and configuration files
-# 复制源代码和配置文件
+# Copy source code, shared PQ crypto module, and configuration files
 COPY vite.config.js ./
+COPY shared/ ./shared/
 COPY client/ ./client/
 
 # Build the frontend
-# 构建前端
 RUN npm run build:docker
 
-# Second stage: Minimal image
-# 第二阶段：极小镜像
-FROM alpine:3.16
+# Final stage: minimal runtime image (Alpine 3.21 ships Node.js 22)
+FROM alpine:3.21
 
 # Install minimal Node.js and Nginx
-# 安装最小化版本的 Node.js 和 Nginx
 RUN apk add --no-cache nodejs nginx && \
-    mkdir -p /app/server /app/client /run/nginx && \
-    # Clean up apk cache
-    # 清理 apk 缓存
+    mkdir -p /app/server /app/shared /app/client /run/nginx && \
     rm -rf /var/cache/apk/*
 
-# Copy server files and static files
-# 复制服务器文件和静态文件
+# Copy server dependencies, package manifest ("type": "module"), source, and shared module
 COPY --from=backend-builder /app/server/node_modules /app/server/node_modules
+COPY --from=backend-builder /app/server/package.json /app/server/package.json
 COPY --from=backend-builder /app/server/*.js /app/server/
+COPY --from=backend-builder /app/shared/ /app/shared/
+# Symlink /app/node_modules -> /app/server/node_modules so /app/shared/relay-crypto.js resolves @noble/*
+# and provide root ESM scope so Node loads /app/shared/*.js cleanly without type warnings
+RUN ln -s /app/server/node_modules /app/node_modules && \
+    printf '{"type":"module"}\n' > /app/package.json
 # Copy built frontend files from the frontend build stage
-# 从前端构建阶段复制构建好的文件，而不是复制 dist 目录
 COPY --from=frontend-builder /app/dist/ /app/client/
 
 # Optimized Nginx configuration

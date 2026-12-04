@@ -2,11 +2,12 @@
 /**
  * Static contract gates for NodeCrypt Cloudflare Worker & Client invariants.
  *
- * Enforces four recurring-regression invariants derived from PR #3 / PR #4 / PQ E2EE v2:
+ * Enforces five recurring-regression invariants derived from PR #3 / PR #4 / PQ E2EE v2 / v2.1:
  *   Gate A: Workerd entrypoint export safety (worker/index.js named exports)
  *   Gate B: CSP worker-src blob: compatibility with fflate async workers
  *   Gate C: Client file volume chunk budget vs Worker WebSocket frame cap
- *   Gate D: Post-Quantum Hybrid E2EE enforcement & deprecated crypto ban
+ *   Gate D: Full-Stack Post-Quantum enforcement & deprecated crypto ban
+ *   Gate E: Durable Object Hibernation & per-room sharding contract
  */
 
 import fs from 'node:fs';
@@ -219,7 +220,7 @@ function parseCspDirectives(cspHeader) {
 	return directives;
 }
 
-const BANNED_CRYPTO_PACKAGES = ['elliptic', 'js-chacha20'];
+const BANNED_CRYPTO_PACKAGES = ['elliptic', 'js-chacha20', 'aes-js', 'js-sha256'];
 const REQUIRED_PQ_PACKAGES = [
 	'@noble/post-quantum',
 	'@noble/curves',
@@ -232,14 +233,25 @@ const REQUIRED_CRYPTO_PQ_IMPORTS = [
 	{ symbol: 'gcm', module: '@noble/ciphers/aes.js' },
 	{ symbol: 'hkdf', module: '@noble/hashes/hkdf.js' }
 ];
+const REQUIRED_RELAY_CRYPTO_IMPORTS = [
+	{ symbol: 'ml_dsa65', module: '@noble/post-quantum/ml-dsa.js' },
+	{ symbol: 'ml_kem768', module: '@noble/post-quantum/ml-kem.js' },
+	{ symbol: 'x25519', module: '@noble/curves/ed25519.js' },
+	{ symbol: 'gcm', module: '@noble/ciphers/aes.js' },
+	{ symbol: 'hkdf', module: '@noble/hashes/hkdf.js' },
+	{ symbol: 'sha256', module: '@noble/hashes/sha2.js' }
+];
+const REQUIRED_HIBERNATION_HANDLERS = ['webSocketMessage', 'webSocketClose', 'webSocketError'];
+const REQUIRED_HIBERNATION_CALLS = ['acceptWebSocket', 'serializeAttachment'];
 
 function escapeRegExp(str) {
 	return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function findBannedCryptoImports(clientJsDir, rootDir) {
+function findBannedCryptoImports(dirs, rootDir) {
 	const matches = [];
-	const files = collectJsFiles(clientJsDir);
+	const dirList = Array.isArray(dirs) ? dirs : [dirs];
+	const files = dirList.flatMap((dir) => collectJsFiles(dir));
 	const pkgPattern = BANNED_CRYPTO_PACKAGES.map(escapeRegExp).join('|');
 	const patterns = [
 		new RegExp(`\\b(?:import|export)\\b[^;'"\`]*\\bfrom\\s*['"](${pkgPattern})(?:\\/[^'"]*)?['"]`, 'g'),
@@ -301,19 +313,141 @@ function hasModuleSymbolImport(strippedSource, moduleSpecifier, symbol) {
 	return false;
 }
 
-function hasCryptoPqImport(strippedSource) {
+function hasModuleImport(strippedSource, moduleSpecifier) {
+	const escaped = escapeRegExp(moduleSpecifier);
 	return (
-		/\bimport\b[^;'"`]*\bfrom\s*['"]\.\/crypto\.pq\.js['"]/.test(strippedSource) ||
-		/\bimport\s*\(\s*['"]\.\/crypto\.pq\.js['"]\s*\)/.test(strippedSource)
+		new RegExp(`\\bimport\\b[^;'"\`]*\\bfrom\\s*['"]${escaped}['"]`).test(strippedSource) ||
+		new RegExp(`\\bimport\\s*\\(\\s*['"]${escaped}['"]\\s*\\)`).test(strippedSource)
 	);
+}
+
+/**
+ * Replace string and template literal text with empty quotes while preserving
+ * template `${...}` expressions so brace counting and call scans ignore strings.
+ */
+function maskJsStringLiterals(strippedSource) {
+	let out = '';
+	let i = 0;
+	const len = strippedSource.length;
+	const templateBraceStack = [];
+
+	while (i < len) {
+		const ch = strippedSource[i];
+
+		if (ch === "'" || ch === '"') {
+			const quote = ch;
+			out += quote;
+			i++;
+			while (i < len) {
+				const c = strippedSource[i];
+				if (c === '\\' && i + 1 < len) {
+					i += 2;
+					continue;
+				}
+				if (c === '\n') {
+					// Prevent an unmatched quote inside a regex literal from swallowing lines
+					out += '\n';
+					i++;
+					break;
+				}
+				i++;
+				if (c === quote) break;
+			}
+			out += quote;
+			continue;
+		}
+
+		if (ch === '`') {
+			out += '`';
+			i++;
+			while (i < len) {
+				const c = strippedSource[i];
+				if (c === '\\' && i + 1 < len) {
+					i += 2;
+					continue;
+				}
+				if (c === '$' && strippedSource[i + 1] === '{') {
+					out += '${';
+					templateBraceStack.push(0);
+					i += 2;
+					break;
+				}
+				i++;
+				if (c === '`') {
+					out += '`';
+					break;
+				}
+			}
+			continue;
+		}
+
+		if (templateBraceStack.length > 0) {
+			if (ch === '{') {
+				templateBraceStack[templateBraceStack.length - 1]++;
+			} else if (ch === '}') {
+				if (templateBraceStack[templateBraceStack.length - 1] === 0) {
+					templateBraceStack.pop();
+					out += '}';
+					i++;
+					while (i < len) {
+						const c = strippedSource[i];
+						if (c === '\\' && i + 1 < len) {
+							i += 2;
+							continue;
+						}
+						if (c === '$' && strippedSource[i + 1] === '{') {
+							out += '${';
+							templateBraceStack.push(0);
+							i += 2;
+							break;
+						}
+						i++;
+						if (c === '`') {
+							out += '`';
+							break;
+						}
+					}
+					continue;
+				}
+				templateBraceStack[templateBraceStack.length - 1]--;
+			}
+		}
+
+		out += ch;
+		i++;
+	}
+
+	return out;
+}
+
+function extractClassBody(maskedSource, className) {
+	const classRe = new RegExp(`\\bclass\\s+${escapeRegExp(className)}(?:\\s+extends\\s+[^{]+)?\\{`);
+	const match = classRe.exec(maskedSource);
+	if (!match) return null;
+	const bodyStart = match.index + match[0].length;
+	let depth = 1;
+	let i = bodyStart;
+	while (i < maskedSource.length && depth > 0) {
+		if (maskedSource[i] === '{') depth++;
+		else if (maskedSource[i] === '}') depth--;
+		i++;
+	}
+	if (depth !== 0) return null;
+	return maskedSource.slice(bodyStart, i - 1);
+}
+
+function hasMethodCall(maskedSource, methodName) {
+	return new RegExp(`(?:\\?\\.|\\.)\\s*${escapeRegExp(methodName)}\\s*\\(`).test(maskedSource);
 }
 
 async function runGates(rootDir) {
 	const failures = [];
 	const passes = [];
 
-	const workerIndexPath = path.join(rootDir, 'worker', 'index.js');
-	const workerUtilsPath = path.join(rootDir, 'worker', 'utils.js');
+	const workerDir = path.join(rootDir, 'worker');
+	const sharedDir = path.join(rootDir, 'shared');
+	const workerIndexPath = path.join(workerDir, 'index.js');
+	const workerUtilsPath = path.join(workerDir, 'utils.js');
 	const clientFileUtilPath = path.join(rootDir, 'client', 'js', 'util.file.js');
 	const clientJsDir = path.join(rootDir, 'client', 'js');
 
@@ -538,12 +672,13 @@ async function runGates(rootDir) {
 	}
 
 	// =========================================================================
-	// Gate D: Post-Quantum Hybrid E2EE enforcement & deprecated crypto ban
+	// Gate D: Full-Stack Post-Quantum enforcement & deprecated crypto ban
 	// =========================================================================
 	try {
 		const gateDErrors = [];
 		const pkgJsonPath = path.join(rootDir, 'package.json');
 		const cryptoPqPath = path.join(clientJsDir, 'crypto.pq.js');
+		const relayCryptoPath = path.join(sharedDir, 'relay-crypto.js');
 		const nodeCryptPath = path.join(clientJsDir, 'NodeCrypt.js');
 
 		// 1. package.json dependency enforcement
@@ -571,7 +706,7 @@ async function runGates(rootDir) {
 						if (Object.prototype.hasOwnProperty.call(depsObj, banned)) {
 							gateDErrors.push(
 								`package.json lists deprecated crypto dependency "${banned}" in ${section}. ` +
-									`Fix: remove "${banned}" from package.json and use audited @noble/* primitives in client/js/crypto.pq.js.`
+									`Fix: remove "${banned}" from package.json and use audited @noble/* primitives in client/js/crypto.pq.js and shared/relay-crypto.js.`
 							);
 						}
 					}
@@ -592,12 +727,12 @@ async function runGates(rootDir) {
 			}
 		}
 
-		// 2. Ban deprecated 'elliptic' and 'js-chacha20' imports across client/js/
-		const bannedImports = findBannedCryptoImports(clientJsDir, rootDir);
+		// 2. Ban deprecated crypto imports across client/js/, worker/, and shared/
+		const bannedImports = findBannedCryptoImports([clientJsDir, workerDir, sharedDir], rootDir);
 		for (const hit of bannedImports) {
 			gateDErrors.push(
 				`${hit.file} imports deprecated crypto package(s): [${hit.packages.join(', ')}]. ` +
-					`Fix: remove legacy imports from ${hit.file} and route all peer-to-peer E2EE through client/js/crypto.pq.js (@noble/*).`
+					`Fix: remove legacy imports from ${hit.file} and route peer E2EE through client/js/crypto.pq.js and relay signaling through shared/relay-crypto.js (@noble/*).`
 			);
 		}
 
@@ -619,35 +754,202 @@ async function runGates(rootDir) {
 			}
 		}
 
-		// 4. Require client/js/NodeCrypt.js to import ./crypto.pq.js
+		// 4. Require shared/relay-crypto.js with ml_dsa65, ml_kem768, x25519, gcm, hkdf, sha256 imports
+		if (!fs.existsSync(relayCryptoPath)) {
+			gateDErrors.push(
+				`Missing shared/relay-crypto.js. Full-stack PQ relay signaling (v3) requires a shared audited @noble/* crypto module. ` +
+					`Fix: add shared/relay-crypto.js importing ml_dsa65 ('@noble/post-quantum/ml-dsa.js'), ml_kem768 ('@noble/post-quantum/ml-kem.js'), x25519 ('@noble/curves/ed25519.js'), gcm ('@noble/ciphers/aes.js'), hkdf ('@noble/hashes/hkdf.js'), and sha256 ('@noble/hashes/sha2.js').`
+			);
+		} else {
+			const relayCryptoStripped = stripJsComments(fs.readFileSync(relayCryptoPath, 'utf8'));
+			for (const req of REQUIRED_RELAY_CRYPTO_IMPORTS) {
+				if (!hasModuleSymbolImport(relayCryptoStripped, req.module, req.symbol)) {
+					gateDErrors.push(
+						`shared/relay-crypto.js must import "${req.symbol}" from "${req.module}". ` +
+							`Fix: add "import { ${req.symbol} } from '${req.module}';" in shared/relay-crypto.js.`
+					);
+				}
+			}
+		}
+
+		// 5. Require client/js/NodeCrypt.js to import ./crypto.pq.js and ../../shared/relay-crypto.js
 		if (!fs.existsSync(nodeCryptPath)) {
 			gateDErrors.push(
-				`Missing client/js/NodeCrypt.js. Fix: restore client/js/NodeCrypt.js and wire peer-to-peer E2EE to './crypto.pq.js'.`
+				`Missing client/js/NodeCrypt.js. Fix: restore client/js/NodeCrypt.js and wire E2EE to './crypto.pq.js' and relay signaling to '../../shared/relay-crypto.js'.`
 			);
 		} else {
 			const nodeCryptStripped = stripJsComments(fs.readFileSync(nodeCryptPath, 'utf8'));
-			if (!hasCryptoPqImport(nodeCryptStripped)) {
+			if (!hasModuleImport(nodeCryptStripped, './crypto.pq.js')) {
 				gateDErrors.push(
 					`client/js/NodeCrypt.js does not import './crypto.pq.js' (risk of silent fallback to legacy v1 crypto). ` +
 						`Fix: import post-quantum hybrid E2EE helpers from './crypto.pq.js' in client/js/NodeCrypt.js.`
+				);
+			}
+			if (!hasModuleImport(nodeCryptStripped, '../../shared/relay-crypto.js')) {
+				gateDErrors.push(
+					`client/js/NodeCrypt.js does not import '../../shared/relay-crypto.js' (risk of fallback to legacy RSA/ECDH/CBC relay signaling). ` +
+						`Fix: import PQ v3 relay signaling helpers from '../../shared/relay-crypto.js' in client/js/NodeCrypt.js.`
+				);
+			}
+		}
+
+		// 6. Require worker/index.js to import ../shared/relay-crypto.js
+		if (!fs.existsSync(workerIndexPath)) {
+			gateDErrors.push(
+				`Missing worker/index.js. Fix: restore worker/index.js and import '../shared/relay-crypto.js'.`
+			);
+		} else {
+			const workerIndexStripped = stripJsComments(fs.readFileSync(workerIndexPath, 'utf8'));
+			if (!hasModuleImport(workerIndexStripped, '../shared/relay-crypto.js')) {
+				gateDErrors.push(
+					`worker/index.js does not import '../shared/relay-crypto.js' (risk of fallback to legacy RSA/ECDH/CBC relay signaling). ` +
+						`Fix: import PQ v3 relay signaling helpers from '../shared/relay-crypto.js' in worker/index.js.`
 				);
 			}
 		}
 
 		if (gateDErrors.length > 0) {
 			failures.push({
-				gate: 'Gate D (Post-Quantum Hybrid E2EE enforcement & deprecated crypto ban)',
+				gate: 'Gate D (Full-Stack Post-Quantum enforcement & deprecated crypto ban)',
 				details: gateDErrors
 			});
 		} else {
 			passes.push(
-				`Gate D (Post-Quantum Hybrid E2EE enforcement & deprecated crypto ban): PASS — @noble/* dependencies present; elliptic/js-chacha20 absent; client/js/crypto.pq.js imports ml_kem768, x25519, gcm, hkdf; client/js/NodeCrypt.js imports ./crypto.pq.js.`
+				`Gate D (Full-Stack Post-Quantum enforcement & deprecated crypto ban): PASS — @noble/* present; banned [${BANNED_CRYPTO_PACKAGES.join(', ')}] absent across package.json, client/js/, worker/, shared/; client/js/crypto.pq.js & shared/relay-crypto.js wired into NodeCrypt.js and worker/index.js.`
 			);
 		}
 	} catch (err) {
 		failures.push({
-			gate: 'Gate D (Post-Quantum Hybrid E2EE enforcement & deprecated crypto ban)',
-			details: [`Failed evaluating Post-Quantum E2EE contract: ${err.message}`]
+			gate: 'Gate D (Full-Stack Post-Quantum enforcement & deprecated crypto ban)',
+			details: [`Failed evaluating Full-Stack Post-Quantum contract: ${err.message}`]
+		});
+	}
+
+	// =========================================================================
+	// Gate E: Durable Object Hibernation & Per-Room Sharding contract
+	// =========================================================================
+	try {
+		const gateEErrors = [];
+
+		if (!fs.existsSync(workerIndexPath)) {
+			gateEErrors.push(
+				`Missing worker/index.js. Fix: restore worker/index.js with hibernatable ChatRoom Durable Object handlers.`
+			);
+		} else {
+			const workerRaw = fs.readFileSync(workerIndexPath, 'utf8');
+			const workerMasked = maskJsStringLiterals(stripJsComments(workerRaw));
+
+			// 1. Verify ChatRoom defines WebSocket Hibernation handlers
+			if (workerMod) {
+				if (typeof workerMod.ChatRoom !== 'function') {
+					gateEErrors.push(
+						`worker/index.js must export Durable Object class "ChatRoom". ` +
+							`Fix: export class ChatRoom in worker/index.js.`
+					);
+				} else {
+					for (const handler of REQUIRED_HIBERNATION_HANDLERS) {
+						if (typeof workerMod.ChatRoom.prototype?.[handler] !== 'function') {
+							gateEErrors.push(
+								`ChatRoom in worker/index.js is missing WebSocket Hibernation handler "${handler}()". ` +
+									`Fix: define "async ${handler}(ws, ...)" on class ChatRoom so Cloudflare Durable Objects deliver WebSocket events after hibernation wake-up.`
+							);
+						}
+					}
+				}
+			} else {
+				const chatRoomBody = extractClassBody(workerMasked, 'ChatRoom');
+				if (chatRoomBody === null) {
+					gateEErrors.push(
+						`worker/index.js does not define class "ChatRoom". ` +
+							`Fix: export class ChatRoom implementing webSocketMessage, webSocketClose, and webSocketError.`
+					);
+				} else {
+					for (const handler of REQUIRED_HIBERNATION_HANDLERS) {
+						const methodRe = new RegExp(`(?:^|[;\\n{}\\s])(?:async\\s+)?${escapeRegExp(handler)}\\s*\\(`);
+						if (!methodRe.test(chatRoomBody)) {
+							gateEErrors.push(
+								`ChatRoom in worker/index.js is missing WebSocket Hibernation handler "${handler}()". ` +
+									`Fix: define "async ${handler}(ws, ...)" on class ChatRoom so Cloudflare Durable Objects deliver WebSocket events after hibernation wake-up.`
+							);
+						}
+					}
+				}
+			}
+
+			// 2. Verify acceptWebSocket() and serializeAttachment() are called
+			for (const callName of REQUIRED_HIBERNATION_CALLS) {
+				if (!hasMethodCall(workerMasked, callName)) {
+					const fixHint =
+						callName === 'acceptWebSocket'
+							? `Call this.state.acceptWebSocket(server) (or this.ctx.acceptWebSocket(server)) instead of server.accept() to enable DO WebSocket Hibernation.`
+							: `Call ws.serializeAttachment(...) to persist per-socket relay session metadata across DO hibernation cycles.`;
+					gateEErrors.push(
+						`worker/index.js does not call "${callName}()". Fix: ${fixHint}`
+					);
+				}
+			}
+
+			// 3. Verify per-room sharding via ?r=<32-hex> when Worker default.fetch is available
+			if (workerMod?.default && typeof workerMod.default.fetch === 'function') {
+				const shardA = '0123456789abcdef0123456789abcdef';
+				const shardB = 'fedcba9876543210fedcba9876543210';
+				const capturedIds = [];
+				const mockEnv = {
+					ASSETS: {
+						fetch: async () => new Response('ok', { status: 200 })
+					},
+					CHAT_ROOM: {
+						idFromName: (name) => {
+							capturedIds.push(name);
+							return `do:${name}`;
+						},
+						get: () => ({ fetch: async () => new Response('ok', { status: 200 }) })
+					}
+				};
+				const wsHeaders = {
+					Upgrade: 'websocket',
+					Connection: 'Upgrade',
+					Origin: 'https://nodecrypt.local'
+				};
+				await workerMod.default.fetch(
+					new Request(`https://nodecrypt.local/?r=${shardA}`, { headers: wsHeaders }),
+					mockEnv,
+					{}
+				);
+				await workerMod.default.fetch(
+					new Request(`https://nodecrypt.local/?r=${shardB}`, { headers: wsHeaders }),
+					mockEnv,
+					{}
+				);
+
+				if (capturedIds.length !== 2 || !capturedIds[0] || !capturedIds[1]) {
+					gateEErrors.push(
+						`worker/index.js did not route ?r=<32-hex> WebSocket upgrades through env.CHAT_ROOM.idFromName() (captured: ${JSON.stringify(capturedIds)}). ` +
+							`Fix: validate the 32-hex ?r= query parameter and route each room shard via env.CHAT_ROOM.idFromName(...) in worker/index.js.`
+					);
+				} else if (capturedIds[0] === capturedIds[1]) {
+					gateEErrors.push(
+						`worker/index.js routed distinct room shards (?r=${shardA} and ?r=${shardB}) to the same Durable Object ID "${capturedIds[0]}". ` +
+							`Fix: shard env.CHAT_ROOM.idFromName(...) by the validated 32-hex ?r= query parameter instead of a single global room.`
+					);
+				}
+			}
+		}
+
+		if (gateEErrors.length > 0) {
+			failures.push({
+				gate: 'Gate E (Durable Object Hibernation & Per-Room Sharding contract)',
+				details: gateEErrors
+			});
+		} else {
+			passes.push(
+				`Gate E (Durable Object Hibernation & Per-Room Sharding contract): PASS — ChatRoom defines [${REQUIRED_HIBERNATION_HANDLERS.join(', ')}]; worker calls [${REQUIRED_HIBERNATION_CALLS.join(', ')}] and shards ?r=<32-hex> to distinct Durable Object IDs.`
+			);
+		}
+	} catch (err) {
+		failures.push({
+			gate: 'Gate E (Durable Object Hibernation & Per-Room Sharding contract)',
+			details: [`Failed evaluating Durable Object Hibernation & Sharding contract: ${err.message}`]
 		});
 	}
 

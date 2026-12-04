@@ -675,3 +675,207 @@ describe('login password visibility toggle, random room reveal, and i18n parity'
 		}
 	});
 });
+
+describe('private chat apostrophe escaping and XSS safety', () => {
+	let realUi;
+	let realChat;
+	let realRoom;
+	let toggleSpy;
+	let escapeSpy;
+
+	beforeEach(async () => {
+		vi.resetModules();
+		const realDom = await vi.importActual('../../client/js/util.dom.js');
+		vi.doMock('../../client/js/util.dom.js', () => realDom);
+
+		const realString = await vi.importActual('../../client/js/util.string.js');
+		escapeSpy = vi.fn((str) => realString.escapeHTML(str));
+		vi.doMock('../../client/js/util.string.js', () => ({
+			...realString,
+			escapeHTML: escapeSpy
+		}));
+
+		realRoom = await vi.importActual('../../client/js/room.js');
+		toggleSpy = vi.fn((targetId, targetName) => realRoom.togglePrivateChat(targetId, targetName));
+		vi.doMock('../../client/js/room.js', () => ({
+			...realRoom,
+			get activeRoomIndex() {
+				return realRoom.activeRoomIndex;
+			},
+			togglePrivateChat: toggleSpy
+		}));
+
+		realChat = await vi.importActual('../../client/js/chat.js');
+		realUi = await vi.importActual('../../client/js/ui.js');
+
+		document.body.innerHTML = `
+			<div id="room-list"></div>
+			<div id="sidebar-username"></div>
+			<div id="member-list"></div>
+			<div id="chat-area"></div>
+			<div class="chat-input-area">
+				<div class="input-message-input"></div>
+				<span class="input-field-placeholder"></span>
+			</div>
+		`;
+		window.config = { wsAddress: 'ws://localhost', debug: false };
+		window.NodeCrypt = class MockNodeCrypt {
+			constructor() {
+				this.destruct = vi.fn();
+				this.disconnect = vi.fn();
+				this.connect = vi.fn(() => true);
+			}
+			setCredentials() {
+				return true;
+			}
+		};
+		realRoom.joinRoom('Alice', 'room-quote', 'pw');
+		escapeSpy.mockClear();
+	});
+
+	afterEach(() => {
+		vi.doUnmock('../../client/js/room.js');
+		vi.doUnmock('../../client/js/util.string.js');
+		vi.doUnmock('../../client/js/util.dom.js');
+		document.body.innerHTML = '';
+		delete window.NodeCrypt;
+	});
+
+	it("passes raw O'Bob to togglePrivateChat and renders literal O'Bob in private chat placeholder", () => {
+		const peer = { clientId: 'peer-obob', userName: "O'Bob" };
+		const item = realUi.createUserItem(peer, false);
+		document.getElementById('member-list').appendChild(item);
+
+		// Member list HTML still escapes the username using real escapeHTML
+		expect(escapeSpy).toHaveBeenCalledWith("O'Bob");
+		expect(escapeSpy.mock.results[0].value).toBe('O&#39;Bob');
+		expect(item.querySelector('.member-name').textContent).toBe("O'Bob");
+
+		// Clicking passes raw unescaped username to togglePrivateChat
+		item.click();
+		expect(toggleSpy).toHaveBeenCalledTimes(1);
+		expect(toggleSpy).toHaveBeenCalledWith('peer-obob', "O'Bob");
+		expect(realRoom.roomsData[0].privateChatTargetName).toBe("O'Bob");
+
+		// updateChatInputStyle writes plain text via textContent without double-escaping
+		escapeSpy.mockClear();
+		realChat.updateChatInputStyle();
+		const placeholder = document.querySelector('.input-field-placeholder');
+		expect(placeholder.textContent).toBe("Private Message to O'Bob");
+		expect(placeholder.textContent).not.toContain('&#39;');
+		expect(placeholder.textContent).not.toContain('&amp;');
+		expect(escapeSpy).not.toHaveBeenCalled();
+
+		// System message helper remains single-escaped and renders literal O'Bob
+		realChat.addSystemMsg("Cannot send private message to O'Bob.");
+		const sysBubble = document.querySelector('#chat-area .bubble.system .bubble-content');
+		expect(sysBubble.textContent).toBe("Cannot send private message to O'Bob.");
+		expect(sysBubble.textContent).not.toContain('&#39;');
+	});
+
+	it('keeps placeholder and system messages XSS-safe for HTML-like usernames', () => {
+		const payload = '<img src=x onerror=alert(1)>';
+		const item = realUi.createUserItem({ clientId: 'peer-xss', userName: payload }, false);
+		document.getElementById('member-list').appendChild(item);
+
+		// Member list item creates no injected element
+		const nameEl = item.querySelector('.member-name');
+		expect(nameEl.children.length).toBe(0);
+		expect(nameEl.textContent).toBe(payload);
+
+		item.click();
+		expect(toggleSpy).toHaveBeenCalledWith('peer-xss', payload);
+
+		realChat.updateChatInputStyle();
+		const placeholder = document.querySelector('.input-field-placeholder');
+		expect(placeholder.children.length).toBe(0);
+		expect(placeholder.querySelector('img')).toBeNull();
+		expect(placeholder.textContent).toBe(`Private Message to ${payload}`);
+
+		// addSystemMsg sanitizes/escapes raw target name via textToHTML
+		realChat.addSystemMsg(`Cannot send private message to ${payload}.`);
+		const sysBubble = document.querySelector('#chat-area .bubble.system .bubble-content');
+		expect(sysBubble.querySelector('img')).toBeNull();
+		expect(sysBubble.textContent).toBe(`Cannot send private message to ${payload}.`);
+	});
+});
+
+describe('v2.1.0 footer, keywords, and full-stack PQ security copy', () => {
+	const STALE_CRYPTO_PATTERN = /RSA-2048|ECDH[\s-]*P-?384|AES-256-CBC|\bRSA\b|\bECDH\b/i;
+
+	afterEach(() => {
+		vi.doUnmock('../../client/js/util.i18n.js');
+		vi.doUnmock('../../client/js/util.string.js');
+		document.querySelectorAll('.security-info-modal').forEach((el) => {
+			el._cleanup?.();
+			el.remove();
+		});
+		document.body.innerHTML = '';
+	});
+
+	it('updates index.html footer to v2.1.0, keywords with ML-DSA-65, and removes stale relay crypto copy', async () => {
+		const fs = await import('node:fs');
+		const path = await import('node:path');
+		const html = fs.readFileSync(path.resolve('client/index.html'), 'utf8');
+
+		expect(html).toContain('v2.1.0');
+		expect(html).not.toContain('v2.0.0');
+
+		const keywordsMatch = html.match(/<meta\s+name="keywords"\s+content="([^"]+)"/i);
+		expect(keywordsMatch).not.toBeNull();
+		expect(keywordsMatch[1]).toContain('ML-DSA-65');
+		expect(keywordsMatch[1]).toContain('ML-KEM-768');
+		expect(keywordsMatch[1]).not.toMatch(STALE_CRYPTO_PATTERN);
+
+		expect(html).toContain('ML-DSA-65 (FIPS 204)');
+		expect(html).toContain('X25519 + ML-KEM-768 (FIPS 203)');
+		expect(html).toContain('AES-256-GCM AEAD');
+		expect(html).not.toMatch(STALE_CRYPTO_PATTERN);
+	});
+
+	it('renders full-stack PQ copy in showSecurityInfoModal without stale RSA-2048 or AES-256-CBC across fallback, en, and zh', async () => {
+		// 1) Fallback English copy (when t returns its fallback argument)
+		vi.resetModules();
+		const fallbackUi = await vi.importActual('../../client/js/ui.js');
+		const fallbackModal = fallbackUi.showSecurityInfoModal();
+		const fallbackText = fallbackModal.textContent;
+		expect(fallbackText).toContain('ML-DSA-65 (FIPS 204)');
+		expect(fallbackText).toContain('X25519 + ML-KEM-768 (FIPS 203)');
+		expect(fallbackText).toContain('AES-256-GCM AEAD');
+		expect(fallbackText).toContain('Durable Objects');
+		expect(fallbackText).toContain('WebSocket Hibernation');
+		expect(fallbackText).toContain('128-bit Safety Number');
+		expect(fallbackText).not.toMatch(STALE_CRYPTO_PATTERN);
+		fallbackModal._cleanup?.();
+		fallbackModal.remove();
+
+		// 2) Real i18n en & zh copy
+		vi.resetModules();
+		const realI18n = await vi.importActual('../../client/js/util.i18n.js');
+		const realString = await vi.importActual('../../client/js/util.string.js');
+		vi.doMock('../../client/js/util.i18n.js', () => realI18n);
+		vi.doMock('../../client/js/util.string.js', () => realString);
+		const localizedUi = await vi.importActual('../../client/js/ui.js');
+
+		for (const lang of ['en', 'zh']) {
+			realI18n.setLanguage(lang);
+			expect(realI18n.t('meta.keywords')).toContain('ML-DSA-65');
+			expect(realI18n.t('meta.keywords')).not.toMatch(STALE_CRYPTO_PATTERN);
+			expect(realI18n.t('security.layer3_desc')).toContain('ML-DSA-65');
+			expect(realI18n.t('security.layer3_desc')).not.toMatch(STALE_CRYPTO_PATTERN);
+
+			const modal = localizedUi.showSecurityInfoModal();
+			const text = modal.textContent;
+			expect(text, `${lang} modal should include ML-DSA-65`).toContain('ML-DSA-65');
+			expect(text, `${lang} modal should include FIPS 204`).toContain('FIPS 204');
+			expect(text, `${lang} modal should include X25519 + ML-KEM-768`).toContain('X25519 + ML-KEM-768');
+			expect(text, `${lang} modal should include FIPS 203`).toContain('FIPS 203');
+			expect(text, `${lang} modal should include AES-256-GCM AEAD`).toContain('AES-256-GCM AEAD');
+			expect(text, `${lang} modal should include Durable Objects`).toContain('Durable Objects');
+			expect(text, `${lang} modal should include WebSocket Hibernation`).toContain('WebSocket Hibernation');
+			expect(text, `${lang} modal must not contain stale crypto`).not.toMatch(STALE_CRYPTO_PATTERN);
+			modal._cleanup?.();
+			modal.remove();
+		}
+	});
+});

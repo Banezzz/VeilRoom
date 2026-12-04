@@ -1,6 +1,6 @@
 {
   "name": "nodecrypt",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "type": "module",
   "description": "端到端加密聊天房间（后量子混合加密）",
   "main": "worker/index.js",
@@ -32,17 +32,17 @@
   },
   "homepage": "https://github.com/shuaiplus/NodeCrypt#readme",
   "devDependencies": {
-    "@vitest/coverage-v8": "^2.1.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "autoprefixer": "^10.4.21",
     "cssnano": "^7.0.7",
     "eslint": "^9.0.0",
     "eslint-plugin-security": "^3.0.0",
-    "happy-dom": "^15.0.0",
+    "happy-dom": "^21.0.4",
     "prettier": "^3.3.0",
-    "terser": "^5.39.2",
-    "vite": "^6.3.5",
-    "vitest": "^2.1.0",
-    "wrangler": "^4.16.1"
+    "terser": "^5.51.4",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.171.0"
   },
   "dependencies": {
     "@dicebear/core": "^9.4.3",
@@ -51,11 +51,9 @@
     "@noble/curves": "^2.4.0",
     "@noble/hashes": "^2.4.0",
     "@noble/post-quantum": "^0.7.1",
-    "aes-js": "^3.1.2",
     "buffer": "^6.0.3",
     "dompurify": "^3.5.1",
     "emoji-picker-element": "^1.26.3",
-    "fflate": "^0.8.3",
-    "js-sha256": "^0.11.0"
+    "fflate": "^0.8.3"
   }
 }
