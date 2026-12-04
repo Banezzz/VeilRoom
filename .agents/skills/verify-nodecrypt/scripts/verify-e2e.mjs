@@ -13,6 +13,7 @@
  *   --port <port>           Local wrangler dev port (default: random free port on 127.0.0.1)
  *   --pid <pid>             Optional expected server PID for --doctor-only ownership check
  *   --doctor-only           Run read-only Doctor health/CSP/PID check and exit
+ *   --ignore-cf-jsd         Ignore only Cloudflare Edge root-document inline script CSP violations
  *   --evidence-dir <dir>    Directory to save report.json, alice.png, and bob.png
  *   --chrome <path>         Path to Google Chrome executable
  *   --timeout <ms>          Per-step timeout in ms (default: 30000)
@@ -39,6 +40,7 @@ function parseArgs(argv) {
 		port: null,
 		pid: null,
 		doctorOnly: false,
+		ignoreCfJsd: false,
 		evidenceDir: null,
 		chromePath: DEFAULT_CHROME_PATH,
 		timeoutMs: 30000
@@ -54,6 +56,8 @@ function parseArgs(argv) {
 			opts.pid = Number(argv[++i]);
 		} else if (arg === '--doctor-only') {
 			opts.doctorOnly = true;
+		} else if (arg === '--ignore-cf-jsd') {
+			opts.ignoreCfJsd = true;
 		} else if (arg === '--evidence-dir' && argv[i + 1]) {
 			opts.evidenceDir = path.resolve(argv[++i]);
 		} else if (arg === '--chrome' && argv[i + 1]) {
@@ -86,6 +90,9 @@ Options:
   --port <port>           Local wrangler dev port (default: ephemeral free port)
   --pid <pid>             Verify that <port> is owned by <pid> (or its descendants)
   --doctor-only           Run read-only Doctor check (HTTP 200, /api/health, CSP, PID) and exit
+  --ignore-cf-jsd         Ignore only Cloudflare Edge Bot Fight Mode / JS Detections inline
+                          script CSP violations on the target origin root HTML document
+                          (recorded in report.json under checks.ignoredEdgeCspViolations)
   --evidence-dir <dir>    Persist report.json, alice.png, and bob.png into <dir>
   --chrome <path>         Chrome binary (default: ${DEFAULT_CHROME_PATH})
   --timeout <ms>          Step timeout in milliseconds (default: 30000)
@@ -225,6 +232,79 @@ function parseCspDirectives(cspHeader) {
 		map.set(parts[0].toLowerCase(), parts.slice(1));
 	}
 	return map;
+}
+
+const ALLOWED_CF_JSD_DIRECTIVES = new Set(['script-src', 'script-src-elem']);
+const CF_JSD_INLINE_SCRIPT_TEXT_PATTERNS = [
+	/^Executing inline script violates the following Content Security Policy directive 'script-src(?:-elem)?(?:\s|')/i,
+	/^Refused to execute inline script because it violates the following Content Security Policy directive:\s*"script-src(?:-elem)?(?:\s|")/i
+];
+const DISALLOWED_CF_JSD_TEXT_PATTERN =
+	/(?:Refused to (?:load|create|evaluate)|Creating a worker|Loading the script|Evaluating a string|inline event handler|\bblob:|worker-src|child-src|script-src-attr)/i;
+
+function normalizeDirectiveName(value) {
+	if (typeof value !== 'string') return '';
+	return value.trim().split(/\s+/)[0].toLowerCase();
+}
+
+function isTargetRootDocumentUrl(rawUrl, targetOrigin) {
+	if (typeof rawUrl !== 'string' || !rawUrl || !targetOrigin) return false;
+	return rawUrl === targetOrigin || rawUrl === `${targetOrigin}/`;
+}
+
+/**
+ * Strictly match ONLY Cloudflare Edge Bot Fight Mode / JS Detections auto-injected
+ * inline script CSP violations originating from the target origin's root HTML document.
+ * Never matches blob: workers, external script URLs, eval, inline event handlers, or sub-paths.
+ */
+export function isCfJsdInlineScriptViolation(violation, targetOrigin) {
+	if (!violation || typeof violation !== 'object' || !targetOrigin) return false;
+
+	if (violation.source === 'securitypolicyviolation') {
+		if (!isTargetRootDocumentUrl(violation.sourceFile, targetOrigin)) {
+			return false;
+		}
+		if (violation.blockedURI !== 'inline') {
+			return false;
+		}
+		const effective = normalizeDirectiveName(violation.effectiveDirective);
+		const violated = normalizeDirectiveName(violation.violatedDirective);
+		const directive = effective || violated;
+		return ALLOWED_CF_JSD_DIRECTIVES.has(directive);
+	}
+
+	if (violation.source === 'cdp-log' || violation.source === 'console') {
+		if (!isTargetRootDocumentUrl(violation.url, targetOrigin)) {
+			return false;
+		}
+		const text = typeof violation.text === 'string' ? violation.text.trim() : '';
+		if (DISALLOWED_CF_JSD_TEXT_PATTERN.test(text)) {
+			return false;
+		}
+		return CF_JSD_INLINE_SCRIPT_TEXT_PATTERNS.some((re) => re.test(text));
+	}
+
+	return false;
+}
+
+export function partitionCspViolations(allViolations, { ignoreCfJsd = false, targetOrigin = '' } = {}) {
+	if (!ignoreCfJsd) {
+		return {
+			violations: [...allViolations],
+			ignoredEdgeCspViolations: []
+		};
+	}
+
+	const violations = [];
+	const ignoredEdgeCspViolations = [];
+	for (const violation of allViolations) {
+		if (isCfJsdInlineScriptViolation(violation, targetOrigin)) {
+			ignoredEdgeCspViolations.push(violation);
+		} else {
+			violations.push(violation);
+		}
+	}
+	return { violations, ignoredEdgeCspViolations };
 }
 
 async function runDoctor(baseUrl, expectedPid = null) {
@@ -507,10 +587,11 @@ class PageSession {
 						.map((a) => a.value ?? a.description ?? '')
 						.join(' ')
 						.trim();
+					const stackUrl = msg.params?.stackTrace?.callFrames?.[0]?.url || null;
 					if (/Content Security Policy|Refused to/i.test(text)) {
-						this.cspViolations.push({ tab: this.name, source: 'console', text });
+						this.cspViolations.push({ tab: this.name, source: 'console', text, url: stackUrl });
 					} else {
-						this.consoleErrors.push({ tab: this.name, source: 'console', text });
+						this.consoleErrors.push({ tab: this.name, source: 'console', text, url: stackUrl });
 					}
 				}
 			}
@@ -946,6 +1027,7 @@ async function main() {
 		durationMs: null,
 		targetUrl: opts.url,
 		managedWrangler: !opts.url,
+		ignoreCfJsd: opts.ignoreCfJsd,
 		browserVersion: null,
 		roomName: `e2e${runId}`,
 		doctor: null,
@@ -955,6 +1037,7 @@ async function main() {
 			smallFileTransfer: null,
 			multiVolumeFileTransfer: null,
 			cspViolations: [],
+			ignoredEdgeCspViolations: [],
 			runtimeExceptions: []
 		},
 		screenshots: {},
@@ -1207,17 +1290,35 @@ async function main() {
 			...(await alice.collectPageCspViolations()),
 			...(await bob.collectPageCspViolations())
 		];
+		const targetOrigin = new URL(report.targetUrl).origin;
+		const { violations: appCspViolations, ignoredEdgeCspViolations } = partitionCspViolations(allCsp, {
+			ignoreCfJsd: opts.ignoreCfJsd,
+			targetOrigin
+		});
 		const allExceptions = [...alice.runtimeExceptions, ...bob.runtimeExceptions];
-		report.checks.cspViolations = allCsp;
+		report.checks.cspViolations = appCspViolations;
+		report.checks.ignoredEdgeCspViolations = ignoredEdgeCspViolations;
 		report.checks.runtimeExceptions = allExceptions;
 
-		if (allCsp.length > 0) {
-			throw new Error(`Detected ${allCsp.length} CSP violation(s): ${JSON.stringify(allCsp)}`);
+		if (opts.ignoreCfJsd) {
+			console.log(
+				`  [INFO] --ignore-cf-jsd active: ignored ${ignoredEdgeCspViolations.length} Cloudflare Edge root-document inline script CSP violation(s), retained ${appCspViolations.length} app violation(s)`
+			);
+		}
+
+		if (appCspViolations.length > 0) {
+			throw new Error(`Detected ${appCspViolations.length} CSP violation(s): ${JSON.stringify(appCspViolations)}`);
 		}
 		if (allExceptions.length > 0) {
 			throw new Error(`Detected ${allExceptions.length} uncaught runtime exception(s): ${JSON.stringify(allExceptions)}`);
 		}
-		console.log('  [PASS] 0 CSP violations and 0 uncaught runtime exceptions');
+		console.log(
+			`  [PASS] 0 app CSP violations and 0 uncaught runtime exceptions${
+				ignoredEdgeCspViolations.length > 0
+					? ` (${ignoredEdgeCspViolations.length} CF Edge JSD inline violation(s) recorded under checks.ignoredEdgeCspViolations)`
+					: ''
+			}`
+		);
 
 		report.status = 'passed';
 	} catch (err) {
@@ -1269,4 +1370,15 @@ async function main() {
 	console.log(`\nNodeCrypt E2E verification PASSED in ${(report.durationMs / 1000).toFixed(2)}s.`);
 }
 
-await main();
+function isDirectExecution() {
+	if (!process.argv[1]) return false;
+	try {
+		return fs.realpathSync(process.argv[1]) === fs.realpathSync(__filename);
+	} catch {
+		return path.resolve(process.argv[1]) === __filename;
+	}
+}
+
+if (isDirectExecution()) {
+	await main();
+}
