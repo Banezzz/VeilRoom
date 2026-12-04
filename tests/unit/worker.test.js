@@ -959,7 +959,7 @@ describe('ChatRoom & Worker WebSocket security, sharding, and PQ v3 signaling', 
 		const fs = await import('node:fs');
 		const path = await import('node:path');
 		const serverSrc = fs.readFileSync(path.resolve('server/server.js'), 'utf8');
-		expect(serverSrc).toMatch(/from\s+['"]\.\.\/shared\/relay-crypto\.js['"]/);
+		expect(serverSrc).toMatch(/from\s+['"]\.\.\/shared\/relay-crypto-core\.js['"]/);
 		expect(serverSrc).toMatch(/import\s+\{\s*WebSocketServer,\s*WebSocket\s*\}\s+from\s+['"]ws['"]/);
 		expect(serverSrc).toMatch(/createServerHello/);
 		expect(serverSrc).toMatch(/completeServerHandshake/);
@@ -968,5 +968,76 @@ describe('ChatRoom & Worker WebSocket security, sharding, and PQ v3 signaling', 
 		expect(serverSrc).toMatch(/isBinary/);
 		expect(serverSrc).toMatch(/MAX_WS_MESSAGE_BYTES\s*=\s*512\s*\*\s*1024/);
 		expect(serverSrc).toMatch(/a:\s*'l'[\s\S]{0,120}s:\s*member/);
+	});
+
+	it('echoes RFC 6455 valid close codes in webSocketClose (1000, 1005->1000, unmapped) to prevent CLOSING hang', async () => {
+		const state = createMockDoState({ hibernation: true });
+		const room = new ChatRoom(state, {});
+		await Promise.all(state.barriers);
+
+		const makeTrackedWs = () => {
+			const closeCalls = [];
+			return {
+				readyState: 1,
+				closeCalls,
+				sent: [],
+				accept() {},
+				send(d) { this.sent.push(d); },
+				close(code, reason) { closeCalls.push({ code, reason }); },
+				serializeAttachment() {},
+				deserializeAttachment() { return null; }
+			};
+		};
+
+		// 1) Mapped socket closing with 1000 'bye'
+		const ws1 = makeTrackedWs();
+		room._registerClient(ws1, { hibernated: true });
+		await room.webSocketClose(ws1, 1000, 'bye', true);
+		expect(ws1.closeCalls).toEqual([{ code: 1000, reason: 'bye' }]);
+
+		// 2) Mapped socket closing with 1005 (no status received) -> mapped to 1000
+		const ws2 = makeTrackedWs();
+		room._registerClient(ws2, { hibernated: true });
+		await room.webSocketClose(ws2, 1005, '', false);
+		expect(ws2.closeCalls).toEqual([{ code: 1000, reason: '' }]);
+
+		// 3) Custom app close code 4001 preserved
+		const ws3 = makeTrackedWs();
+		room._registerClient(ws3, { hibernated: true });
+		await room.webSocketClose(ws3, 4001, 'custom', true);
+		expect(ws3.closeCalls).toEqual([{ code: 4001, reason: 'custom' }]);
+
+		// 4) Unmapped socket still gets close echo
+		const ws4 = makeTrackedWs();
+		await room.webSocketClose(ws4, 1006, '', false);
+		expect(ws4.closeCalls).toEqual([{ code: 1000, reason: '' }]);
+	});
+
+	it('clears pendingKeyRotation on 24h cold-start rotation so first fetch does not double-rotate', async () => {
+		const state = createMockDoState({ hibernation: true });
+		new ChatRoom(state, {});
+		await Promise.all(state.barriers);
+
+		// Age stored identity > 24h and set pendingKeyRotation flag
+		const stored = await state.storage.get('mlDsaKeyPair');
+		await state.storage.put('mlDsaKeyPair', {
+			...stored,
+			createdAt: Date.now() - 25 * 60 * 60 * 1000
+		});
+		await state.storage.put('pendingKeyRotation', true);
+
+		// Cold-start new DO instance with 0 active clients -> rotates once and clears pendingKeyRotation
+		const wokenBarriersBefore = state.barriers.length;
+		const wokenRoom = new ChatRoom(state, {});
+		await Promise.all(state.barriers.slice(wokenBarriersBefore));
+
+		const rotatedPub = wokenRoom.identity.publicKeyB64;
+		expect(rotatedPub).not.toBe(stored.publicKeyB64);
+		expect(await state.storage.get('pendingKeyRotation')).toBeUndefined();
+
+		// Subsequent cleanupOldConnections() must NOT rotate a second time
+		await wokenRoom.cleanupOldConnections();
+		if (wokenRoom.keyRotationPromise) await wokenRoom.keyRotationPromise;
+		expect(wokenRoom.identity.publicKeyB64).toBe(rotatedPub);
 	});
 });

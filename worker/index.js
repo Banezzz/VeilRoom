@@ -213,6 +213,7 @@ export class ChatRoom {
 			) {
 				if (Object.keys(this.clients).length === 0) {
 					await this.state.storage.delete(IDENTITY_STORAGE_KEY);
+					await this.state.storage.delete('pendingKeyRotation');
 					zeroBytes(this.identity.secretKey);
 					this.identity = null;
 					await this.initIdentity({ allowRotate: false });
@@ -382,8 +383,11 @@ export class ChatRoom {
 		}
 
 		if (this.initPromise) {
-			await this.initPromise;
-			this.initPromise = null;
+			try {
+				await this.initPromise;
+			} finally {
+				this.initPromise = null;
+			}
 		}
 
 		if (this.keyRotationPromise) {
@@ -491,8 +495,11 @@ export class ChatRoom {
 	// Durable Object WebSocket Hibernation lifecycle handlers
 	async webSocketMessage(ws, message) {
 		if (this.initPromise) {
-			await this.initPromise;
-			this.initPromise = null;
+			try {
+				await this.initPromise;
+			} finally {
+				this.initPromise = null;
+			}
 		}
 		const clientId = this.socketToClientId.get(ws);
 		if (!clientId || !this.clients[clientId]) {
@@ -502,22 +509,36 @@ export class ChatRoom {
 		await this._handleSocketMessage(clientId, message);
 	}
 
-	async webSocketClose(ws, code, _reason, _wasClean) {
+	async webSocketClose(ws, code, reason, _wasClean) {
 		if (this.initPromise) {
-			await this.initPromise;
-			this.initPromise = null;
+			try {
+				await this.initPromise;
+			} finally {
+				this.initPromise = null;
+			}
 		}
 		const clientId = this.socketToClientId.get(ws);
 		logEvent('close', [clientId, code], 'debug');
 		if (clientId) {
 			this.removeClient(clientId);
 		}
+		// Under DO WebSocket Hibernation, the runtime requires explicitly echoing the
+		// RFC 6455 Close control frame with a valid status code (1000 or 3000-4999).
+		const echoCode = code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000;
+		try {
+			ws.close(echoCode, typeof reason === 'string' ? reason : '');
+		} catch (error) {
+			logEvent('closeConnection', error, 'error');
+		}
 	}
 
 	async webSocketError(ws, error) {
 		if (this.initPromise) {
-			await this.initPromise;
-			this.initPromise = null;
+			try {
+				await this.initPromise;
+			} finally {
+				this.initPromise = null;
+			}
 		}
 		const clientId = this.socketToClientId.get(ws);
 		logEvent('error', [clientId, error], 'error');
