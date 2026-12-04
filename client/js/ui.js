@@ -439,7 +439,7 @@ export function createUserItem(user, isMe) {
 				});
 			});
 		}
-		div.onclick = () => togglePrivateChat(user.clientId, safeUserName);
+		div.onclick = () => togglePrivateChat(user.clientId, rawName);
 	}
 	return div;
 }

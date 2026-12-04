@@ -675,3 +675,127 @@ describe('login password visibility toggle, random room reveal, and i18n parity'
 		}
 	});
 });
+
+describe('private chat apostrophe escaping and XSS safety', () => {
+	let realUi;
+	let realChat;
+	let realRoom;
+	let toggleSpy;
+	let escapeSpy;
+
+	beforeEach(async () => {
+		vi.resetModules();
+		const realDom = await vi.importActual('../../client/js/util.dom.js');
+		vi.doMock('../../client/js/util.dom.js', () => realDom);
+
+		const realString = await vi.importActual('../../client/js/util.string.js');
+		escapeSpy = vi.fn((str) => realString.escapeHTML(str));
+		vi.doMock('../../client/js/util.string.js', () => ({
+			...realString,
+			escapeHTML: escapeSpy
+		}));
+
+		realRoom = await vi.importActual('../../client/js/room.js');
+		toggleSpy = vi.fn((targetId, targetName) => realRoom.togglePrivateChat(targetId, targetName));
+		vi.doMock('../../client/js/room.js', () => ({
+			...realRoom,
+			get activeRoomIndex() {
+				return realRoom.activeRoomIndex;
+			},
+			togglePrivateChat: toggleSpy
+		}));
+
+		realChat = await vi.importActual('../../client/js/chat.js');
+		realUi = await vi.importActual('../../client/js/ui.js');
+
+		document.body.innerHTML = `
+			<div id="room-list"></div>
+			<div id="sidebar-username"></div>
+			<div id="member-list"></div>
+			<div id="chat-area"></div>
+			<div class="chat-input-area">
+				<div class="input-message-input"></div>
+				<span class="input-field-placeholder"></span>
+			</div>
+		`;
+		window.config = { wsAddress: 'ws://localhost', debug: false };
+		window.NodeCrypt = class MockNodeCrypt {
+			constructor() {
+				this.destruct = vi.fn();
+				this.disconnect = vi.fn();
+				this.connect = vi.fn(() => true);
+			}
+			setCredentials() {
+				return true;
+			}
+		};
+		realRoom.joinRoom('Alice', 'room-quote', 'pw');
+		escapeSpy.mockClear();
+	});
+
+	afterEach(() => {
+		vi.doUnmock('../../client/js/room.js');
+		vi.doUnmock('../../client/js/util.string.js');
+		vi.doUnmock('../../client/js/util.dom.js');
+		document.body.innerHTML = '';
+		delete window.NodeCrypt;
+	});
+
+	it("passes raw O'Bob to togglePrivateChat and renders literal O'Bob in private chat placeholder", () => {
+		const peer = { clientId: 'peer-obob', userName: "O'Bob" };
+		const item = realUi.createUserItem(peer, false);
+		document.getElementById('member-list').appendChild(item);
+
+		// Member list HTML still escapes the username using real escapeHTML
+		expect(escapeSpy).toHaveBeenCalledWith("O'Bob");
+		expect(escapeSpy.mock.results[0].value).toBe('O&#39;Bob');
+		expect(item.querySelector('.member-name').textContent).toBe("O'Bob");
+
+		// Clicking passes raw unescaped username to togglePrivateChat
+		item.click();
+		expect(toggleSpy).toHaveBeenCalledTimes(1);
+		expect(toggleSpy).toHaveBeenCalledWith('peer-obob', "O'Bob");
+		expect(realRoom.roomsData[0].privateChatTargetName).toBe("O'Bob");
+
+		// updateChatInputStyle writes plain text via textContent without double-escaping
+		escapeSpy.mockClear();
+		realChat.updateChatInputStyle();
+		const placeholder = document.querySelector('.input-field-placeholder');
+		expect(placeholder.textContent).toBe("Private Message to O'Bob");
+		expect(placeholder.textContent).not.toContain('&#39;');
+		expect(placeholder.textContent).not.toContain('&amp;');
+		expect(escapeSpy).not.toHaveBeenCalled();
+
+		// System message helper remains single-escaped and renders literal O'Bob
+		realChat.addSystemMsg("Cannot send private message to O'Bob.");
+		const sysBubble = document.querySelector('#chat-area .bubble.system .bubble-content');
+		expect(sysBubble.textContent).toBe("Cannot send private message to O'Bob.");
+		expect(sysBubble.textContent).not.toContain('&#39;');
+	});
+
+	it('keeps placeholder and system messages XSS-safe for HTML-like usernames', () => {
+		const payload = '<img src=x onerror=alert(1)>';
+		const item = realUi.createUserItem({ clientId: 'peer-xss', userName: payload }, false);
+		document.getElementById('member-list').appendChild(item);
+
+		// Member list item creates no injected element
+		const nameEl = item.querySelector('.member-name');
+		expect(nameEl.children.length).toBe(0);
+		expect(nameEl.textContent).toBe(payload);
+
+		item.click();
+		expect(toggleSpy).toHaveBeenCalledWith('peer-xss', payload);
+
+		realChat.updateChatInputStyle();
+		const placeholder = document.querySelector('.input-field-placeholder');
+		expect(placeholder.children.length).toBe(0);
+		expect(placeholder.querySelector('img')).toBeNull();
+		expect(placeholder.textContent).toBe(`Private Message to ${payload}`);
+
+		// addSystemMsg sanitizes/escapes raw target name via textToHTML
+		realChat.addSystemMsg(`Cannot send private message to ${payload}.`);
+		const sysBubble = document.querySelector('#chat-area .bubble.system .bubble-content');
+		expect(sysBubble.querySelector('img')).toBeNull();
+		expect(sysBubble.textContent).toBe(`Cannot send private message to ${payload}.`);
+	});
+});
