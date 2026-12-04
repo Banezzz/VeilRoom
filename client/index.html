@@ -10,7 +10,7 @@
 	<link rel="stylesheet" href="css/phone.css">
 	<link rel="stylesheet" href="css/form-animation.css">
 	<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">	<meta name="description" content="NodeCrypt - True end-to-end encrypted chat system, no database, all messages encrypted locally, server only relays encrypted data, supports Cloudflare Workers, Docker, self-hosting and local development.">
-	<meta name="keywords" content="end-to-end encryption, post-quantum, ML-KEM-768, X25519, AES-256-GCM, security, chat, WebSocket, Cloudflare Workers, JavaScript, E2EE, anonymous communication, ECDH, RSA, open source, NodeCrypt, shuaiplus">
+	<meta name="keywords" content="end-to-end encryption, post-quantum, ML-KEM-768, ML-DSA-65, X25519, AES-256-GCM, security, chat, WebSocket, Cloudflare Workers, Durable Objects, JavaScript, E2EE, anonymous communication, open source, NodeCrypt, shuaiplus">
 	<meta name="author" content="shuaiplus">
 	<meta property="og:title" content="NodeCrypt - End-to-End Encrypted Chat System">
 	<meta property="og:description" content="NodeCrypt is a zero-knowledge, end-to-end encrypted open source chat system where all encryption and decryption is done locally on the client side, and servers cannot access plaintext. Supports multi-platform deployment, secure, anonymous, no message history.">
@@ -132,14 +132,14 @@
 						<!-- Security Architecture Section -->
 						<div class="help-section security-framework-section">
 							<h3>🛡️ <span data-i18n="security.framework_title">Security Architecture</span></h3>
-							<p data-i18n="security.framework_intro" class="framework-intro">NodeCrypt separates Post-Quantum Hybrid peer-to-peer E2EE from the zero-knowledge relay signaling layer:</p>
+							<p data-i18n="security.framework_intro" class="framework-intro">NodeCrypt uses full-stack Post-Quantum Hybrid cryptography, separating peer-to-peer E2EE from the zero-knowledge relay signaling layer:</p>
 
 							<div class="encryption-layers">
 								<div class="encryption-layer">
 									<span class="layer-badge">L1</span>
 									<div class="layer-info">
 										<strong data-i18n="security.layer1">X25519 + ML-KEM-768 (FIPS 203)</strong>
-										<span data-i18n="security.layer1_desc">Post-quantum hybrid peer-to-peer key exchange with Safety Number verification</span>
+										<span data-i18n="security.layer1_desc">Post-quantum hybrid peer-to-peer key exchange with 128-bit Safety Number verification</span>
 									</div>
 								</div>
 								<div class="encryption-layer">
@@ -152,8 +152,8 @@
 								<div class="encryption-layer">
 									<span class="layer-badge">L3</span>
 									<div class="layer-info">
-										<strong data-i18n="security.layer3">AES-256-GCM AEAD + Blind Relay</strong>
-										<span data-i18n="security.layer3_desc">Anti-replay E2EE payload encryption; TLS 1.3 + RSA-2048 / ECDH P-384 / AES-256-CBC for relay signaling only</span>
+										<strong data-i18n="security.layer3">AES-256-GCM AEAD + PQ Blind Relay</strong>
+										<span data-i18n="security.layer3_desc">Anti-replay E2EE payload encryption; TLS 1.3 + ML-DSA-65 (FIPS 204) relay authentication + X25519 + ML-KEM-768 + AES-256-GCM for relay signaling only</span>
 									</div>
 								</div>
 							</div>
@@ -162,7 +162,7 @@
 				</div>			</div>
 		</div>
 		<div class="powered-by">
-			Powered by <a href="https://github.com/Banezzz/NodeCrypt" target="_blank" rel="noopener">NodeCrypt</a> v2.0.0 &copy; 2025&ndash;2027 by <a href="https://github.com/shuaiplus" target="_blank" rel="noopener">@shuaiplus</a> &amp; <a href="https://x.com/banezh" target="_blank" rel="noopener">@banezh</a>
+			Powered by <a href="https://github.com/Banezzz/NodeCrypt" target="_blank" rel="noopener">NodeCrypt</a> v2.1.0 &copy; 2025&ndash;2027 by <a href="https://github.com/shuaiplus" target="_blank" rel="noopener">@shuaiplus</a> &amp; <a href="https://x.com/banezh" target="_blank" rel="noopener">@banezh</a>
 		</div>
 	</div><div class="container" id="chat-container" style="display:none;">
 		<div class="mobile-sidebar-mask" id="mobile-sidebar-mask"></div>

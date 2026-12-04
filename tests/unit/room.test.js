@@ -799,3 +799,83 @@ describe('private chat apostrophe escaping and XSS safety', () => {
 		expect(sysBubble.textContent).toBe(`Cannot send private message to ${payload}.`);
 	});
 });
+
+describe('v2.1.0 footer, keywords, and full-stack PQ security copy', () => {
+	const STALE_CRYPTO_PATTERN = /RSA-2048|ECDH[\s-]*P-?384|AES-256-CBC|\bRSA\b|\bECDH\b/i;
+
+	afterEach(() => {
+		vi.doUnmock('../../client/js/util.i18n.js');
+		vi.doUnmock('../../client/js/util.string.js');
+		document.querySelectorAll('.security-info-modal').forEach((el) => {
+			el._cleanup?.();
+			el.remove();
+		});
+		document.body.innerHTML = '';
+	});
+
+	it('updates index.html footer to v2.1.0, keywords with ML-DSA-65, and removes stale relay crypto copy', async () => {
+		const fs = await import('node:fs');
+		const path = await import('node:path');
+		const html = fs.readFileSync(path.resolve('client/index.html'), 'utf8');
+
+		expect(html).toContain('v2.1.0');
+		expect(html).not.toContain('v2.0.0');
+
+		const keywordsMatch = html.match(/<meta\s+name="keywords"\s+content="([^"]+)"/i);
+		expect(keywordsMatch).not.toBeNull();
+		expect(keywordsMatch[1]).toContain('ML-DSA-65');
+		expect(keywordsMatch[1]).toContain('ML-KEM-768');
+		expect(keywordsMatch[1]).not.toMatch(STALE_CRYPTO_PATTERN);
+
+		expect(html).toContain('ML-DSA-65 (FIPS 204)');
+		expect(html).toContain('X25519 + ML-KEM-768 (FIPS 203)');
+		expect(html).toContain('AES-256-GCM AEAD');
+		expect(html).not.toMatch(STALE_CRYPTO_PATTERN);
+	});
+
+	it('renders full-stack PQ copy in showSecurityInfoModal without stale RSA-2048 or AES-256-CBC across fallback, en, and zh', async () => {
+		// 1) Fallback English copy (when t returns its fallback argument)
+		vi.resetModules();
+		const fallbackUi = await vi.importActual('../../client/js/ui.js');
+		const fallbackModal = fallbackUi.showSecurityInfoModal();
+		const fallbackText = fallbackModal.textContent;
+		expect(fallbackText).toContain('ML-DSA-65 (FIPS 204)');
+		expect(fallbackText).toContain('X25519 + ML-KEM-768 (FIPS 203)');
+		expect(fallbackText).toContain('AES-256-GCM AEAD');
+		expect(fallbackText).toContain('Durable Objects');
+		expect(fallbackText).toContain('WebSocket Hibernation');
+		expect(fallbackText).toContain('128-bit Safety Number');
+		expect(fallbackText).not.toMatch(STALE_CRYPTO_PATTERN);
+		fallbackModal._cleanup?.();
+		fallbackModal.remove();
+
+		// 2) Real i18n en & zh copy
+		vi.resetModules();
+		const realI18n = await vi.importActual('../../client/js/util.i18n.js');
+		const realString = await vi.importActual('../../client/js/util.string.js');
+		vi.doMock('../../client/js/util.i18n.js', () => realI18n);
+		vi.doMock('../../client/js/util.string.js', () => realString);
+		const localizedUi = await vi.importActual('../../client/js/ui.js');
+
+		for (const lang of ['en', 'zh']) {
+			realI18n.setLanguage(lang);
+			expect(realI18n.t('meta.keywords')).toContain('ML-DSA-65');
+			expect(realI18n.t('meta.keywords')).not.toMatch(STALE_CRYPTO_PATTERN);
+			expect(realI18n.t('security.layer3_desc')).toContain('ML-DSA-65');
+			expect(realI18n.t('security.layer3_desc')).not.toMatch(STALE_CRYPTO_PATTERN);
+
+			const modal = localizedUi.showSecurityInfoModal();
+			const text = modal.textContent;
+			expect(text, `${lang} modal should include ML-DSA-65`).toContain('ML-DSA-65');
+			expect(text, `${lang} modal should include FIPS 204`).toContain('FIPS 204');
+			expect(text, `${lang} modal should include X25519 + ML-KEM-768`).toContain('X25519 + ML-KEM-768');
+			expect(text, `${lang} modal should include FIPS 203`).toContain('FIPS 203');
+			expect(text, `${lang} modal should include AES-256-GCM AEAD`).toContain('AES-256-GCM AEAD');
+			expect(text, `${lang} modal should include Durable Objects`).toContain('Durable Objects');
+			expect(text, `${lang} modal should include WebSocket Hibernation`).toContain('WebSocket Hibernation');
+			expect(text, `${lang} modal must not contain stale crypto`).not.toMatch(STALE_CRYPTO_PATTERN);
+			modal._cleanup?.();
+			modal.remove();
+		}
+	});
+});
