@@ -2,11 +2,15 @@
 
 🌐 **[简体中文 README](README.md)**
 
-NodeCrypt (`v2.0.0`) is a zero-knowledge, ephemeral, **Post-Quantum Hybrid End-to-End Encrypted (PQ-E2EE)** real-time chat room application. All key agreement, password key derivation, encryption, and decryption execute locally in the browser; the relay server (Cloudflare Workers + Durable Objects or self-hosted Node.js) blindly forwards routing metadata and opaque ciphertexts without storing history or accessing plaintext.
+NodeCrypt (`v2.1.0`) is a zero-knowledge, ephemeral, **Full-Stack Post-Quantum End-to-End Encrypted (PQ-E2EE)** real-time chat room application. All key agreement, password key derivation, encryption, and decryption execute locally in the browser; the relay server (Cloudflare Workers + per-room sharded Durable Objects or self-hosted Node.js) blindly forwards routing metadata and opaque ciphertexts without storing history or accessing plaintext.
 
 ## Key Features
 
-- **Post-Quantum Hybrid E2EE (v2.0.0)**: Peer-to-peer communication uses ephemeral `X25519 + ML-KEM-768 (FIPS 203)` hybrid key agreement, `PBKDF2-SHA256` (210,000 iterations) room password KDF, `HKDF-SHA256` transcript-bound directional keys, `AES-256-GCM` AEAD with anti-replay counters, and a **128-bit Safety Number** (`8 × 4` uppercase hex) for out-of-band MITM verification.
+- **Full-Stack Post-Quantum Cryptography (v2.1.0)**:
+  - **Peer-to-Peer E2EE (v2)**: Ephemeral `X25519 + ML-KEM-768 (FIPS 203)` hybrid key agreement, `PBKDF2-SHA256` (210,000 iterations) room password KDF, `HKDF-SHA256` transcript-bound directional keys, `AES-256-GCM` AEAD with anti-replay counters, and a **128-bit Safety Number** (`8 × 4` uppercase hex) for out-of-band MITM verification.
+  - **Relay Signaling (v3)**: Replaces legacy `RSA-2048 / ECDH P-384 / AES-256-CBC` (removing `aes-js` and `js-sha256` entirely) with `shared/relay-crypto.js` using `ML-DSA-65 (FIPS 204)` server authentication, `X25519 + ML-KEM-768 (FIPS 203)` hybrid key agreement, `HKDF-SHA256`, and `AES-256-GCM`.
+- **Per-Room Sharded Durable Objects & WebSocket Hibernation**: WebSocket upgrades route via `?r=<32-hex>` to isolated `ChatRoom` Durable Object shards instead of a single global instance, backed by Cloudflare WebSocket Hibernation (`acceptWebSocket`, `serializeAttachment`, `webSocketMessage`, `webSocketClose`, `webSocketError`) and auto-ping/pong so idle sockets hibernate cleanly.
+- **Zero-Vulnerability Dependencies & GitHub Actions CI**: Both root and `server/` dependencies carry `0 vulnerabilities` (`server/` upgraded to ESM + `ws@^8`), guarded by a lightweight CI workflow (`.github/workflows/ci.yml`) on every PR and push to `main`.
 - **Zero Storage & No History**: No database and no persistent message logs; rooms exist only in memory and vanish when empty, and newly joined peers cannot read past messages.
 - **Multi-Room & 1-to-1 Private Chat**: Join multiple encrypted rooms simultaneously with unread badges; click a peer in `#member-list` to toggle encrypted 1-to-1 private messaging, or click the shield icon to verify their Safety Number without activating private mode.
 - **Encrypted File Transfers**: Single-file and multi-file archive uploads compressed asynchronously with `fflate` Web Workers, split into **96 KB chunks** (`DEFAULT_VOLUME_SIZE`) to stay within the **512 KB WebSocket frame cap**, verified with **SHA-256** on download, and protected by a **50 MB per-transfer size guard** and WebSocket backpressure throttling.
@@ -16,22 +20,25 @@ NodeCrypt (`v2.0.0`) is a zero-knowledge, ephemeral, **Post-Quantum Hybrid End-t
 - **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
 - **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` scoped for `fflate` workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
-## Security Architecture (v2.0.0)
+## Security Architecture (v2.1.0)
 
-NodeCrypt strictly separates **peer-to-peer content encryption** from **zero-knowledge relay signaling**:
+NodeCrypt strictly separates **peer-to-peer content encryption** from **zero-knowledge relay signaling**, with both layers built exclusively on audited `@noble/*` pure-JavaScript cryptography (`elliptic`, `js-chacha20`, `aes-js`, and `js-sha256` are completely removed and banned by Gate D):
 
 ### 1. Peer-to-Peer E2EE Layer (`client/js/crypto.pq.js`)
 
-Implemented with audited `@noble/*` pure-JavaScript cryptography; all user content is protected at this layer:
+All user content is protected at this layer:
 
 - **Hybrid Key Agreement**: Deterministic role assignment via relay-assigned `clientId` pairs an ephemeral `X25519` (RFC 7748) exchange with `ML-KEM-768` (FIPS 203), defending against both classical and harvest-now-decrypt-later (HNDL) quantum adversaries.
 - **Room Password KDF**: `PBKDF2-SHA256` (210,000 iterations, salted with the room hash) derives room-isolated key material; the relay server never sees room passwords, and peers with different passwords remain cryptographically isolated.
 - **Transcript-Bound Key Schedule**: `HKDF-SHA256` binds `(X25519_SS || ML-KEM-768_SS || PBKDF2_RoomKey)` and the length-prefixed handshake transcript (room hash, peer IDs, ephemeral public keys, and KEM ciphertext) into independent directional keys (`nc-v2-i2r` / `nc-v2-r2i`) and a **128-bit Safety Number** (`8 × 4` uppercase hex groups).
 - **Authenticated Encryption & Anti-Replay**: All public messages, private chats, inline images, and file volumes use `AES-256-GCM` AEAD (NIST SP 800-38D) with random-prefix + 64-bit monotonic counter IVs, sender/recipient/sequence AAD binding, and strict directional anti-replay verification.
 
-### 2. Zero-Knowledge Relay Signaling Layer (`worker/index.js` / `server/server.js`)
+### 2. Zero-Knowledge Relay Signaling Layer (`shared/relay-crypto.js`, PQ v3)
 
-- Runs over `TLS 1.3` (WSS in production) with ephemeral `RSA-2048` server authentication (rotated every 24 hours in Cloudflare Durable Objects), `ECDH P-384` client-server key agreement, and `AES-256-CBC` signaling transport.
+Shared across `worker/index.js`, `server/server.js`, and `client/js/NodeCrypt.js`:
+
+- Runs over `TLS 1.3` (WSS in production) with `ML-DSA-65` (FIPS 204) post-quantum server authentication, `X25519 + ML-KEM-768` (FIPS 203) hybrid client-server key agreement, `HKDF-SHA256` key derivation, and `AES-256-GCM` authenticated signaling transport.
+- Cloudflare Workers shard WebSocket upgrades per room via `?r=<32-hex>` into isolated `ChatRoom` Durable Objects running the WebSocket Hibernation API (`acceptWebSocket`, `serializeAttachment`, `webSocketMessage`, `webSocketClose`, `webSocketError`) with automatic ping/pong handling.
 - Carries only hashed room identifiers, peer routing metadata, and opaque peer-to-peer PQ-E2EE ciphertexts; the relay server never observes plaintext usernames, passwords, messages, images, or files.
 
 ### Handshake & Encryption Flow
@@ -39,21 +46,21 @@ Implemented with audited `@noble/*` pure-JavaScript cryptography; all user conte
 ```mermaid
 sequenceDiagram
     participant A as Client A (Initiator)
-    participant S as Zero-Knowledge Relay Server
+    participant S as Zero-Knowledge Relay (?r=<32-hex> shard)
     participant B as Client B (Responder)
 
-    Note over A,B: Relay Signaling: TLS 1.3 + RSA-2048 / ECDH P-384 / AES-256-CBC
-    A->>S: WSS Connect + ECDH P-384 Handshake (verify RSA-2048 signature)
-    S-->>A: Assign clientId + establish AES-256-CBC signaling channel
-    B->>S: WSS Connect + ECDH P-384 Handshake (verify RSA-2048 signature)
-    S-->>B: Assign clientId + establish AES-256-CBC signaling channel
+    Note over A,B: PQ v3 Relay Signaling: TLS 1.3 + ML-DSA-65 / X25519 + ML-KEM-768 / HKDF-SHA256 / AES-256-GCM
+    A->>S: WSS Connect (?r=<32-hex>) + Hybrid Handshake (verify ML-DSA-65 signature)
+    S-->>A: Assign clientId + establish AES-256-GCM signaling channel
+    B->>S: WSS Connect (?r=<32-hex>) + Hybrid Handshake (verify ML-DSA-65 signature)
+    S-->>B: Assign clientId + establish AES-256-GCM signaling channel
 
     A->>S: Join Room (SHA-256 room hash only)
     B->>S: Join Room (SHA-256 room hash only)
     S-->>A: Encrypted member ID list (with selfId)
     S-->>B: Encrypted member ID list (with selfId)
 
-    Note over A,B: PQ-E2EE Layer: Derive room key locally via PBKDF2-SHA256 (210k)
+    Note over A,B: PQ-E2EE v2 Layer: Derive room key locally via PBKDF2-SHA256 (210k)
     Note over A: Deterministic role (A.id < B.id): generate ephemeral X25519 + ML-KEM-768 keys
     A->>S: pq-init (X25519 public key + ML-KEM-768 public key)
     S-->>B: Blind relay pq-init
@@ -72,11 +79,12 @@ sequenceDiagram
 
 | Layer | Implementation |
 | --- | --- |
-| Peer-to-Peer E2EE | `@noble/post-quantum` (`ML-KEM-768`), `@noble/curves` (`X25519`), `@noble/ciphers` (`AES-256-GCM`), `@noble/hashes` (`HKDF-SHA256`, `PBKDF2-SHA256`, `SHA-256`) |
-| Browser Crypto | Web Cryptography API (`RSA-2048`, `ECDH P-384`, `PBKDF2`, share-link `AES-GCM`) |
-| Relay Signaling | `aes-js` (`AES-256-CBC`), `js-sha256` |
+| Peer-to-Peer E2EE (v2) | `@noble/post-quantum` (`ML-KEM-768`), `@noble/curves` (`X25519`), `@noble/ciphers` (`AES-256-GCM`), `@noble/hashes` (`HKDF-SHA256`, `PBKDF2-SHA256`, `SHA-256`) |
+| Relay Signaling (v3, `shared/relay-crypto.js`) | `@noble/post-quantum` (`ML-DSA-65`, `ML-KEM-768`), `@noble/curves` (`X25519`), `@noble/ciphers` (`AES-256-GCM`), `@noble/hashes` (`HKDF-SHA256`, `SHA-256`) |
+| Browser Native Crypto | Web Cryptography API (share-link `AES-GCM` and CSPRNG) |
 | Client & Safety | Vanilla ES6+, Vite, `fflate` (async Blob Workers), `DOMPurify`, `@dicebear/core` |
-| Server Runtime | Cloudflare Workers + Durable Objects (primary) or Node.js `ws` (`server/server.js`) |
+| Server Runtime | Cloudflare Workers + sharded Durable Objects (WebSocket Hibernation + auto-ping) or Node.js 22 ESM + `ws@^8` (`server/server.js`) |
+| CI | GitHub Actions (`.github/workflows/ci.yml`, Node 22 via `.nvmrc`) |
 
 ## Deployment
 
@@ -102,7 +110,7 @@ You can also deploy continuously via **Cloudflare Workers Builds (GitHub integra
 
 ### Option 2: Docker or Self-Hosted Node.js (`server/server.js`)
 
-**Build and run with Docker:**
+**Build and run with Docker (`node:22-alpine` builders + `alpine:3.21` minimal runtime, bundling `shared/`):**
 
 ```bash
 git clone https://github.com/Banezzz/NodeCrypt.git
@@ -111,15 +119,15 @@ docker build -t nodecrypt .
 docker run -d --name nodecrypt -p 8080:80 nodecrypt
 ```
 
-**Standalone Node.js relay server:**
+**Standalone Node.js relay server (Node.js 22+ ESM):**
 
 ```bash
-npm install
+npm ci
 npm run build
-cd server && npm install && node server.js
+cd server && npm ci && node server.js
 ```
 
-`server/server.js` listens on `127.0.0.1:8088` for WebSocket upgrades (with full v2.0.0 `clientId` and member `selfId` relay metadata). Put Nginx or Caddy in front to serve `dist/` and proxy WebSocket upgrades to `127.0.0.1:8088`.
+`server/server.js` runs as an ES module (`"type": "module"`) with `ws@^8` and `../shared/relay-crypto.js`, listening on `127.0.0.1:8088` for WebSocket upgrades (full PQ v3 relay signaling and `clientId` / `selfId` metadata parity with `worker/index.js`). Put Nginx or Caddy in front to serve `dist/` and proxy WebSocket upgrades to `127.0.0.1:8088`.
 
 > Note: Outside `localhost`, browsers require **HTTPS / WSS** for Web Cryptography API (`crypto.subtle`) access. Always terminate TLS at your reverse proxy when self-hosting.
 
@@ -138,16 +146,24 @@ npm run dev
 # Unit test suite (Vitest + happy-dom)
 npm test
 
-# Static Worker/Client contract gates (workerd exports, CSP blob workers, chunk cap, PQ enforcement)
+# Static Worker/Client contract gates (Gates A–E: workerd exports, CSP blob workers,
+# chunk cap, full-stack PQ & deprecated crypto ban, DO Hibernation & per-room sharding)
 npm run verify:contract
 
 # Real two-peer headless Chrome E2E verification (Doctor/CSP, PQ Safety Number parity & modal,
 # encrypted messaging, and 2 KB + 350 KB multi-volume file SHA-256 integrity)
 npm run build && npm run verify:e2e -- --evidence-dir /tmp/verify-nodecrypt-proof
 
+# For live Cloudflare deployments where Bot Fight Mode / JS Detections injects a root-document
+# inline script blocked by CSP, pass --ignore-cf-jsd (strictly filters root origin inline
+# script-src/script-src-elem violations only, and logs them in report.json for auditability)
+npm run verify:e2e -- --url https://privacy.curvlabs.xyz --ignore-cf-jsd --evidence-dir /tmp/verify-live-proof
+
 # Lint
 npm run lint
 ```
+
+GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), using Node 22 via `.nvmrc`) runs on every `pull_request` and `push` to `main`: `npm run verify:contract`, `npm run lint`, ESLint on `shared/` and unit tests, `npm test`, `npm run build`, and `cd server && npm ci && node --check server.js`.
 
 ## Security Recommendations
 

@@ -5,7 +5,7 @@ Join and messaging lets first-time and returning users configure language/appear
 ## Sub-features
 
 - `welcome-wizard`: First-visit modal lets users pick English or Chinese and Light/Dark/System mode before entering the login card.
-- `login-join`: Submitting username, room name, and optional room password completes the relay signaling handshake (`RSA-2048` + `ECDH P-384` + `AES-256-CBC`) and opens the chat workspace.
+- `login-join`: Submitting username, room name, and optional room password connects to the per-room sharded Durable Object (`?r=<32-hex>`), completes the PQ v3 relay signaling handshake (`ML-DSA-65` + `X25519 + ML-KEM-768` + `HKDF-SHA256` + `AES-256-GCM` via `shared/relay-crypto.js`), and opens the chat workspace.
 - `random-room-and-password-toggle`: Clicking `#randomNodeBtn` (`.random-node-btn`, `Generate Random Room`) generates a `room-xxxxxx` name and 16-character strong password and automatically switches `#password` to `type="text"` so the generated password is immediately visible; clicking `.password-toggle-btn` (`#togglePasswordBtn`, placed after `<label>`) manually toggles `#password` between `password` and `text` with `aria-pressed` and `Show password` / `Hide password` labels.
 - `help-flip-card`: Clicking the help button flips the login card to show usage steps and the Post-Quantum Hybrid E2EE + blind relay security architecture.
 - `public-messaging`: Sending text in the main composer encrypts per peer with Post-Quantum Hybrid E2EE (`X25519 + ML-KEM-768 · AES-256-GCM`, `PBKDF2-SHA256` 210k room password KDF, `HKDF-SHA256` transcript-bound keys, and directional anti-replay counters) and renders bubbles in both sender and peer views.
