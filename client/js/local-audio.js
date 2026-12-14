@@ -118,13 +118,14 @@ export async function createLocalAudio(
 	signal.addEventListener('abort', close, { once: true });
 	try {
 		if (signal.aborted) throw new Error('cancelled');
+		if (mutedDetection && !Context()) throw new Error('Audio monitoring unavailable');
 		if (mutedDetection) sending = raw.clone();
 		outgoing = sending;
 		setMuted(muted);
 		const Audio = Context();
 		if (noise && !canDenoise()) throw new Error('noise');
 		if (Audio) {
-			context = new Audio({ sampleRate: 48000 });
+			context = noise ? new Audio({ sampleRate: 48000 }) : new Audio();
 			monitor = context.createAnalyser();
 			monitor.fftSize = 2048;
 			const data = new Float32Array(monitor.fftSize);
