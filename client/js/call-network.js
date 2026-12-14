@@ -208,7 +208,7 @@ function capVideo(settings, role, available, outgoing) {
 
 // One sample per peer connection, not per participant or track. Adapt quickly
 // under congestion, but require three good samples before raising video quality.
-export function networkMonitor({ links, onQuality, onLevel, mesh = false }) {
+export function networkMonitor({ links, onQuality, mesh = false }) {
 	const meter = trafficMeter();
 	let quality = 'auto';
 	let level = 0;
@@ -299,12 +299,10 @@ export function networkMonitor({ links, onQuality, onLevel, mesh = false }) {
 				if (++improving < 3) return;
 			}
 			improving = 0;
-			const changed = worst !== level;
-			if (changed || Math.abs(nextBudget - budget) > 0.15 * budget) {
+			if (worst !== level || Math.abs(nextBudget - budget) > 0.15 * budget) {
 				budget = nextBudget;
 				level = worst;
 				apply();
-				if (changed) onLevel?.(level);
 			}
 		} catch {
 			// Missing diagnostics must not terminate an encrypted call.
