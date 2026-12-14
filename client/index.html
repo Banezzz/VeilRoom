@@ -2,9 +2,9 @@
 <html lang="zh-CN">
 <head>	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
-	<title>NodeCrypt</title>
+	<title>VeilRoom</title>
 	<link rel="manifest" href="/manifest.webmanifest">
-	<link rel="apple-touch-icon" href="/nodecrypt-192.png">
+	<link rel="apple-touch-icon" href="/veilroom-192.png">
 	<meta name="theme-color" content="#111827">
 	<link rel="stylesheet" href="css/variables.css">
 	<link rel="stylesheet" href="css/animations.css">
@@ -12,16 +12,17 @@
 	<link rel="stylesheet" href="css/body.css">
 	<link rel="stylesheet" href="css/phone.css">
 	<link rel="stylesheet" href="css/form-animation.css">
-	<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">	<meta name="description" content="NodeCrypt - True end-to-end encrypted chat system, no database, all messages encrypted locally, server only relays encrypted data, supports Cloudflare Workers, Docker, self-hosting and local development.">
-	<meta name="keywords" content="end-to-end encryption, post-quantum, ML-KEM-768, ML-DSA-65, X25519, AES-256-GCM, security, chat, WebSocket, Cloudflare Workers, Durable Objects, JavaScript, E2EE, anonymous communication, open source, NodeCrypt, shuaiplus">
-	<meta name="author" content="shuaiplus">
-	<meta property="og:title" content="NodeCrypt - End-to-End Encrypted Chat System">
-	<meta property="og:description" content="NodeCrypt is a zero-knowledge, end-to-end encrypted open source chat system where all encryption and decryption is done locally on the client side, and servers cannot access plaintext. Supports multi-platform deployment, secure, anonymous, no message history.">
+	<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+	<meta name="description" content="VeilRoom is an open-source app for end-to-end encrypted chat, file sharing, voice and video meetings, and screen sharing. Join in your browser without an account.">
+	<meta name="keywords" content="VeilRoom, end-to-end encryption, post-quantum, ML-KEM-768, private chat, video conferencing, screen sharing, WebRTC, self-hosted, open source">
+	<meta name="author" content="banezzz">
+	<meta property="og:title" content="VeilRoom · Encrypted chat and meetings">
+	<meta property="og:description" content="VeilRoom is an open-source app for end-to-end encrypted chat, file sharing, voice and video meetings, and screen sharing. Join in your browser without an account.">
 	<meta property="og:type" content="website">
-	<meta property="og:image" content="/assets/favicon.svg">
+	<meta property="og:image" content="/veilroom-512.png">
 	<meta name="twitter:card" content="summary">
-	<meta name="twitter:title" content="NodeCrypt - End-to-End Encrypted Chat System">
-	<meta name="twitter:description" content="NodeCrypt is a zero-knowledge, end-to-end encrypted open source chat system where all encryption and decryption is done locally on the client side, and servers cannot access plaintext.">
+	<meta name="twitter:title" content="VeilRoom · Encrypted chat and meetings">
+	<meta name="twitter:description" content="VeilRoom is an open-source app for end-to-end encrypted chat, file sharing, voice and video meetings, and screen sharing. Join in your browser without an account.">
 	<style>
 		/* 添加一个预加载样式，避免闪烁 */
 		.preload * {
@@ -67,8 +68,8 @@
 					</button>					<h2 data-i18n="help.usage_guide"></h2>
 					<div class="help-content">
 						<div class="help-section">
-							<h3 data-i18n="help.what_is_nodecrypt"></h3>
-							<p data-i18n="help.what_is_nodecrypt_desc"></p>
+							<h3 data-i18n="help.what_is_veilroom"></h3>
+							<p data-i18n="help.what_is_veilroom_desc"></p>
 						</div>
 						
 						<div class="help-section">
@@ -96,6 +97,11 @@
 							</div>
 						</div>
 						
+						<div class="help-section">
+							<h3 data-i18n="help.meetings"></h3>
+							<p data-i18n="help.meetings_desc"></p>
+						</div>
+
 						<div class="help-section">
 							<h3 data-i18n="help.security_features"></h3>
 							<ul>
@@ -135,7 +141,7 @@
 						<!-- Security Architecture Section -->
 						<div class="help-section security-framework-section">
 							<h3>🛡️ <span data-i18n="security.framework_title">Security Architecture</span></h3>
-							<p data-i18n="security.framework_intro" class="framework-intro">NodeCrypt uses full-stack Post-Quantum Hybrid cryptography, separating peer-to-peer E2EE from the zero-knowledge relay signaling layer:</p>
+							<p data-i18n="security.framework_intro" class="framework-intro">VeilRoom protects messages and media end to end. A separate encrypted channel carries relay signaling.</p>
 
 							<div class="encryption-layers">
 								<div class="encryption-layer">
@@ -165,7 +171,7 @@
 				</div>			</div>
 		</div>
 		<div class="powered-by">
-			Powered by <a href="https://github.com/Banezzz/NodeCrypt" target="_blank" rel="noopener">NodeCrypt</a> v2.1.0 &copy; 2025&ndash;2027 by <a href="https://github.com/shuaiplus" target="_blank" rel="noopener">@shuaiplus</a> &amp; <a href="https://x.com/banezh" target="_blank" rel="noopener">@banezh</a>
+			<a href="https://github.com/Banezzz/VeilRoom" target="_blank" rel="noopener noreferrer">VeilRoom</a> v2.1.0 by <a href="https://github.com/Banezzz" target="_blank" rel="noopener noreferrer">banezzz</a>
 		</div>
 	</div><div class="container" id="chat-container" style="display:none;">
 		<div class="mobile-sidebar-mask" id="mobile-sidebar-mask"></div>

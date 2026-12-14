@@ -24,14 +24,14 @@ Verify user-confirmed invitation redemption, local media protections, operator i
 - Click `Security` (`#sidebar-security-btn`) in the left sidebar to open `.security-info-modal` (close via `.security-info-close`, backdrop click, or `Escape`).
 - Inspect HTTP response headers on `/` and `/api/health`, or send a WebSocket upgrade request with an untrusted `Origin` header.
 
-## Driving it with verify-nodecrypt
+## Driving it with verify-veilroom
 
 Preconditions:
 
-- Target NodeCrypt server passes `node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs --doctor-only --url <url>`.
+- Target VeilRoom server passes `node .agents/skills/verify-veilroom/scripts/verify-e2e.mjs --doctor-only --url <url>`.
 - Static contract gate (`npm run verify:contract`) passes.
 
-- **Verify strict HTTP headers and CSP.** Run `node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs --doctor-only --url <url>`. Confirm `doctor.ok === true`, `cspChecks.hasWorkerSrcBlob === true`, `cspChecks.scriptSrcExcludesUnsafeInline === true`, `cspChecks.scriptSrcExcludesBlob === true`, `x-frame-options: "DENY"`, `x-content-type-options: "nosniff"`, and `referrer-policy: "no-referrer"`.
+- **Verify strict HTTP headers and CSP.** Run `node .agents/skills/verify-veilroom/scripts/verify-e2e.mjs --doctor-only --url <url>`. Confirm `doctor.ok === true`, `cspChecks.hasWorkerSrcBlob === true`, `cspChecks.scriptSrcExcludesUnsafeInline === true`, `cspChecks.scriptSrcExcludesBlob === true`, `x-frame-options: "DENY"`, `x-content-type-options: "nosniff"`, and `referrer-policy: "no-referrer"`.
 - **Create a host invitation.** Generate a 10-minute, single-use invitation for a password-protected room with the encrypted password included. Verify the QR code encodes the same URL as `#invite-url` locally. Never submit it to a web-based decoder. Open the fragment without confirming and check that the address bar is scrubbed and no device permission prompt appears.
 - **Redeem and revoke.** Submit the nickname once. Verify that a second redemption fails, even if the first guest did not join the meeting. Create a one-hour reusable link, then replace it. Verify old links fail and `#revoke-invite` invalidates the current one. Test expiration and empty-room cleanup separately. Manual entry with a known password must still work.
 - **Check guest scope.** A guest-generated chat link cannot supply a room password or create a host grant. Test host invitations with the password excluded, muted preflight and approval required. Links must not bypass room policy or direct-IP consent.

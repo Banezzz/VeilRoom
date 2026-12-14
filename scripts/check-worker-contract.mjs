@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Static contract gates for NodeCrypt Cloudflare Worker & Client invariants.
+ * Static contract gates for VeilRoom Cloudflare Worker & Client invariants.
  *
  * Enforces five recurring-regression invariants derived from PR #3 / PR #4 / PQ E2EE v2 / v2.1:
  *   Gate A: Workerd entrypoint export safety (worker/index.js named exports)

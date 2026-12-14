@@ -8,8 +8,8 @@ import {
 	dismissChatNotifications
 } from './chat-expiry.js';
 export { clearRoomHistory, clearOnMeetingLeave, emergencyExit };
-// Room management logic for NodeCrypt web client
-// NodeCrypt 网页客户端的房间管理逻辑
+// Room management logic for VeilRoom web client
+// VeilRoom 网页客户端的房间管理逻辑
 
 import {
 	createAvatarSVG

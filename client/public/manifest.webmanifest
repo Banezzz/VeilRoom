@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "NodeCrypt",
-  "short_name": "NodeCrypt",
+  "name": "VeilRoom",
+  "short_name": "VeilRoom",
   "description": "Private chat and encrypted meetings",
   "start_url": "/",
   "scope": "/",
@@ -9,7 +9,7 @@
   "theme_color": "#111827",
   "background_color": "#111827",
   "icons": [
-    { "src": "/nodecrypt-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/nodecrypt-512.png", "sizes": "512x512", "type": "image/png" }
+    { "src": "/veilroom-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/veilroom-512.png", "sizes": "512x512", "type": "image/png" }
   ]
 }
