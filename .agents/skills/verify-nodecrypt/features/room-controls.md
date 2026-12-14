@@ -18,7 +18,7 @@ Room controls let a user join additional rooms in the same session, switch betwe
 ## How to get to it (user POV)
 
 - In an active room open `#call-toggle`, select `#call-mode` and `#call-kind`, confirm direct IP disclosure or enter the site call code, then select `#call-join`. Use `#call-leave` to hang up.
-- Operators open `/usage/` on a monitoring-enabled Worker and enter the separate usage code. No room join is required.
+- Operators open the root of the dedicated `CALL_STATS_HOST` origin and enter the separate usage code. No room join is required.
 - Click `.join-room` (`Enter a Room`) in `#sidebar` to open `.login-modal` (`#login-form-modal`), fill `#userName-modal`, `#roomName-modal`, `#password-modal` (optionally using `#togglePasswordBtn-modal` or `#randomNodeBtn-modal`), and click `.login-btn` (or `.login-modal-close` to dismiss).
 - Click any `.room` item in `#room-list` to switch active rooms.
 - Click `#more-btn` in `#main-header` and choose `Clear Chat & Cache` (`.more-menu-item[data-action="clear"]`) to purge local room messages/cache, or `Exit` (`.more-menu-item[data-action="exit"]`) to leave the active room.

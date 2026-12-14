@@ -131,12 +131,13 @@ Share only the access code privately with trusted callers. The site receives tha
 
 Direct P2P uses no Realtime media egress. [Cloudflare Realtime pricing](https://developers.cloudflare.com/realtime/sfu/platform/pricing/) includes 1,000 GB of monthly egress shared by TURN and SFU on the same account. Additional traffic costs $0.05 per GB. Workers and Durable Objects have separate quotas.
 
-**Operator dashboard** Open `/usage/` on your site and enter the independent operator code. View current-cycle usage, the remaining free allowance and daily TURN and SFU egress in UTC. Refresh manually or enable 60-second updates. The dashboard keeps the entered code in memory only.
+**Operator dashboard** Attach a dedicated [Custom Domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) such as `stats.example.com` to the same Worker. Preserve existing chat hosts and routes. Open `https://stats.example.com/` and enter the independent operator code. View current-cycle usage, the remaining free allowance and daily TURN and SFU egress in UTC. Refresh manually or enable 60-second updates. The dashboard keeps the entered code in memory only.
 
-Configure the following on the target Worker. Store the first three values as Secrets. The last two settings are optional.
+The chat host exposes neither a dashboard link nor its API. Use `npm run build:docker` for Docker and standalone builds that omit the dashboard. The stats host rejects chat WebSockets. Configure the first four settings below on the target Worker. Store the operator code and API token as Secrets. The final two settings are optional.
 
 | Setting | Value |
 | --- | --- |
+| `CALL_STATS_HOST` | Dedicated lowercase hostname, such as `stats.example.com`, without scheme, port or path. Use a different hostname from chat. |
 | `CALL_ACCOUNT_ID` | Use the Cloudflare account ID that owns the Realtime resources. |
 | `CALL_ANALYTICS_TOKEN` | Create an [Analytics API token](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/) restricted to that account with `Account → Account Analytics → Read`. |
 | `CALL_USAGE_CODE` | Generate an independent operator code using the same character rules as `CALL_ACCESS_CODE`. Use different values and keep the operator code private. |

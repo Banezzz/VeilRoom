@@ -103,7 +103,7 @@ Direct calls work with the Worker or standalone relay. On Workers, enable only t
 
 ### Operator usage dashboard
 
-Serve the operator dashboard at `/usage/`. Authenticate same-origin `POST /api/calls/usage` with the separate `CALL_USAGE_CODE` bearer code. Never send the account's `CALL_ANALYTICS_TOKEN` to the browser. Scope it to Account Analytics Read for `CALL_ACCOUNT_ID`. Keep operator input in memory. The dashboard can refresh every 60 seconds. GraphQL results may be cached per isolate for up to 30 seconds.
+Serve the operator dashboard only at the root of `CALL_STATS_HOST` (a dedicated lowercase Custom Domain on the same Worker). Block the UI, dashboard-specific assets and usage API on the chat hostname. Authenticate same-origin `POST /api/calls/usage` with the separate `CALL_USAGE_CODE` bearer code. Never send the account's `CALL_ANALYTICS_TOKEN` to the browser. Scope it to Account Analytics Read for `CALL_ACCOUNT_ID`. Keep operator input in memory. The dashboard can refresh every 60 seconds. GraphQL results may be cached per isolate for up to 30 seconds.
 
 - Use account-wide TURN and SFU egress for the cycle starting on `CALL_CYCLE_DAY` (UTC 1–31, default 1, clamped to month end). Keep estimated remaining free allowance distinct from headroom to `CALL_STOP_GB` (0–1,000 GB, default 900 with monitoring).
 - Any monitoring configuration enables checks. Deny new TURN credentials and SFU sessions on missing or failed monitoring, or at the threshold. Zero pauses issuance. Preserve established sessions, direct calls and chat. Deployments without monitoring configuration keep their prior behavior.

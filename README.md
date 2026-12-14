@@ -131,12 +131,13 @@ NodeCrypt 不录制通话。应用不会把媒体、通话密钥或用户输入�
 
 P2P 直连不消耗 Realtime 媒体出站额度。按 [Cloudflare Realtime 定价](https://developers.cloudflare.com/realtime/sfu/platform/pricing/)，同一账户的 TURN 和 SFU 每月共享前 1,000 GB 免费出站流量，超出部分按每 GB 0.05 美元计费。Workers 和 Durable Objects 各自计量。
 
-**站长面板** 打开本站 `/usage/`，输入独立的站长查询码，查看本周期用量、免费余额和按 UTC 日拆分的 TURN、SFU 出站流量。可手动刷新或每 60 秒自动更新。页面仅在内存中保留查询码。
+**站长面板** 在同一个 Worker 上额外绑定一个独立的 [Custom Domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)（例如 `stats.example.com`）。保留原有聊天域名和路由。打开 `https://stats.example.com/`，输入独立的站长查询码，查看本周期用量、免费余额和按 UTC 日拆分的 TURN、SFU 出站流量。可手动刷新或每 60 秒自动更新。页面仅在内存中保留查询码。
 
-在目标 Worker 配置前三项 Secrets。后两项可按需设置。
+主站没有费用入口，也不提供查询 API。Docker 和纯静态部署用 `npm run build:docker` 构建，产物不含面板。统计域名不接收聊天 WebSocket。请在目标 Worker 上配置下表前四项，查询码和 API Token 必须使用 Secrets。后两项可按需设置。
 
 | 配置 | 设置方法 |
 | --- | --- |
+| `CALL_STATS_HOST` | 独立的统计域名，小写且不含协议、端口或路径，例如 `stats.example.com`。不得使用聊天域名。 |
 | `CALL_ACCOUNT_ID` | 使用 Realtime 资源所在的 Cloudflare 账户 ID。 |
 | `CALL_ANALYTICS_TOKEN` | 创建仅限目标账户的 [Analytics API Token](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/)，授予 `Account → Account Analytics → Read`。 |
 | `CALL_USAGE_CODE` | 单独生成站长查询码，字符规则同 `CALL_ACCESS_CODE`。两码不得相同。请勿将查询码分发给通话成员。 |
@@ -145,7 +146,7 @@ P2P 直连不消耗 Realtime 媒体出站额度。按 [Cloudflare Realtime 定�
 
 **控制新增用量** 任一监测项或保护线生效后，Worker 会在签发新的 TURN 凭据或创建 SFU 会话前检查账户用量。达到保护线、配置不完整或无法获取用量时，拒绝新请求。已建立的通话不会被强制挂断，文字和直连仍可使用。已有部署完全不配置监测和保护线时沿用原行为。
 
-例如，本周期已用 875 GB 时，距免费上限还剩 125 GB，距默认保护线还剩 25 GB。保护线只限制本站新增会话。同账户内其他应用和正在通话的用户仍会消耗额度。统计来自 Cloudflare GraphQL，覆盖整个账户，单个 Worker 实例可缓存结果最多 30 秒。数据可能延迟、[采样](https://developers.cloudflare.com/analytics/graphql-api/sampling/)或包含重叠转发路径，最终费用请以账单为准。
+例如，本周期已用 875 GB 时，距免费上限还剩 125 GB，距默认保护线还剩 25 GB。保护线只限制本站新增会话。同账户内其他应用和正在通话的用户仍会消耗额度。统计来自 [Cloudflare GraphQL](https://developers.cloudflare.com/realtime/turn/analytics/)，覆盖整个账户，单个 Worker 实例可缓存结果最多 30 秒。数据可能延迟、[采样](https://developers.cloudflare.com/analytics/graphql-api/sampling/)或包含重叠转发路径，最终费用请以账单为准。
 
 TURN 和 SFU 每人每次限 55 分钟，短期凭证或会话控制令牌一小时过期。服务端限制突发请求，还可按 `wrangler.toml` 示例配置区域限流。请为在途流量预留余量。要避免本部署产生 Realtime 超额费用，保留仅直连配置。
 

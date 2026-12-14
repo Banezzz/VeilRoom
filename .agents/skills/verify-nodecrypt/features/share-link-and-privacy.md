@@ -16,7 +16,7 @@ Share links and privacy controls let users generate AES-GCM encrypted room invit
 
 ## How to get to it (user POV)
 
-- Open `#call-toggle` in a room. Compare direct consent (`#call-consent`) with a configured managed mode (`#call-access`). Only the operator uses the separate `/usage/` page.
+- Open `#call-toggle` in a room. Compare direct consent (`#call-consent`) with a configured managed mode (`#call-access`). Only the operator uses the dedicated `CALL_STATS_HOST` hostname. Verify that the main site has no dashboard link and rejects the usage API.
 - Inside a joined room, click the header three-dot menu (`#more-btn`) and select `Share` (`.more-menu-item[data-action="share"]`).
 - Open the copied `#r=...&p=...` URL in a new browser tab or fresh profile to land on the pre-filled, locked `#login-form`.
 - Click any peer's verify shield button (`.member-verify-btn`) inside `#member-list` to open `.safety-number-modal` (close via `.safety-number-close`, backdrop `.safety-number-bg`, or `Escape`), compare the 8-group Safety Number out-of-band, or click `.safety-number-copy-btn` to copy it.
