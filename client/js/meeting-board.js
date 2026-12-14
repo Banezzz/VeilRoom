@@ -12,6 +12,7 @@ export function meetingBoard({ send, isHost, onChange }) {
 	canvas.height = 720;
 	canvas.setAttribute('aria-label', t('共享白板', 'Shared whiteboard'));
 	const ctx = canvas.getContext('2d');
+	if (!ctx) return null;
 	function reset() {
 		ctx.fillStyle = 'white';
 		ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -70,7 +71,7 @@ export function meetingBoard({ send, isHost, onChange }) {
 		else if (!timer) timer = setTimeout(flush, 90);
 	}
 	canvas.onpointerdown = (e) => {
-		if (pointer != null) return;
+		if (pointer !== null && pointer !== undefined) return;
 		canvas.setPointerCapture(e.pointerId);
 		pointer = e.pointerId;
 		draw(e);

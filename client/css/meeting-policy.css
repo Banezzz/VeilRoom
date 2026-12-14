@@ -80,3 +80,21 @@
 	color: white;
 	border-color: transparent;
 }
+
+@media (min-width: 769px) {
+	.login-container .flip-card:has(.room-policy-open) {
+		height: min(580px, calc(100dvh - 90px));
+	}
+	.login-container .flip-card-front:has(.room-policy-open) {
+		padding-top: 26px;
+	}
+}
+.login-container #login-form:has(.room-policy-open) {
+	gap: 12px;
+}
+.login-container .flip-card-front:has(.room-policy-open) .input-group {
+	margin-bottom: 3px;
+}
+.login-container .flip-card-front:has(.room-policy-open) .preferences-btn {
+	margin-top: 10px;
+}

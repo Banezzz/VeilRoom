@@ -90,9 +90,22 @@ export async function startCaptions(track, lang, signal, send, ended) {
 	const C = recognizer();
 	const options = { langs: [lang], processLocally: true };
 	if (!C || !track?.enabled || track.readyState !== 'live') throw new Error('captions');
-	const status = await C.available(options);
+	let status = await C.available(options);
+	if (signal.aborted || track.readyState !== 'live' || !track.enabled) return;
+	if (status === 'downloadable' && typeof C.install === 'function') {
+		const en = document.documentElement.lang?.startsWith('en');
+		if (
+			window.confirm(
+				en
+					? 'Install the browser’s offline speech pack for this language?'
+					: '安装浏览器的本地语音包以识别此语言？'
+			)
+		) {
+			if (await C.install(options)) status = await C.available(options);
+		}
+	}
 	if (status !== 'available') throw new Error('pack');
-	if (signal.aborted) return;
+	if (signal.aborted || track.readyState !== 'live' || !track.enabled) return;
 	const speech = new C();
 	speech.processLocally = true;
 	if (speech.processLocally !== true) throw new Error('captions');
