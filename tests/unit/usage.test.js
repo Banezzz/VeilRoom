@@ -57,7 +57,12 @@ describe('isolated operator dashboard and account budget', () => {
 
 	it('isolates assets, usage credentials, and the chat entry point by path', async () => {
 		const env = { ...config };
-		for (const path of ['/api/calls/usage', '/usage/', '/%75sage/index.html', '/assets/usage-test.js']) {
+		for (const path of [
+			'/api/calls/usage',
+			'/usage/',
+			'/%75sage/index.html',
+			'/assets/usage-test.js',
+		]) {
 			expect((await request(env, main, path, null)).status).toBe(404);
 		}
 		const page = await request(env, admin, '/stats', null);
@@ -173,6 +178,29 @@ describe('isolated operator dashboard and account budget', () => {
 		expect(JSON.parse(api.mock.lastCall[1].body).query).toContain(
 			'datetime_lt:"2026-03-01T00:01:10Z"'
 		);
+	});
+
+	it('preserves voice capacity while refusing new video sessions above the video line', async () => {
+		const env = { ...config, CALL_VIDEO_STOP_GB: '800' };
+		const { command } = managedFixture(env);
+		expect(command('sfu', 0, 'end').ok).toBe(true);
+		expect(
+			command('sfu', 0, 'configure', { policy: { connection: 'sfu', voiceOnly: false } }).ok
+		).toBe(true);
+		const video = command('sfu', 0, 'join', { mode: 'sfu' });
+		expect(video.ok).toBe(true);
+		api.mockResolvedValueOnce(result({ ...empty, sfu: [row('2026-03-01', 875e9)] }));
+		const endpoint = '/api/calls/sfu/sessions/new';
+		expect((await request(env, main, endpoint, video.token)).status).toBe(429);
+		expect(command('sfu', 0, 'end').ok).toBe(true);
+		expect(
+			command('sfu', 0, 'configure', { policy: { connection: 'sfu', voiceOnly: true } }).ok
+		).toBe(true);
+		const voice = command('sfu', 0, 'join', { mode: 'voice-sfu' });
+		expect(voice.ok).toBe(true);
+		api.mockResolvedValueOnce(Response.json({ sessionId: 'd'.repeat(64) }));
+		expect((await request(env, main, endpoint, voice.token)).status).toBe(200);
+		expect(api).toHaveBeenCalledTimes(2);
 	});
 
 	it('refreshes at midnight even inside the cache window', async () => {

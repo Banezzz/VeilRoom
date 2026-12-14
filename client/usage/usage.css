@@ -184,3 +184,10 @@ footer div { color: var(--ink); font-weight: 500; }
 	.legend, table { font-size: 13px; }
 	#dashboard h2 { font-size: 16px; }
 }
+
+.mix { margin-top: 18px; }
+.mix .metrics { margin-block: 12px; }
+#notify[aria-pressed=true] { color:var(--ink);border-color:currentColor }
+#alert-summary { color: var(--accent, #d86522); font-weight: 600; }
+#alert-summary:empty { display:none }
+.actions {flex-wrap:wrap}

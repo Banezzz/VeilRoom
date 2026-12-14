@@ -1,5 +1,6 @@
 // This namespace key cannot be reached through the public, hex-only shard router.
 // The aggregate is advisory and never feeds authorization or the spending limit.
+const lastReports = new WeakMap();
 const bucketName = 'nodecrypt-live-traffic';
 const endpoint = 'https://meter.internal/';
 const minute = 60000;
@@ -20,8 +21,8 @@ export function recordTraffic(env, member, bytes) {
 	if (!lease || lease.until <= Date.now() || !env.CALL_ANALYTICS_TOKEN || !bytes) return;
 	const { audio, camera, screen } = bytes;
 	if (![audio, camera, screen].every(valid) || !(audio + camera + screen)) return;
-	if (member.lastReport > Date.now() - 10000) return;
-	member.lastReport = Date.now();
+	if (lastReports.get(member) > Date.now() - 10000) return;
+	lastReports.set(member, Date.now());
 	return meter(env).fetch(endpoint, {
 		method: 'POST',
 		body: JSON.stringify({ audio, camera, screen }),

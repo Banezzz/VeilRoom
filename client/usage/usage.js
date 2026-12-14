@@ -18,6 +18,36 @@ let request;
 let timer;
 let failure;
 let selectedDay;
+let notify = false,
+	previousAlert = '',
+	denied = false;
+function notificationLabel() {
+	$('notify').hidden = !('Notification' in window);
+	$('notify').setAttribute('aria-pressed', String(notify));
+	set(
+		'notify',
+		denied
+			? t('提醒权限未开启', 'Permission denied')
+			: notify
+				? t('关闭提醒', 'Disable alerts')
+				: t('开启提醒', 'Enable alerts')
+	);
+}
+$('notify').onclick = async () => {
+	if (notify) notify = false;
+	else {
+		const grant = await Notification.requestPermission();
+		if (!snapshot) return;
+		notify = grant === 'granted';
+		denied = !notify;
+	}
+	previousAlert = '';
+	if (notify) {
+		$('auto').checked = true;
+		schedule();
+	}
+	render();
+};
 
 function volume(gb) {
 	const [scale, label] =
@@ -100,7 +130,62 @@ function renderTotals() {
 			? t('，距保护线 ', ' · Remaining until limit ') + balance(data.stopGB - used, used)
 			: '';
 	set('guard', guardLabel + margin);
-	const warning = used >= data.stopGB * 0.8 || projected >= data.stopGB;
+	const prior = data.daily.slice(0, -1);
+	const baseline = prior.length ? prior.reduce((sum, r) => sum + size(r), 0) / prior.length : 0;
+	const spike = prior.length >= 2 && size(data.daily.at(-1)) > Math.max(1, baseline * 2);
+	const warning = spike || used >= data.stopGB * 0.8 || projected >= data.stopGB;
+	const alert = data.blocked
+		? t('已暂停新的托管会议连接。', 'New managed connections paused.')
+		: data.videoBlocked
+			? t('视频保护线已触发，请优先使用纯语音。', 'Video limit reached. Use voice-only meetings.')
+			: spike
+				? t(
+						'今日流量超过此前日均的两倍，请核对用量。',
+						'Traffic today exceeds twice the previous daily average.'
+					)
+				: warning
+					? t(
+							'已达到保护线的 80% 或预计本期将触发保护。',
+							'Usage reached 80% of the limit or is projected to cross it.'
+						)
+					: '';
+	set('alert-summary', alert);
+	if (
+		notify &&
+		!failure &&
+		alert &&
+		alert !== previousAlert &&
+		Notification.permission === 'granted'
+	) {
+		try {
+			new Notification('NodeCrypt', { body: alert, tag: 'nodecrypt-usage' });
+		} catch {
+			notify = false;
+			denied = true;
+		}
+	}
+	if (!failure) previousAlert = alert;
+	const eta =
+		average > 0 && projected >= data.includedGB && remaining > 0
+			? dateAt(Math.min(end - 1, at + (remaining / average) * DAY))
+			: remaining === 0
+				? t('已用完', 'Depleted')
+				: t('本期预计不会用完', 'Not expected this cycle');
+	set(
+		'estimate',
+		t('按当前日均，免费额度预计用完时间 · ', 'Estimated allowance exhaustion · ') +
+			eta +
+			t(' · 视频保护线 ', ' · Video limit ') +
+			volume(data.videoStopGB ?? data.stopGB) +
+			t(' · 提醒仅在面板打开并刷新时生效。', ' · Alerts require an open, refreshing panel.')
+	);
+	for (const kind of ['audio', 'camera', 'screen']) {
+		const bytes = data.traffic?.[kind];
+		set(
+			'mix-' + kind,
+			Number.isFinite(bytes) && bytes > 0 ? volume(bytes / GB) : t('暂无采样', 'No samples')
+		);
+	}
 	$('status').className = failure || data.blocked ? 'blocked' : warning ? 'warn' : '';
 	set(
 		'status',
@@ -279,6 +364,7 @@ function errorMessage() {
 }
 
 function render() {
+	notificationLabel();
 	$('gate').hidden = !!snapshot;
 	$('lock').hidden = $('dashboard').hidden = !snapshot;
 	$('refresh').disabled = $('login-button').disabled = $('code').disabled = !!request;
@@ -303,11 +389,13 @@ function render() {
 
 function schedule() {
 	clearTimeout(timer);
-	if (!document.hidden && $('auto').checked && snapshot && !request)
+	if ((!document.hidden || notify) && $('auto').checked && snapshot && !request)
 		timer = setTimeout(load, 60000);
 }
 
 function signOut() {
+	notify = false;
+	previousAlert = '';
 	request?.abort();
 	request = null;
 	snapshot = null;
