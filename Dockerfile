@@ -24,6 +24,7 @@ RUN npm ci --no-audit
 
 # Copy source code, shared PQ crypto module, and configuration files
 COPY vite.config.js LICENSE ./
+COPY scripts/build-proof.mjs ./scripts/
 COPY shared/ ./shared/
 COPY client/ ./client/
 

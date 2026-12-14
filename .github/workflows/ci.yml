@@ -3,8 +3,11 @@ name: CI
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
+  workflow_call:
+    outputs:
+      fingerprint:
+        description: SHA-256 of the browser build manifest
+        value: ${{ jobs.verify.outputs.fingerprint }}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -16,6 +19,8 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      fingerprint: ${{ steps.proof.outputs.fingerprint }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -43,6 +48,23 @@ jobs:
 
       - name: Build production client
         run: npm run build
+
+      - name: Verify and summarize the browser build manifest
+        id: proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -e '.schema == 1 and .repository == env.GITHUB_REPOSITORY and
+            .commit == env.GITHUB_SHA and any(.files[]; .path == "index.html")' dist/build-proof.json
+          fingerprint=$(sha256sum dist/build-proof.json | cut -d ' ' -f 1)
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+          {
+            echo '### VeilRoom browser build'
+            echo
+            echo "Commit \`$GITHUB_SHA\`"
+            echo
+            echo "Manifest SHA-256 \`$fingerprint\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify standalone Node.js relay server (isolated without root node_modules)
         run: |
