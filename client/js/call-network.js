@@ -172,7 +172,7 @@ function currentStats(stats, outgoing) {
 	}
 	const current = new Map(stats);
 	for (const stat of stats.values()) {
-		if (stat.type !== 'outbound-rtp' || stat.mid == null || active.has(stat.mid)) continue;
+		if (stat.type !== 'outbound-rtp' || typeof stat.mid !== 'string' || active.has(stat.mid)) continue;
 		current.delete(stat.id);
 		if (stat.remoteId) current.delete(stat.remoteId);
 	}
