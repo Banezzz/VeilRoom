@@ -47,6 +47,12 @@ WRANGLER_PID=$!
 
 **Readiness signal (not just process spawn):** Do not drive the UI until `GET http://127.0.0.1:18787/api/health` returns HTTP `200` with `{"ok":true}` AND `GET http://127.0.0.1:18787/` returns HTTP `200` with `<title>NodeCrypt</title>` and the Worker's `Content-Security-Policy` header.
 
+## Encrypted room calls
+
+Use `npm run verify:e2e -- --calls` on a local build with the default configuration and an up-to-date Chrome. The optional local run adds a third isolated participant. Web Audio and canvas stand in for physical capture devices. Chrome exchanges real WebRTC packets through the app's encrypted signaling path. The test checks consent, six incoming audio and video streams, mute, screen sharing, hangup and cleanup. A second session deliberately supplies incorrect receive keys and requires arriving RTP with zero decoded audio energy or video frames. Evidence includes only synthetic content.
+
+For the optional SFU interoperability test with a local RTP forwarder, follow the setup in `tests/unit/call-sfu-browser.js`. This test uses no Cloudflare credentials.
+
 ## Doctor
 
 Run a read-only Doctor check to confirm the target instance is healthy, running the Cloudflare Worker (not a plain static server), emitting the required CSP (`worker-src 'self' blob:` while `script-src` excludes `'unsafe-inline'` and `blob:`), and—for local targets—that the listening port is owned by your recorded server PID tree:

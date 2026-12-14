@@ -86,6 +86,32 @@ sequenceDiagram
 | Server Runtime | Cloudflare Workers + sharded Durable Objects (WebSocket Hibernation + auto-ping) or Node.js 22 ESM + `ws@^8` (`server/server.js`) |
 | CI | GitHub Actions (`.github/workflows/ci.yml`, Node 22 via `.nvmrc`) |
 
+## Room calls
+
+Open **Room call** and explicitly start or join. Calls start with audio by default. Mute, toggle the camera, share a screen, or collapse the gallery while chatting. Screen sharing replaces the camera. Restart the camera manually after sharing. Switching rooms, leaving, losing signaling or leaving the page stops capture. Anyone who joins the room may join its call, including late arrivals. For sensitive calls, use a strong room password and verify Safety Numbers over a trusted channel.
+
+| Mode | Limit | Connectivity and cost |
+| --- | ---: | --- |
+| Direct P2P | 4 | Works on Workers, Docker and static clients without Realtime keys. Each join requires explicit consent to expose your public IP to other callers. Uses free Cloudflare STUN and may fail on restrictive networks. |
+| TURN | 4 | Forces relay-only connections to hide IPs from peers. The relay sees IPs and timing. No automatic direct fallback. |
+| SFU | 16 | Cloudflare forwards encrypted media. Receive one speaker video plus all audio by default or switch to gallery mode. The SFU sees connection and track metadata. |
+
+**Encryption and storage**　Every mode encrypts encoded frames on top of WebRTC. Each outgoing track uses a fresh random 256-bit key distributed over the authenticated chat channel established with X25519 + ML-KEM-768. AES-256-GCM binds the track context and necessary clear Opus/VP8 packetizer headers. Receivers reject replayed frame counters. SFU publishers rotate keys on membership changes. NodeCrypt does not record calls or write media, call keys or access codes to files, chat history, browser storage or a server database. OS paging, browser diagnostics and participant recordings are outside the application's control.
+
+Use HTTPS (or localhost) and a current Chrome, Edge, Firefox or Safari with [WebRTC encoded transforms](https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransform), Opus and VP8. Incompatible browsers retain text chat. Calls never downgrade encryption. Screen sharing requires `getDisplayMedia`.
+
+### Optional Cloudflare Realtime setup
+
+TURN and SFU are disabled by default. Set the following Worker Secrets to opt in. Keep long-lived service credentials on the Worker and out of the repository and static client.
+
+- Generate a site-specific `CALL_ACCESS_CODE` with `openssl rand -hex 32` and share it privately with trusted callers. The site receives this code for verification. Never reuse a room password.
+- TURN requires `TURN_KEY_ID` and `TURN_KEY_API_TOKEN`. See [TURN credentials](https://developers.cloudflare.com/realtime/turn/generate-credentials/).
+- SFU requires `SFU_APP_ID` and `SFU_APP_SECRET`. See [SFU connection patterns](https://developers.cloudflare.com/realtime/sfu/get-started/connection-patterns/).
+
+Check `/api/calls` for enabled transports. Managed calls end after 55 minutes. TURN credentials and SFU control tokens expire after one hour. The Worker limits bursts and supports an optional per-location limiter shown in `wrangler.toml`. These limits cannot guarantee a zero bill. [Realtime pricing](https://developers.cloudflare.com/realtime/sfu/platform/pricing/) includes 1,000 GB of monthly egress shared between TURN and SFU, then $0.05/GB. Keep the default configuration to avoid Realtime overages. Workers and Durable Objects have separate quotas.
+
+With default settings, run `npm run build` followed by `npm run verify:e2e -- --calls` for a local three-party call and wrong-key rejection test with synthetic sources.
+
 ## Deployment
 
 ### Option 1: Cloudflare Workers (Recommended)

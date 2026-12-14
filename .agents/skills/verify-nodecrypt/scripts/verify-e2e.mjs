@@ -21,6 +21,7 @@
  */
 
 import crypto from 'node:crypto';
+import { verifyCalls } from './verify-calls.mjs';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -54,6 +55,8 @@ function parseArgs(argv) {
 			opts.port = Number(argv[++i]);
 		} else if (arg === '--pid' && argv[i + 1]) {
 			opts.pid = Number(argv[++i]);
+		} else if (arg === '--calls') {
+			opts.calls = true;
 		} else if (arg === '--doctor-only') {
 			opts.doctorOnly = true;
 		} else if (arg === '--ignore-cf-jsd') {
@@ -76,6 +79,9 @@ function parseArgs(argv) {
 		throw new Error('--doctor-only requires --url <url>');
 	}
 
+	if (opts.calls && opts.url && !['localhost', '127.0.0.1'].includes(new URL(opts.url).hostname)) {
+		throw new Error('--calls requires a local target');
+	}
 	return opts;
 }
 
@@ -86,6 +92,7 @@ Usage:
   node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs [options]
 
 Options:
+  --calls                 Check local 3-way WebRTC with synthetic capture devices
   --url <url>             Verify an existing local or deployed NodeCrypt URL
   --port <port>           Local wrangler dev port (default: ephemeral free port)
   --pid <pid>             Verify that <port> is owned by <pid> (or its descendants)
@@ -1284,6 +1291,22 @@ async function main() {
 		console.log(
 			`  [PASS] Multi-volume file verified byte-for-byte (${multiBytes} B, volumes=${report.checks.multiVolumeFileTransfer.totalVolumes}, sha256=${multiSha256})`
 		);
+
+		if (opts.calls) {
+			if (opts.evidenceDir) fs.mkdirSync(opts.evidenceDir, { recursive: true });
+			console.log('Checking three-way room calls with synthetic media sources...');
+			const carol = await createTab(cdp, 'carol');
+			await carol.navigate(report.targetUrl);
+			await dismissWelcomeAndJoin(carol, { userName: 'CarolE2E', roomName, password, timeoutMs: opts.timeoutMs });
+			await Promise.all([alice, bob].map((page) => waitForPeerJoined(page, 'CarolE2E', opts.timeoutMs)));
+			report.checks.calls = await verifyCalls(
+				[alice, bob, carol], opts.timeoutMs, opts.evidenceDir && path.join(opts.evidenceDir, 'call.png')
+			);
+			if (carol.runtimeExceptions.length || (await carol.collectPageCspViolations()).length) {
+				throw new Error('Third participant threw an exception or violated CSP');
+			}
+			console.log('  [PASS] Three-way audio, mute, video, screen share and teardown');
+		}
 
 		// 7. Test 4: Assert 0 app CSP violations & 0 uncaught runtime exceptions
 		const allCsp = [

@@ -27,6 +27,9 @@ import {
 	clearRoomFileTransfers
 } from './util.file.js';
 
+import { createRoomCall } from './room-call.js';
+import { createCallView } from './call-view.js';
+
 // Maximum messages to keep per room to prevent memory growth
 // 每个房间最大消息数量，防止内存增长
 const MAX_MESSAGES_PER_ROOM = 500;
@@ -34,6 +37,47 @@ const MAX_MESSAGES_PER_ROOM = 500;
 let roomsData = [];
 let activeRoomIndex = -1;
 let roomIdCounter = 0;
+
+const callServices = { relay: false, sfu: false };
+let requestedServices = false;
+let callView;
+function renderCall() {
+	const call = roomsData[activeRoomIndex]?.call;
+	callView?.render(call?.state() ?? {
+		roomId: '', connected: false, phase: 'idle', available: callServices, participants: []
+	});
+}
+
+export function setupRoomCalls() {
+	if (callView) return;
+	const active = () => roomsData[activeRoomIndex]?.call?.actions;
+	callView = createCallView({
+		join: (options) => active()?.join(options),
+		leave: () => active()?.leave(),
+		mute: () => active()?.mute(),
+		camera: () => active()?.camera(),
+		share: () => active()?.share(),
+		focus: () => active()?.focus()
+	});
+	window.addEventListener('pagehide', () => active()?.leave());
+	// The OS can go offline well before an established WebSocket times out.
+	window.addEventListener('offline', () => active()?.leave());
+	window.addEventListener('online', renderCall);
+}
+
+function discoverCallServices() {
+	if (requestedServices || !callView) return;
+	requestedServices = true;
+	// Static and Docker deployments have no managed media API. Direct mode remains opt-in.
+	fetch('/api/calls', { mode: 'same-origin', redirect: 'error', cache: 'no-store' })
+		.then((r) => r.ok && r.headers.get('content-type')?.includes('application/json') ? r.json() : {})
+		.then((data) => {
+			callServices.relay = data?.relay === true;
+			callServices.sfu = data?.sfu === true;
+			renderCall();
+		})
+		.catch(() => { requestedServices = false; });
+}
 
 // Generate a stable unique room ID
 // 生成稳定的唯一房间 ID
@@ -58,6 +102,8 @@ function emitConnectionStateChange(rd) {
 function setRoomConnectionState(rd, state) {
 	if (!rd || rd.connectionState === state) return false;
 	rd.connectionState = state;
+	if (state !== 'connected') rd.call?.reset();
+	else rd.call?.render();
 	emitConnectionStateChange(rd);
 	return true;
 }
@@ -119,7 +165,9 @@ export function getNewRoomData() {
 // 切换到指定索引的房间
 export function switchRoom(index) {
 	if (index < 0 || index >= roomsData.length) return;
+	if (activeRoomIndex !== index) roomsData[activeRoomIndex]?.call?.leave();
 	activeRoomIndex = index;
+	renderCall();
 	const rd = roomsData[index];
 	if (typeof rd.unreadCount === 'number') rd.unreadCount = 0;
 	const sidebarUsername = document.getElementById('sidebar-username');
@@ -172,6 +220,9 @@ export function joinRoom(userName, roomName, password, modal = null, onResult) {
 	newRd.roomName = roomName;
 	newRd.myUserName = userName;
 	newRd.password = password;
+	newRd.call = createRoomCall(newRd, () => {
+		if (roomsData[activeRoomIndex] === newRd) renderCall();
+	}, callServices);
 	newRd.connectionState = 'connecting';
 	roomsData.push(newRd);
 	const idx = roomsData.length - 1;
@@ -219,6 +270,7 @@ export function joinRoom(userName, roomName, password, modal = null, onResult) {
 			}
 		},
 		onServerSecured: () => {
+			discoverCallServices();
 			setRoomConnectionState(newRd, 'connected');
 			if (modal) modal.remove();
 			else {
@@ -237,6 +289,7 @@ export function joinRoom(userName, roomName, password, modal = null, onResult) {
 		onClientList: (list, selfId) => handleClientList(getRoomIndex(), list, selfId),
 		onClientLeft: (clientId) => handleClientLeft(getRoomIndex(), clientId),
 		onClientMessage: (msg) => handleClientMessage(getRoomIndex(), msg),
+		onCallSignal: (id, signal) => newRd.call.receive(id, signal),
 		onClientDecryptFailed: () => {
 			appendRoomSystemMsg(
 				newRd,
@@ -284,6 +337,7 @@ export function handleClientList(idx, list, selfId) {
 	});
 	if (selfId !== undefined) {
 		rd.myId = selfId;
+		rd.call?.render();
 	}
 	if (activeRoomIndex === idx) {
 		renderUserList(false);
@@ -321,6 +375,7 @@ export function handleClientSecured(idx, user) {
 		renderUserList(false);
 		renderMainHeader();
 	}
+	rd.call?.announce(user.clientId);
 	if (!rd.isInitialized) {
 		return;
 	}
@@ -345,6 +400,7 @@ export function handleClientSecured(idx, user) {
 export function handleClientLeft(idx, clientId) {
 	const rd = roomsData[idx];
 	if (!rd) return;
+	rd.call?.drop(clientId);
 	if (rd.privateChatTargetId === clientId) {
 		rd.privateChatTargetId = null;
 		rd.privateChatTargetName = null;
@@ -497,6 +553,7 @@ export function exitRoom() {
 	if (activeRoomIndex >= 0 && roomsData[activeRoomIndex]) {
 		const rd = roomsData[activeRoomIndex];
 		const exitingRoomId = rd.roomId;
+		rd.call?.reset();
 
 		// 1. Disconnect chat instance
 		if (rd.chat?.destruct) rd.chat.destruct();
@@ -533,6 +590,7 @@ export function exitRoom() {
 			return true;
 		} else {
 			activeRoomIndex = -1;
+			renderCall();
 			return false;
 		}
 	}

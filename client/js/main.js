@@ -78,6 +78,7 @@ import {
 // 从 room.js 中导入房间管理相关变量和函数
 // Import room-related variables and functions from room.js
 import {
+	setupRoomCalls,
 	roomsData,         // 当前所有房间的数据 / Data of all rooms
 	activeRoomIndex,   // 当前激活的房间索引 / Index of the active room
 	joinRoom,          // 加入房间的函数 / Function to join a room
@@ -165,6 +166,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
 	// 初始化登录表单 / Initialize login form
 	initLoginForm();
+	setupRoomCalls();
 
 	const loginForm = $id('login-form');               // 登录表单 / Login form
 
