@@ -1,3 +1,4 @@
+import { buildProof } from './scripts/build-proof.mjs';
 import { readFileSync } from 'node:fs';
 import {
 	defineConfig
@@ -11,7 +12,7 @@ export default defineConfig(({ mode }) => ({
 	base: './',
 	// Plugins
 	// 插件
-	plugins: [{
+	plugins: [buildProof(mode), {
 		name: 'bundled-resources',
 		apply: 'build',
 		generateBundle() {
