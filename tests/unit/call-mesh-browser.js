@@ -96,6 +96,7 @@ try {
 				b = playback(),
 				presentation = playback();
 			let left, right, report;
+			let presentationAllowed = false;
 			const common = {
 				config: { iceServers: [] },
 				onFailure: (e) => errors.push(e),
@@ -122,6 +123,7 @@ try {
 				onStream: (stream) => {
 					b.srcObject = stream;
 				},
+				canReceiveScreen: () => presentationAllowed,
 				onScreen: (stream) => {
 					presentation.srcObject = stream;
 				},
@@ -138,6 +140,10 @@ try {
 				'hot microphone'
 			);
 			await left.setScreen(screen);
+			if (pcs[0].getSenders().filter((s) => s.track).length !== 2)
+				throw Error('Published presentation without consent');
+			presentationAllowed = true;
+			right.refreshSubscriptions();
 			await until(
 				() =>
 					presentation.videoWidth === 640 && b.videoWidth === 320 && presentation.currentTime > 0.2,
@@ -207,6 +213,9 @@ try {
 			)
 				throw Error('Replaced crypto transform');
 			console.log('ICE restarted, all sender transforms retained');
+			presentationAllowed = false;
+			right.refreshSubscriptions();
+			if (presentation.srcObject?.getTracks().length) throw Error('Presenter revocation ignored');
 			await left.setScreen(null);
 			await until(
 				() => presentation.srcObject?.getTracks().length === 0 && b.videoWidth === 320,

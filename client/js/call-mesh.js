@@ -43,6 +43,8 @@ export function meshPeer({
 	send,
 	onStream,
 	onScreen,
+	remoteId,
+	canReceiveScreen = () => true,
 	onState,
 	onFailure,
 	onQuality,
@@ -63,6 +65,7 @@ export function meshPeer({
 	let remoteRoles = [];
 	let visible = true;
 	let remoteDemand = 'all';
+	let remoteScreen = false;
 	let level = 0;
 	const pending = [];
 	let sentDescription = false;
@@ -128,7 +131,8 @@ export function meshPeer({
 		return !visible ? 'audio' : level === 2 ? 'screen' : 'all';
 	}
 	function ask() {
-		if (!closed && sentDescription && !voiceOnly) send({ demand: demand() });
+		if (!closed && sentDescription && !voiceOnly)
+			send({ demand: demand(), receiveScreen: !voiceOnly && canReceiveScreen(remoteId) });
 	}
 
 	function reconnect() {
@@ -200,7 +204,9 @@ export function meshPeer({
 			handler(
 				new MediaStream(
 					incoming
-						.filter((item) => isScreen(item.role) === screen)
+						.filter(
+							(item) => isScreen(item.role) === screen && (!screen || canReceiveScreen(remoteId))
+						)
 						.map((item) => item.transceiver.receiver.track)
 				)
 			);
@@ -241,6 +247,7 @@ export function meshPeer({
 			generation,
 			sources: sources(),
 			demand: demand(),
+			receiveScreen: !voiceOnly && canReceiveScreen(remoteId),
 		};
 		// Secrets are protected by authenticated PQ envelopes, not placed in SDP.
 		if (!generation) message.keys = Object.fromEntries(sendKeys);
@@ -259,7 +266,7 @@ export function meshPeer({
 				kindOf(role) === 'audio' ||
 				remoteDemand === 'all' ||
 				(remoteDemand === 'screen' && role === 'screen');
-			const track = (allowed && local.get(role)) || null;
+			const track = (allowed && (!isScreen(role) || remoteScreen) && local.get(role)) || null;
 			if (target.track !== track) await target.replaceTrack(track);
 		}
 		if (sentDescription && !closed) {
@@ -368,7 +375,13 @@ export function meshPeer({
 			remoteRoles = [...new Set(sources)];
 			refresh();
 		}
-		if (!voiceOnly && ['audio', 'screen', 'all'].includes(demand) && demand !== remoteDemand) {
+		if (
+			!voiceOnly &&
+			['audio', 'screen', 'all'].includes(demand) &&
+			typeof data.receiveScreen === 'boolean' &&
+			(demand !== remoteDemand || data.receiveScreen !== remoteScreen)
+		) {
+			remoteScreen = data.receiveScreen;
 			remoteDemand = demand;
 			enqueue(syncLocal);
 		}
@@ -394,6 +407,11 @@ export function meshPeer({
 				else local.delete(role);
 			}
 			return enqueue(syncLocal);
+		},
+		refreshSubscriptions() {
+			if (closed) return;
+			refresh();
+			ask();
 		},
 		setVisible(value) {
 			visible = value;
