@@ -80,6 +80,12 @@ async function negotiate(req) {
 }
 
 const server = createServer(async (req, res) => {
+	// Tear down the server-side transport without touching the browser's state.
+	if (req.url === '/disconnect-subscriber' && req.method === 'POST') {
+		await Array.from(sessions.values()).at(-1).close();
+		res.writeHead(204);
+		return res.end();
+	}
 	res.setHeader('Referrer-Policy', 'no-referrer');
 	res.setHeader(
 		'Content-Security-Policy',
@@ -380,6 +386,22 @@ try {
 		if (shares.get('5:4').srcObject.getTracks().length)
 			throw Error('Presentation revocation ignored');
 		await calls[4].setScreen(null);
+		await fetch('/disconnect-subscriber', { method: 'POST' });
+		await wait(
+			() =>
+				connections.length > before + 1 &&
+				connections.at(-1).connectionState === 'connected' &&
+				incoming.get('5:4').videoWidth > 0,
+			'subscription recovery'
+		);
+		await wait(
+			async () =>
+				[...(await connections.at(-1).getStats()).values()].some(
+					(s) => s.type === 'inbound-rtp' && s.kind === 'audio' && s.totalAudioEnergy > 0
+				),
+			'recovered audio'
+		);
+		console.log('Encrypted subscriber reconnected after server-side disconnect');
 		await calls[5].setAudio(stream.getAudioTracks()[0]);
 		await wait(
 			() => incoming.get('4:5').srcObject.getAudioTracks().length === 1,

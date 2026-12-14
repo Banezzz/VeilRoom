@@ -414,7 +414,8 @@ export function meshPeer({
 			ask();
 		},
 		setVisible(value) {
-			visible = value;
+			if (visible === Boolean(value)) return;
+			visible = Boolean(value);
 			ask();
 		},
 	};
