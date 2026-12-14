@@ -137,7 +137,14 @@
 	padding: 6px 16px 16px;
 }
 
+.call-options {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+	gap: 8px;
+}
+
 .call-field {
+	min-width: 0;
 	display: grid;
 	gap: 4px;
 }
@@ -186,6 +193,7 @@
 }
 
 #call-panel #call-join {
+	margin-left: auto;
 	background: var(--accent-700);
 	color: white;
 	padding: 0 18px;
@@ -290,6 +298,20 @@
 	top: 6px;
 	color: white;
 	background: #0009;
+}
+
+#call-panel[data-voice='true'] #call-grid {
+	grid-template-columns: repeat(auto-fit, minmax(min(115px, 100%), 1fr));
+}
+
+#call-panel[data-voice='true'] .call-tile {
+	min-height: 82px;
+}
+
+#call-panel[data-voice='true'] .call-initial {
+	width: 30px;
+	height: 30px;
+	font-size: 16px;
 }
 
 @container (max-width: 510px) {

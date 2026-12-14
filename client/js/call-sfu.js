@@ -2,7 +2,7 @@ import { supportsMedia, codecs, newSecret, mediaWorker, KEY } from './call-media
 
 // Cloudflare Realtime: one outbound transport and one shared receiving transport.
 // SDP goes to the deployment's same-origin API. Track keys never enter that API.
-const SESSION_ID = /^[a-fA-F0-9]{32}$/;
+const SESSION_ID = /^(?:[a-fA-F0-9]{32}){1,2}$/;
 const TRACK_NAME = /^[a-f0-9-]{36}$/;
 const MAX_RETRIES = 2;
 
@@ -124,9 +124,10 @@ export async function createSFU({
 	onError,
 	send,
 	selfId,
+	voiceOnly = false,
 }) {
 	parent.throwIfAborted();
-	if (!supportsMedia()) throw new Error('Encoded media transforms required');
+	if (!supportsMedia(voiceOnly)) throw new Error('Encoded media transforms required');
 	const controller = new AbortController();
 	const { signal } = controller;
 	const worker = mediaWorker();
@@ -186,6 +187,8 @@ export async function createSFU({
 	}
 
 	async function publish(media) {
+		if (voiceOnly && media.some((track) => track.kind !== 'audio'))
+			throw new Error('Unexpected video');
 		const { pc, api, sessionId } = publisher;
 		const added = media.map((track) => {
 			const kind = track.kind;
@@ -356,6 +359,7 @@ export async function createSFU({
 		for (const t of data.tracks) {
 			if (
 				!['audio', 'video'].includes(t?.kind) ||
+				(voiceOnly && t.kind !== 'audio') ||
 				typeof t.trackName !== 'string' ||
 				!TRACK_NAME.test(t.trackName) ||
 				typeof t.secret !== 'string' ||

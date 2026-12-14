@@ -1,3 +1,4 @@
+import { monitoringEnabled, usageReport } from './usage.js';
 import { Buffer } from 'node:buffer';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
@@ -5,20 +6,35 @@ const REALTIME = 'https://rtc.live.cloudflare.com/v1';
 const TTL_SECONDS = 3600;
 const MAX_BODY_BYTES = 256 * 1024;
 const SESSION_PATH =
-	/^\/api\/calls\/sfu\/sessions\/([a-fA-F0-9]{32})\/(tracks\/new|renegotiate|tracks\/close)$/;
+	/^\/api\/calls\/sfu\/sessions\/([a-fA-F0-9]{32}(?:[a-fA-F0-9]{32})?)\/(tracks\/new|renegotiate|tracks\/close)$/;
 const isId = (id) => typeof id === 'string' && /^[a-f0-9]{32}$/i.test(id);
+const isSession = (id) => typeof id === 'string' && /^(?:[a-f0-9]{32}){1,2}$/i.test(id);
 const isSecret = (value) => typeof value === 'string' && /^[!-~]{16,512}$/.test(value);
 const digest = (value) => createHash('sha256').update(value).digest();
 
-function features(env) {
-	const code = env.CALL_ACCESS_CODE;
-	const enabled =
+function validCode(env, code) {
+	return (
 		typeof code === 'string' &&
 		/^[a-zA-Z0-9_-]{32,128}$/.test(code) &&
-		code !== env.TURN_KEY_ID &&
-		code !== env.SFU_APP_ID &&
-		code !== env.TURN_KEY_API_TOKEN &&
-		code !== env.SFU_APP_SECRET;
+		![
+			env.TURN_KEY_ID,
+			env.SFU_APP_ID,
+			env.TURN_KEY_API_TOKEN,
+			env.SFU_APP_SECRET,
+			env.CALL_ACCOUNT_ID,
+			env.CALL_ANALYTICS_TOKEN,
+		].includes(code)
+	);
+}
+
+function authorized(request, code) {
+	const auth = request.headers.get('Authorization') || '';
+	return auth.length <= 135 && timingSafeEqual(digest(auth), digest('Bearer ' + code));
+}
+
+function features(env) {
+	const enabled =
+		validCode(env, env.CALL_ACCESS_CODE) && env.CALL_ACCESS_CODE !== env.CALL_USAGE_CODE;
 	return {
 		relay: enabled && isId(env.TURN_KEY_ID) && isSecret(env.TURN_KEY_API_TOKEN),
 		sfu: enabled && isId(env.SFU_APP_ID) && isSecret(env.SFU_APP_SECRET),
@@ -158,7 +174,7 @@ function validBody(action, body) {
 			(t) =>
 				fields(t, 'location', 'sessionId', 'trackName') &&
 				t.location === 'remote' &&
-				isId(t.sessionId)
+				isSession(t.sessionId)
 		)
 	);
 }
@@ -205,12 +221,39 @@ async function turnCredentials(env) {
 	return iceServers.length ? json({ iceServers, ttl: TTL_SECONDS }) : fail(502);
 }
 
+function configuredMonitor(env) {
+	return (
+		validCode(env, env.CALL_USAGE_CODE) &&
+		env.CALL_USAGE_CODE !== env.CALL_ACCESS_CODE &&
+		typeof env.CALL_STATS_HOST === 'string' &&
+		env.CALL_STATS_HOST.length > 0
+	);
+}
+
+async function handleUsage(request, env) {
+	if (request.method !== 'POST') return fail(405);
+	const code = env.CALL_USAGE_CODE;
+	if (!configuredMonitor(env)) return fail(404);
+	if (!authorized(request, code)) return fail(401);
+	if (request.body) return fail(400);
+	try {
+		if (!(await withinLimit(env, 'report'))) return fail(429);
+		return json(await usageReport(env));
+	} catch {
+		return fail(503);
+	}
+}
+
 export async function handleCallRequest(request, env, url) {
 	const origin = request.headers.get('Origin');
 	if ((origin !== null || request.method !== 'GET') && origin !== url.origin) return fail(403);
 	if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
 		return fail(403);
 	if (url.search || request.headers.has('Upgrade')) return fail(400);
+	if (url.pathname === '/api/calls/usage') {
+		if (!env.CALL_STATS_HOST || url.hostname !== env.CALL_STATS_HOST) return fail(404);
+		return handleUsage(request, env);
+	}
 	const available = features(env);
 	if (url.pathname === '/api/calls') return request.method === 'GET' ? json(available) : fail(405);
 	const target = route(url.pathname);
@@ -218,9 +261,7 @@ export async function handleCallRequest(request, env, url) {
 	const { action, method, sessionId } = target;
 	if (request.method !== method) return fail(405);
 	if (!(action === 'turn' ? available.relay : available.sfu)) return fail(404);
-	const auth = request.headers.get('Authorization') || '';
-	if (auth.length > 135 || !timingSafeEqual(digest(auth), digest('Bearer ' + env.CALL_ACCESS_CODE)))
-		return fail(401);
+	if (!authorized(request, env.CALL_ACCESS_CODE)) return fail(401);
 	if (sessionId && !ownsSession(env, sessionId, request.headers.get('X-Session-Token')))
 		return fail(403);
 
@@ -228,6 +269,16 @@ export async function handleCallRequest(request, env, url) {
 		const body = await readBody(request, sessionId ? MAX_BODY_BYTES : 256);
 		if (!validBody(action, body)) return fail(400);
 		if (!(await withinLimit(env, sessionId ? 'control' : action))) return fail(429);
+		// Enforce the shared budget only at issuance. Existing sessions can always close.
+		if (!sessionId && monitoringEnabled(env)) {
+			try {
+				if (Number(env.CALL_STOP_GB) === 0) return json({ error: 'call_budget_reached' }, 429);
+				if (!configuredMonitor(env)) return json({ error: 'call_usage_unavailable' }, 503);
+				if ((await usageReport(env)).blocked) return json({ error: 'call_budget_reached' }, 429);
+			} catch {
+				return json({ error: 'call_usage_unavailable' }, 503);
+			}
+		}
 		if (action === 'turn') return await turnCredentials(env);
 
 		const path =
@@ -235,7 +286,7 @@ export async function handleCallRequest(request, env, url) {
 		// Cloudflare requires an absent body when creating a session without an SDP offer.
 		const data = await upstream(path, method, env.SFU_APP_SECRET, sessionId ? body : undefined);
 		if (!sessionId) {
-			if (!isId(data?.sessionId)) return fail(502);
+			if (!isSession(data?.sessionId)) return fail(502);
 			const expiry = Math.floor(Date.now() / 1000) + TTL_SECONDS;
 			data.ownerToken = expiry + '.' + ownerMac(env, data.sessionId, expiry).toString('hex');
 		}

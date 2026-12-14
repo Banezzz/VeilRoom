@@ -4,21 +4,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-NodeCrypt (`v2.1.0`) is a zero-knowledge, **Full-Stack Post-Quantum** end-to-end encrypted (PQ-E2EE) chat room system. The server acts as a blind relay — it never has access to plaintext messages. All peer encryption/decryption happens client-side, and both peer E2EE (v2) and relay signaling (v3) use audited `@noble/*` post-quantum hybrid cryptography (`0 vulnerabilities` across root and `server/`). No message history is stored; data exists only in memory and rooms disappear when empty.
+NodeCrypt (`v2.1.0`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The chat relay handles routing metadata and ciphertext. It has no access to plaintext chat, media keys or media content.
 
 ## Common Commands
 
+Use Node 22. Build assets before launching the local Worker.
+
 ```bash
-# Development (Cloudflare Workers local dev server)
-npm run dev
-
-# Build client for production (outputs to dist/)
+npm ci
 npm run build
+npm run dev
+```
 
-# Deploy to Cloudflare Workers
-npm run deploy
+Run `npm run deploy` to publish a built Worker when deploying. To use the alternative Node.js relay instead, serve `dist/` separately and proxy WebSocket upgrades to the relay.
 
-# Run alternative Node.js server (self-hosted ESM option, Node 22+)
+```bash
 cd server && npm ci && node server.js
 ```
 
@@ -36,12 +36,20 @@ CLIENT (client/js/)
   ├── main.js           # App bootstrap, module orchestration
   ├── ui.js             # UI rendering, forms, Safety Number & Security Architecture modals
   ├── chat.js           # Message handling & display
-  ├── room.js           # Room management
+  ├── room.js           # Membership, /api/calls discovery and active room transitions
+  ├── room-call.js      # Call membership, signaling, consent, devices and teardown
+  ├── call-view.js      # Setup, controls and media tiles
+  ├── call-meter.js     # Local speaking indicators
+  ├── call-media.js     # Capabilities, codec selection and fresh track keys
+  ├── call-frame-worker.js + call-frames.js  # Encoded frame AEAD and replay rejection
+  ├── call-mesh.js      # Pairwise WebRTC, direct or relay-only
+  ├── call-sfu.js       # Cloudflare Realtime publication and subscription
   └── util.*.js         # Utilities (i18n, theme, settings, file, emoji, etc.)
 
 SERVER (two deployment options)
   ├── worker/index.js   # Cloudflare Workers + per-room sharded ChatRoom Durable Object (WebSocket Hibernation + auto-ping)
-  └── server/server.js  # Node.js 22 ESM WebSocket server (ws@^8, imports ../shared/relay-crypto.js)
+  ├── worker/calls.js   # Optional managed call APIs and short-lived access controls
+  └── server/server.js  # Node.js 22 ESM WebSocket server (ws@^8, imports ../shared/relay-crypto-core.js)
 ```
 
 ### Security Model (Full-Stack Post-Quantum v2.1.0)
@@ -56,11 +64,19 @@ NodeCrypt strictly separates peer-to-peer content encryption from relay signalin
 2. **Relay Signaling Layer (Post-Quantum Hybrid v3 — `shared/relay-crypto.js`)**:
    - `TLS 1.3 + ML-DSA-65 (FIPS 204) / X25519 + ML-KEM-768 (FIPS 203) / HKDF-SHA256 / AES-256-GCM` protects client-to-server signaling and carries only routing metadata and opaque E2EE ciphertexts; the relay server remains cryptographically zero-knowledge.
    - Legacy `elliptic`, `js-chacha20`, `aes-js`, and `js-sha256` are completely removed and banned by Gate D.
+3. **Media protection** uses per-track AES-256-GCM over encoded WebRTC frames in every mode. Deliver random track keys through authenticated PQ peer envelopes. Keep key material out of SDP, API payloads, logs and chat history. Install transforms synchronously when transceivers are created. Reject unprotected or replayed frames. Rotate SFU publisher keys on membership changes.
+
+### Room calls
+
+- The initiator chooses connection and call type. Existing participants keep these settings until everyone hangs up. Audio-only limits are 12 on direct or TURN, 16 on SFU. Audio-only meetings have no video track or screen sharing. Video-capable limits are 4 on direct or TURN and 16 on SFU regardless of camera state.
+- A chat join or invitation cannot start capture. Require explicit consent to disclose IPs on every direct join. Never fall back to direct if a managed transport fails. Unsupported media encryption must leave text chat available without enabling calls.
+- Each mesh sender uploads one copy per peer even over TURN. SFU sends one upload per track and defaults to one speaker video plus all audio. In a ten-person audio meeting, each browser receives nine remote tracks.
+- Stop capture and close peer connections on hangup, room switch, signaling loss, offline and page exit. Discard any late device grant after cancellation. Keep call signals and media out of chat history and persistent storage.
 
 ### Key Design Principles
 
-- Server is cryptographically blind — only relays routing metadata and E2EE ciphertexts
-- No persistent storage — memory-only, ephemeral rooms
+- Separate encrypted room traffic from the managed media API. The latter verifies a site access code and handles negotiation metadata.
+- Persist no messages, media, media keys or caller-entered codes. Durable Object identity keys, rotation state and service configuration have separate lifetimes.
 - Ephemeral forward secrecy via fresh per-session hybrid keys and zero message history
 - Room-based cryptographic isolation via PBKDF2-SHA256 + HKDF-SHA256 key binding
 - Out-of-band MITM verification via peer Safety Numbers (`X25519 + ML-KEM-768 · AES-256-GCM`)
@@ -81,22 +97,32 @@ NodeCrypt strictly separates peer-to-peer content encryption from relay signalin
 - Static assets served from `dist/` via ASSETS binding
 - Server identity key pair (`ML-DSA-65`) rotates automatically inside Durable Object storage
 
+### Managed media setup
+
+Direct calls work with the Worker or standalone relay. On Workers, enable only the desired services with `CALL_ACCESS_CODE` plus `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` for TURN or `SFU_APP_ID` and `SFU_APP_SECRET` for SFU. Keep service secrets server-side. `GET /api/calls` advertises local configuration. Test actual media separately. Managed joins last up to 55 minutes each. Account-wide Realtime egress is shared between TURN and SFU. See [configuration](README_EN.md#optional-cloudflare-realtime-setup) and [cost and usage](README_EN.md#cost-and-usage).
+
+### Operator usage dashboard
+
+Serve the operator dashboard only at the root of `CALL_STATS_HOST` (a dedicated lowercase Custom Domain on the same Worker). Block the UI, dashboard-specific assets and usage API on the chat hostname. Authenticate same-origin `POST /api/calls/usage` with the separate `CALL_USAGE_CODE` bearer code. Never send the account's `CALL_ANALYTICS_TOKEN` to the browser. Scope it to Account Analytics Read for `CALL_ACCOUNT_ID`. Keep operator input in memory. The dashboard can refresh every 60 seconds. GraphQL results may be cached per isolate for up to 30 seconds.
+
+- Use account-wide TURN and SFU egress for the cycle starting on `CALL_CYCLE_DAY` (UTC 1–31, default 1, clamped to month end). Keep estimated remaining free allowance distinct from headroom to `CALL_STOP_GB` (0–1,000 GB, default 900 with monitoring).
+- Any monitoring configuration enables checks. Deny new TURN credentials and SFU sessions on missing or failed monitoring, or at the threshold. Zero pauses issuance. Preserve established sessions, direct calls and chat. Deployments without monitoring configuration keep their prior behavior.
+- Treat GraphQL figures as operational estimates. Other account activity, data lag, sampling and transport overlap can affect usage. Do not promise a hard billing cap.
+
 ## Verification & Contract Gates
 
-Use Node 22 (`export PATH="/opt/homebrew/opt/node@22/bin:$PATH"`) for all build, test, and verification commands:
+In a default, direct-only checkout with Node 22 and current Chrome, build once and choose the relevant browser checks. The core harness starts local Wrangler, runs two independent browser contexts and records evidence. The optional local call checks use synthetic sources and real WebRTC.
 
 ```bash
-# Unit test suite (Vitest + happy-dom)
 npm test
-
-# Static Worker/Client contract gates (run before deploy or PR)
 npm run verify:contract
+npm run build
+npm run verify:e2e -- --evidence-dir /tmp/verify-nodecrypt-proof
+```
 
-# Real-surface E2E verification (builds/launches isolated wrangler dev + 2 headless Chrome tabs)
-npm run build && npm run verify:e2e -- --evidence-dir /tmp/verify-nodecrypt-proof
-
-# Live Cloudflare URL verification with strict Cloudflare Edge JSD inline CSP audit filter
-npm run verify:e2e -- --url https://privacy.curvlabs.xyz --ignore-cf-jsd --evidence-dir /tmp/verify-live-proof
+```bash
+npm run verify:e2e -- --calls
+npm run verify:e2e -- --voice
 ```
 
 GitHub Actions CI (`.github/workflows/ci.yml`, Node 22 via `.nvmrc`) runs on `pull_request` and `push` to `main`: `npm ci`, `npm run verify:contract`, `npm run lint`, `npx eslint shared tests/unit/crypto.pq.test.js tests/unit/fileTransfer.test.js tests/unit/room.test.js tests/unit/worker.test.js`, `npm test`, `npm run build`, and `cd server && npm ci && node --check server.js`.
@@ -114,6 +140,9 @@ For full real-browser verification procedures and user-POV journeys (including `
 | Durable Object WebSocket Hibernation (`ChatRoom` defines `webSocketMessage`, `webSocketClose`, `webSocketError`; worker calls `acceptWebSocket` and `serializeAttachment`) and per-room sharding via `?r=<32-hex>` | `npm run verify:contract` — Gate E (`scripts/check-worker-contract.mjs`), `tests/unit/worker.test.js` |
 | Durable Object cold-start serialized via `blockConcurrencyWhile`, WebSocket `Origin` checked, malformed handshakes/oversized frames rejected without logging secrets | `npm test` (`tests/unit/worker.test.js`) |
 | End-to-end room join, PQ Safety Number parity (`checks.pqSafetyNumberParity`), encrypted messaging, small + multi-volume (350 KB random) file relay & SHA-256 download integrity with 0 app CSP/runtime errors (optional `--ignore-cf-jsd` for live CF Edge root-document inline script audit) | `npm run verify:e2e` (`.agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs`) |
+| Call consent, permissions, cancellation, room capacity and credential boundaries | `tests/unit/room-call.test.js`, `tests/unit/call-api.test.js` |
+| Frame authenticity, replay rejection, wrong-key rejection and participant key rotation | `tests/unit/call-sfu-frames.test.js`, `npm run verify:e2e -- --calls`, optional local `tests/unit/call-sfu-browser.js` |
+| Ten-person encrypted audio-only meeting | `npm run verify:e2e -- --voice` |
 | Automated PR / `main` verification pipeline (contract gates, lint, unit tests, Vite build, standalone server syntax check) | `.github/workflows/ci.yml` |
 
 ## Development Notes

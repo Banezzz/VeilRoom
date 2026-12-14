@@ -1,14 +1,9 @@
-import { supportsMedia } from './call-media.js';
+import { callProfile, supportsMedia } from './call-media.js';
 import { getCurrentLanguage } from './util.i18n.js';
 import { meshConfig, meshPeer } from './call-mesh.js';
 import { speakerMeter } from './call-meter.js';
 
 const camera = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 15, max: 24 } };
-const modes = new Map([
-	['direct', 4],
-	['relay', 4],
-	['sfu', 16],
-]);
 const text = (zh, en) => (getCurrentLanguage() === 'zh' ? zh : en);
 const stop = (stream) => stream?.getTracks().forEach((track) => track.stop());
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -33,6 +28,7 @@ const accessError = () =>
 export function createRoomCall(room, render, available) {
 	const invites = new Map();
 	const supported = supportsMedia();
+	const voiceSupported = supportsMedia(true);
 	let session = null;
 	let error = '';
 
@@ -51,18 +47,23 @@ export function createRoomCall(room, render, available) {
 						muted: p.muted,
 						speaking: !!p.speaking,
 						connected: p.connected,
+						failed: !!p.failed,
 						video: p.video && (!s.focus || p === s.local || p.id === s.selected),
 						screen: p.screen && (!s.focus || p === s.local || p.id === s.selected),
 					}))
 				: [];
 		const mode = s?.mode || invitedMode();
+		const profile = callProfile(mode);
 		return {
 			roomId: room.roomId,
 			connected:
 				navigator.onLine !== false && room.connectionState === 'connected' && !!room.chat?.clientId,
 			supported,
+			voiceSupported,
 			phase: s?.phase || 'idle',
-			mode,
+			mode: profile?.connection || null,
+			voiceOnly: profile?.voiceOnly || false,
+			limit: profile?.limit,
 			available,
 			error,
 			participants,
@@ -179,7 +180,7 @@ export function createRoomCall(room, render, available) {
 			select(s);
 			return;
 		}
-		if (s.peers.size >= modes.get(s.mode) - 1) return;
+		if (s.peers.size >= s.profile.limit - 1) return;
 		p = {
 			...info,
 			id,
@@ -190,13 +191,22 @@ export function createRoomCall(room, render, available) {
 		s.peers.set(id, p);
 		const current = () => session === s && s.peers.get(id) === p;
 		const failed = () => {
-			if (current()) fail(s, networkError());
+			if (!current()) return;
+			// A blocked route between just two browsers must not end the entire meeting.
+			if (!s.profile.voiceOnly || s.sfu) return fail(s, networkError());
+			s.meter.forget(id);
+			p.failed = true;
+			p.connected = false;
+			p.stream = null;
+			p.link?.close();
+			render();
 		};
 		if (s.sfu) {
 			Promise.resolve(s.sfu.add(id)).catch(failed);
 		} else {
 			p.link = meshPeer({
 				config: s.config,
+				voiceOnly: s.profile.voiceOnly,
 				offerer: s.local.id < id,
 				localSession: s.nonce,
 				remoteSession: info.session,
@@ -225,7 +235,7 @@ export function createRoomCall(room, render, available) {
 		if (
 			!room.chat?.isPeerSecured(id) ||
 			!msg ||
-			!modes.has(msg.mode) ||
+			!callProfile(msg.mode) ||
 			typeof msg.session !== 'string' ||
 			!idPattern.test(msg.session)
 		)
@@ -237,7 +247,8 @@ export function createRoomCall(room, render, available) {
 			data &&
 			typeof data.muted === 'boolean' &&
 			typeof data.video === 'boolean' &&
-			typeof data.screen === 'boolean'
+			typeof data.screen === 'boolean' &&
+			(!callProfile(mode).voiceOnly || (!data.video && !data.screen))
 		) {
 			const info = {
 				mode,
@@ -263,7 +274,7 @@ export function createRoomCall(room, render, available) {
 		}
 		const peer = s?.peers.get(id);
 		if (!peer || msg.target !== s.nonce || peer.session !== msg.session || s.mode !== mode) return;
-		if (type === 'mesh') peer.link?.receive(data);
+		if (type === 'mesh' && !peer.failed) peer.link?.receive(data);
 		if (type === 'sfu' && s.sfu) {
 			Promise.resolve(s.sfu.receive(id, data)).catch(() => fail(s, networkError()));
 		}
@@ -276,29 +287,31 @@ export function createRoomCall(room, render, available) {
 		};
 	}
 
-	async function join({ mode, accessCode, video, directConsent }) {
-		if (session || !state().connected || !modes.has(mode)) return;
-		if (mode === 'direct' && directConsent !== true) return;
-		const enabled = mode === 'sfu' ? available.sfu : available.relay;
-		if (mode !== 'direct' && (!enabled || !accessCode || accessCode === room.password)) {
+	async function join({ mode: connection, voiceOnly = false, accessCode, video, directConsent }) {
+		const profile = callProfile(voiceOnly ? 'voice-' + connection : connection);
+		if (session || !state().connected || !profile || profile.connection !== connection) return;
+		const { mode, limit } = profile;
+		if (connection === 'direct' && directConsent !== true) return;
+		const enabled = connection === 'sfu' ? available.sfu : available.relay;
+		if (connection !== 'direct' && (!enabled || !accessCode || accessCode === room.password)) {
 			leave(accessError());
 			return;
 		}
-		const allowed = () =>
-			(!invitedMode() || invitedMode() === mode) && state().inviteCount < modes.get(mode);
+		const allowed = () => (!invitedMode() || invitedMode() === mode) && state().inviteCount < limit;
 		const full = () =>
 			text('通话已满或模式已改变，请重新选择。', 'Call full or mode changed. Please check again.');
 		if (!allowed()) return leave(full());
-		if (!supported) return leave(mediaError());
+		if (!(voiceOnly ? voiceSupported : supported)) return leave(mediaError());
 		const s = {
 			phase: 'joining',
 			mode,
+			profile,
 			nonce: crypto.randomUUID(),
 			abort: new AbortController(),
 			meter: speakerMeter(),
 			peers: new Map(),
 			selected: null,
-			focus: mode === 'sfu',
+			focus: connection === 'sfu' && !voiceOnly,
 		};
 		session = s;
 		error = '';
@@ -306,7 +319,7 @@ export function createRoomCall(room, render, available) {
 		const signal = s.abort.signal;
 		let message = accessError;
 		try {
-			if (mode !== 'direct') {
+			if (connection !== 'direct') {
 				s.expiry = setTimeout(
 					() =>
 						fail(
@@ -317,16 +330,16 @@ export function createRoomCall(room, render, available) {
 				);
 			}
 			let client;
-			if (mode === 'sfu') {
+			if (connection === 'sfu') {
 				client = await import('./call-sfu.js');
 			} else {
-				s.config = await meshConfig(mode, accessCode, signal);
+				s.config = await meshConfig(connection, accessCode, signal);
 			}
 			if (signal.aborted) return;
 			message = mediaError;
 			const stream = await navigator.mediaDevices.getUserMedia({
 				audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
-				video: video ? camera : false,
+				video: !voiceOnly && video ? camera : false,
 			});
 			if (signal.aborted) return stop(stream);
 			s.stream = stream;
@@ -344,6 +357,7 @@ export function createRoomCall(room, render, available) {
 				message = accessError;
 				const sfu = await client.createSFU({
 					selfId: s.local.id,
+					voiceOnly,
 					accessCode,
 					stream,
 					signal,
@@ -374,7 +388,7 @@ export function createRoomCall(room, render, available) {
 
 	async function changeVideo(source) {
 		const s = session;
-		if (s?.phase !== 'active' || s.busy) return;
+		if (s?.phase !== 'active' || s.busy || s.profile.voiceOnly) return;
 		s.busy = true;
 		error = '';
 		render();
@@ -434,7 +448,7 @@ export function createRoomCall(room, render, available) {
 		camera: () => changeVideo(session?.local?.video && !session.local.screen ? null : 'camera'),
 		share: () => changeVideo(session?.local?.screen ? null : 'screen'),
 		focus() {
-			if (!session?.sfu) return;
+			if (!session?.sfu || session.profile.voiceOnly) return;
 			session.focus = !session.focus;
 			select(session);
 			render();

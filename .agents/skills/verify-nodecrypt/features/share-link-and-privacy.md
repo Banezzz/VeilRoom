@@ -4,6 +4,7 @@ Share links and privacy controls let users generate AES-GCM encrypted room invit
 
 ## Sub-features
 
+- `call-privacy` keeps invitations separate from operator credentials. Direct calls require IP disclosure consent. Managed calls use a separate site access code.
 - `share-link-generate`: Selecting `Share` from the room header menu encrypts room name and password with AES-GCM into the URL fragment (`#r=...&p=...`, never sent to HTTP servers/logs) and copies the invite URL.
 - `share-link-autofill`: Opening a `#r=...&p=...` (or legacy `?r=...&p=...`) link decrypts credentials into `#roomName` and `#password`, marks both fields `readOnly`, forces `#password` to `type="password"` while hiding `.password-toggle-btn` (`#togglePasswordBtn` / `#togglePasswordBtn-modal`), and strips both hash and query params via `window.history.replaceState`.
 - `share-link-legacy-warning`: Opening an older plaintext `?node=...&pwd=...` link still populates and locks the fields (yellow tint) while displaying a legacy security warning.
@@ -15,6 +16,7 @@ Share links and privacy controls let users generate AES-GCM encrypted room invit
 
 ## How to get to it (user POV)
 
+- Open `#call-toggle` in a room. Compare direct consent (`#call-consent`) with a configured managed mode (`#call-access`). Only the operator uses the dedicated `CALL_STATS_HOST` hostname. Verify that the main site has no dashboard link and rejects the usage API.
 - Inside a joined room, click the header three-dot menu (`#more-btn`) and select `Share` (`.more-menu-item[data-action="share"]`).
 - Open the copied `#r=...&p=...` URL in a new browser tab or fresh profile to land on the pre-filled, locked `#login-form`.
 - Click any peer's verify shield button (`.member-verify-btn`) inside `#member-list` to open `.safety-number-modal` (close via `.safety-number-close`, backdrop `.safety-number-bg`, or `Escape`), compare the 8-group Safety Number out-of-band, or click `.safety-number-copy-btn` to copy it.
@@ -39,10 +41,14 @@ Preconditions:
   3. Clicking `.safety-number-copy-btn` copies the full Safety Number, and pressing `Escape` (or clicking `.safety-number-close` / `.safety-number-bg`) cleanly closes and unmounts `.safety-number-modal`.
 - **Open Security Architecture modal.** Click `#sidebar-security-btn`. Confirm `.security-info-modal[role="dialog"]` appears with `#security-modal-title` documenting both Peer-to-Peer PQ Hybrid E2EE (`X25519 + ML-KEM-768 (FIPS 203)`, `PBKDF2-SHA256`, `HKDF-SHA256`, `AES-256-GCM`) and the PQ v3 Relay Signaling Layer (`ML-DSA-65 / X25519 + ML-KEM-768 / AES-256-GCM`), then press `Escape` and confirm the modal closes and unmounts.
 - **Verify cross-origin WebSocket rejection.** Run a curl/fetch probe against `<url>/` with headers `Upgrade: websocket`, `Connection: Upgrade`, and `Origin: https://evil.example` (or confirm via `npm test` `tests/unit/worker.test.js`). Confirm HTTP `403` (`Forbidden WebSocket Origin`).
+- **Check capture permissions.** On the Worker, confirm `Permissions-Policy` includes `microphone=(self)`, `camera=(self)` and `display-capture=(self)`. Decline microphone permission and check that no call is published. An unsupported transform API must leave chat available with calling disabled.
+- **Check identity and mode isolation.** An invite must never include the operator or call code. Require fresh direct consent after hangup. In a relay-only test, verify the selected ICE candidate pair uses relay endpoints. With a denied credential request, confirm that no direct attempt occurs.
+- **Check usage authentication.** A missing or wrong operator code must not reveal account totals. Check with disposable values that caller and operator codes do not substitute for each other. Inspect the page after reloading to confirm that the operator code has not been restored.
 - **Proof.** Save Doctor JSON output, share-link URL redaction check, and modal/join screenshots in `--evidence-dir`.
 
 ## Gotchas
 
+- A room invitation grants access to its room. Redact the full fragment. The TURN service can see addresses and timing, and the SFU receives negotiation metadata. Never include credentials or raw SDP in screenshots or reports.
 - `autofillRoomPwd` runs during `DOMContentLoaded` (and inside `openLoginModal` using `'roomName' + formPrefix` / `'password' + formPrefix`) and immediately strips hash and query parameters with `history.replaceState({}, '', location.pathname)`. Reloading the page after autofill will lose the pre-filled room credentials.
 - When a share link has no password, `autofillRoomPwd` puts a transparent single space (`' '`) into `#password` to keep the floating label raised, while `loginFormHandler` calls `.trim()` on submit so the effective password stays empty (`''`).
 - Locked share-link password inputs keep `type="password"` with `.password-toggle-btn` hidden (`display: none`) and ignore toggle clicks while `readOnly === true`; clicking `#randomNodeBtn` clears `readOnly`, restores `.password-toggle-btn`, and auto-reveals the newly generated 16-character password (`type="text"`).

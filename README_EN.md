@@ -6,19 +6,20 @@ NodeCrypt (`v2.1.0`) is a zero-knowledge, ephemeral, **Full-Stack Post-Quantum E
 
 ## Key Features
 
+- **[Room calls](#room-calls)** support end-to-end encrypted voice, video and screen sharing. Direct and TURN support up to 12 audio-only or 4 video participants. SFU supports up to 16.
 - **Full-Stack Post-Quantum Cryptography (v2.1.0)**:
   - **Peer-to-Peer E2EE (v2)**: Ephemeral `X25519 + ML-KEM-768 (FIPS 203)` hybrid key agreement, `PBKDF2-SHA256` (210,000 iterations) room password KDF, `HKDF-SHA256` transcript-bound directional keys, `AES-256-GCM` AEAD with anti-replay counters, and a **128-bit Safety Number** (`8 × 4` uppercase hex) for out-of-band MITM verification.
   - **Relay Signaling (v3)**: Replaces legacy `RSA-2048 / ECDH P-384 / AES-256-CBC` (removing `aes-js` and `js-sha256` entirely) with `shared/relay-crypto.js` using `ML-DSA-65 (FIPS 204)` server authentication, `X25519 + ML-KEM-768 (FIPS 203)` hybrid key agreement, `HKDF-SHA256`, and `AES-256-GCM`.
 - **Per-Room Sharded Durable Objects & WebSocket Hibernation**: WebSocket upgrades route via `?r=<32-hex>` to isolated `ChatRoom` Durable Object shards instead of a single global instance, backed by Cloudflare WebSocket Hibernation (`acceptWebSocket`, `serializeAttachment`, `webSocketMessage`, `webSocketClose`, `webSocketError`) and auto-ping/pong so idle sockets hibernate cleanly.
 - **Zero-Vulnerability Dependencies & GitHub Actions CI**: Both root and `server/` dependencies carry `0 vulnerabilities` (`server/` upgraded to ESM + `ws@^8`), guarded by a lightweight CI workflow (`.github/workflows/ci.yml`) on every PR and push to `main`.
-- **Zero Storage & No History**: No database and no persistent message logs; rooms exist only in memory and vanish when empty, and newly joined peers cannot read past messages.
+- **No chat history** The server does not store messages. New members cannot read past messages. Durable Objects store relay identity keys and rotation state.
 - **Multi-Room & 1-to-1 Private Chat**: Join multiple encrypted rooms simultaneously with unread badges; click a peer in `#member-list` to toggle encrypted 1-to-1 private messaging, or click the shield icon to verify their Safety Number without activating private mode.
 - **Encrypted File Transfers**: Single-file and multi-file archive uploads compressed asynchronously with `fflate` Web Workers, split into **96 KB chunks** (`DEFAULT_VOLUME_SIZE`) to stay within the **512 KB WebSocket frame cap**, verified with **SHA-256** on download, and protected by a **50 MB per-transfer size guard** and WebSocket backpressure throttling.
 - **Adaptive Image Paste**: Paste images directly into the composer (8 MB input limit), adaptively resized and encoded (WebP / JPEG) to fit within the `180 KB` data URL relay budget, encrypted end-to-end with lightbox preview.
 - **Encrypted Share Links (`#r=&p=`)**: Selecting `Share` from the room menu encrypts the room name and password with AES-GCM into the URL fragment (`#r=...&p=...`, never sent to HTTP servers or logs); recipients receive pre-filled, `readOnly` locked credentials (with the password toggle hidden) and immediate URL scrubbing via `history.replaceState`.
 - **One-Click Random Secure Room & Password Toggle**: Password visibility toggles on both the login card and join-room modal; clicking `Generate Random Room` fills a random `room-xxxxxx` name and 16-character strong password and automatically reveals the password input for immediate copying.
 - **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
-- **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` scoped for `fflate` workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
+- **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` supports `fflate` workers and same-origin media encryption workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
 ## Security Architecture (v2.1.0)
 
@@ -26,7 +27,7 @@ NodeCrypt strictly separates **peer-to-peer content encryption** from **zero-kno
 
 ### 1. Peer-to-Peer E2EE Layer (`client/js/crypto.pq.js`)
 
-All user content is protected at this layer:
+This layer protects chat, call signaling and media key distribution. Browsers encrypt media frames separately as described in [Room calls](#room-calls).
 
 - **Hybrid Key Agreement**: Deterministic role assignment via relay-assigned `clientId` pairs an ephemeral `X25519` (RFC 7748) exchange with `ML-KEM-768` (FIPS 203), defending against both classical and harvest-now-decrypt-later (HNDL) quantum adversaries.
 - **Room Password KDF**: `PBKDF2-SHA256` (210,000 iterations, salted with the room hash) derives room-isolated key material; the relay server never sees room passwords, and peers with different passwords remain cryptographically isolated.
@@ -81,36 +82,73 @@ sequenceDiagram
 | --- | --- |
 | Peer-to-Peer E2EE (v2) | `@noble/post-quantum` (`ML-KEM-768`), `@noble/curves` (`X25519`), `@noble/ciphers` (`AES-256-GCM`), `@noble/hashes` (`HKDF-SHA256`, `PBKDF2-SHA256`, `SHA-256`) |
 | Relay Signaling (v3, `shared/relay-crypto.js`) | `@noble/post-quantum` (`ML-DSA-65`, `ML-KEM-768`), `@noble/curves` (`X25519`), `@noble/ciphers` (`AES-256-GCM`), `@noble/hashes` (`HKDF-SHA256`, `SHA-256`) |
-| Browser Native Crypto | Web Cryptography API (share-link `AES-GCM` and CSPRNG) |
+| Browser Native Crypto | Web Cryptography API (`AES-GCM` for share links and encoded media frames, plus CSPRNG) |
 | Client & Safety | Vanilla ES6+, Vite, `fflate` (async Blob Workers), `DOMPurify`, `@dicebear/core` |
 | Server Runtime | Cloudflare Workers + sharded Durable Objects (WebSocket Hibernation + auto-ping) or Node.js 22 ESM + `ws@^8` (`server/server.js`) |
 | CI | GitHub Actions (`.github/workflows/ci.yml`, Node 22 via `.nvmrc`) |
 
 ## Room calls
 
-Open **Room call** and explicitly start or join. Calls start with audio by default. Mute, toggle the camera, share a screen, or collapse the gallery while chatting. Screen sharing replaces the camera. Restart the camera manually after sharing. Switching rooms, leaving, losing signaling or leaving the page stops capture. Anyone who joins the room may join its call, including late arrivals. For sensitive calls, use a strong room password and verify Safety Numbers over a trusted channel.
+**For a meeting of 7–10 people**, start an audio-only call. Direct P2P works without Realtime credentials if everyone accepts sharing their IP address with other callers. Prefer a configured SFU when participants have limited upstream bandwidth or want to hide their IPs from peers. Turning cameras off in a video call does not increase its capacity.
 
-| Mode | Limit | Connectivity and cost |
-| --- | ---: | --- |
-| Direct P2P | 4 | Works on Workers, Docker and static clients without Realtime keys. Each join requires explicit consent to expose your public IP to other callers. Uses free Cloudflare STUN and may fail on restrictive networks. |
-| TURN | 4 | Forces relay-only connections to hide IPs from peers. The relay sees IPs and timing. No automatic direct fallback. |
-| SFU | 16 | Cloudflare forwards encrypted media. Receive one speaker video plus all audio by default or switch to gallery mode. The SFU sees connection and track metadata. |
+| Connection | Audio only | Audio and video | Media path and trade-offs |
+| --- | ---: | ---: | --- |
+| Direct P2P | 12 | 4 | Browsers send to each peer. [Cloudflare’s free STUN service](https://developers.cloudflare.com/realtime/turn/faq/) helps discover addresses. Callers may see one another's public IPs. Restrictive networks can block direct connections. |
+| TURN relay | 12 | 4 | Each pair exchanges media through a relay. Peers see the relay address. The relay sees IPs and timing. Useful for small groups that need IP privacy or cannot connect directly. |
+| SFU forwarding | 16 | 16 | Each publisher sends one copy of each track. Cloudflare forwards it to subscribers. Peers do not need to exchange IPs. The service sees connection and track metadata. Suitable for larger meetings. |
 
-**Encryption and storage**　Every mode encrypts encoded frames on top of WebRTC. Each outgoing track uses a fresh random 256-bit key distributed over the authenticated chat channel established with X25519 + ML-KEM-768. AES-256-GCM binds the track context and necessary clear Opus/VP8 packetizer headers. Receivers reject replayed frame counters. SFU publishers rotate keys on membership changes. NodeCrypt does not record calls or write media, call keys or access codes to files, chat history, browser storage or a server database. OS paging, browser diagnostics and participant recordings are outside the application's control.
+Limits include the initiator and apply to the call only. In a ten-person call each P2P or TURN client uploads nine copies of its audio. An SFU client uploads one. Actual capacity depends on devices, upload bandwidth and network conditions.
 
-Use HTTPS (or localhost) and a current Chrome, Edge, Firefox or Safari with [WebRTC encoded transforms](https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransform), Opus and VP8. Incompatible browsers retain text chat. Calls never downgrade encryption. Screen sharing requires `getDisplayMedia`.
+### Start or join
+
+1. Enter the same chat room. The initiator opens **Room call** and chooses a connection and call type. Entering chat leaves the microphone and camera off.
+2. Confirm IP disclosure each time you join a direct call. For TURN or SFU, enter the separate **call access code** provided by the site operator. Start or join the call and allow microphone access. Relay failures never trigger an automatic switch to direct mode.
+3. Late joiners use the existing connection and call type. Audio-only calls have no video track, camera controls or screen sharing. To change types, have everyone hang up and start a new call.
+4. Mute or collapse the gallery to keep chatting. Video calls start with the camera off by default. Screen sharing replaces the camera, which must be restarted manually afterward. SFU defaults to all audio and one speaker video, with optional gallery view.
+5. Hanging up, switching rooms, going offline, losing signaling or leaving the page stops capture. Private chat selection affects messages only. Other eligible room members can join the call, including later arrivals.
+
+### Encryption, privacy and compatibility
+
+In every mode, browsers distribute independent random 256-bit sending track keys over the authenticated X25519 + ML-KEM-768 chat channel. In addition to WebRTC transport security, AES-256-GCM protects encoded frames, authenticates track context and required clear codec headers, and rejects replays using frame counters. SFU publishers rotate keys on membership changes. Use a strong room password and verify Safety Numbers over a trusted independent channel for sensitive calls.
+
+NodeCrypt does not record calls or write media, media keys or user-entered access codes to files, chat history, browser storage or server databases. The operator sets the site's access code as a Worker Secret. OS paging, browser diagnostics and participant recordings are outside the application's control.
+
+Use HTTPS (or localhost) and a current Chrome, Edge, Firefox or Safari with [WebRTC encoded transforms](https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransform) and the relevant codecs (Opus for audio, VP8 for video). Incompatible browsers retain chat. Calls never downgrade encryption. Screen sharing requires `getDisplayMedia`.
 
 ### Optional Cloudflare Realtime setup
 
-TURN and SFU are disabled by default. Set the following Worker Secrets to opt in. Keep long-lived service credentials on the Worker and out of the repository and static client.
+Direct calls work on Workers, Docker and standalone Node.js deployments. This repository provides the TURN and SFU endpoints on Workers. Configure only the services you need via [Worker Secrets](https://developers.cloudflare.com/workers/configuration/secrets/) on the target Worker.
 
-- Generate a site-specific `CALL_ACCESS_CODE` with `openssl rand -hex 32` and share it privately with trusted callers. The site receives this code for verification. Never reuse a room password.
-- TURN requires `TURN_KEY_ID` and `TURN_KEY_API_TOKEN`. See [TURN credentials](https://developers.cloudflare.com/realtime/turn/generate-credentials/).
-- SFU requires `SFU_APP_ID` and `SFU_APP_SECRET`. See [SFU connection patterns](https://developers.cloudflare.com/realtime/sfu/get-started/connection-patterns/).
+| Secret | Source and purpose |
+| --- | --- |
+| `CALL_ACCESS_CODE` | Site-specific code shared by TURN and SFU. Generate a random 32–128 character value with a password manager using only ASCII letters, digits, underscores and hyphens. |
+| `TURN_KEY_ID`, `TURN_KEY_API_TOKEN` | The `uid` and `secret` returned when you [create a TURN key](https://developers.cloudflare.com/realtime/turn/generate-credentials/). |
+| `SFU_APP_ID`, `SFU_APP_SECRET` | The App ID and App Secret from [SFU app setup](https://developers.cloudflare.com/realtime/sfu/get-started/connection-patterns/). |
 
-Check `/api/calls` for enabled transports. Managed calls end after 55 minutes. TURN credentials and SFU control tokens expire after one hour. The Worker limits bursts and supports an optional per-location limiter shown in `wrangler.toml`. These limits cannot guarantee a zero bill. [Realtime pricing](https://developers.cloudflare.com/realtime/sfu/platform/pricing/) includes 1,000 GB of monthly egress shared between TURN and SFU, then $0.05/GB. Keep the default configuration to avoid Realtime overages. Workers and Durable Objects have separate quotas.
+Share only the access code privately with trusted callers. The site receives that code for verification. Never reuse a room password or service credential. Keep long-lived service credentials on the server and out of the client, invitations and Git. After deployment check the `relay` and `sfu` flags at `/api/calls`, then verify connectivity between two devices.
 
-With default settings, run `npm run build` followed by `npm run verify:e2e -- --calls` for a local three-party call and wrong-key rejection test with synthetic sources.
+### Cost and usage
+
+Direct P2P uses no Realtime media egress. [Cloudflare Realtime pricing](https://developers.cloudflare.com/realtime/sfu/platform/pricing/) includes 1,000 GB of monthly egress shared by TURN and SFU on the same account. Additional traffic costs $0.05 per GB. Workers and Durable Objects have separate quotas.
+
+**Operator dashboard** Attach a dedicated [Custom Domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) such as `stats.example.com` to the same Worker. Preserve existing chat hosts and routes. Open `https://stats.example.com/` and enter the independent operator code. View current-cycle usage, the remaining free allowance and daily TURN and SFU egress in UTC. Refresh manually or enable 60-second updates. The dashboard keeps the entered code in memory only.
+
+The chat host exposes neither a dashboard link nor its API. Use `npm run build:docker` for Docker and standalone builds that omit the dashboard. The stats host rejects chat WebSockets. Configure the first four settings below on the target Worker. Store the operator code and API token as Secrets. The final two settings are optional.
+
+| Setting | Value |
+| --- | --- |
+| `CALL_STATS_HOST` | Dedicated lowercase hostname, such as `stats.example.com`, without scheme, port or path. Use a different hostname from chat. |
+| `CALL_ACCOUNT_ID` | Use the Cloudflare account ID that owns the Realtime resources. |
+| `CALL_ANALYTICS_TOKEN` | Create an [Analytics API token](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/) restricted to that account with `Account → Account Analytics → Read`. |
+| `CALL_USAGE_CODE` | Generate an independent operator code using the same character rules as `CALL_ACCESS_CODE`. Use different values and keep the operator code private. |
+| `CALL_CYCLE_DAY` | Match your billing cycle start day in UTC (1–31, default 1). Shorter months use the last available day. |
+| `CALL_STOP_GB` | Threshold for new sessions, from 0 to 1,000 GB. Defaults to 900 with monitoring enabled. Set to 0 to pause issuance. |
+
+**Admission control** Configuring any monitoring setting or threshold enables a usage check before issuing new TURN credentials or creating SFU sessions. The Worker rejects new requests at the threshold, on incomplete configuration or when usage is unavailable. Existing calls are not forcibly terminated. Text chat and direct calls remain available. Existing deployments without any monitoring settings or threshold retain their previous behavior.
+
+At 875 GB used, 125 GB of the free allowance remains and 25 GB remains before the default threshold. This deployment can only restrict its own new sessions. Existing calls and other applications in the same account can continue to consume traffic. Cloudflare GraphQL statistics cover the entire account. Each Worker isolate caches results for up to 30 seconds. Delays, [sampling](https://developers.cloudflare.com/analytics/graphql-api/sampling/) or overlapping transport paths can affect estimates. Check your invoice for final charges.
+
+TURN and SFU sessions end after 55 minutes per participant. Temporary credentials or session control tokens expire after one hour. The Worker limits bursts and supports an optional per-location limiter shown in `wrangler.toml`. Leave headroom for ongoing traffic. Keep the direct-only configuration to avoid Realtime overages from this deployment.
 
 ## Deployment
 
@@ -121,7 +159,7 @@ Requires Node.js 22+ and a Cloudflare account:
 ```bash
 git clone https://github.com/Banezzz/NodeCrypt.git
 cd NodeCrypt
-npm install
+npm ci
 npm run build
 npm run deploy
 ```
@@ -153,41 +191,35 @@ npm run build
 cd server && npm ci && node server.js
 ```
 
-`server/server.js` runs as an ES module (`"type": "module"`) with `ws@^8` and `../shared/relay-crypto.js`, listening on `127.0.0.1:8088` for WebSocket upgrades (full PQ v3 relay signaling and `clientId` / `selfId` metadata parity with `worker/index.js`). Put Nginx or Caddy in front to serve `dist/` and proxy WebSocket upgrades to `127.0.0.1:8088`.
+`server/server.js` runs as an ES module (`"type": "module"`) with `ws@^8` and `../shared/relay-crypto-core.js`, listening on `127.0.0.1:8088` for WebSocket upgrades (full PQ v3 relay signaling and `clientId` / `selfId` metadata parity with `worker/index.js`). Put Nginx or Caddy in front to serve `dist/` and proxy WebSocket upgrades to `127.0.0.1:8088`.
 
 > Note: Outside `localhost`, browsers require **HTTPS / WSS** for Web Cryptography API (`crypto.subtle`) access. Always terminate TLS at your reverse proxy when self-hosting.
 
 ## Local Development & Verification
 
-Requires Node.js 22+:
+Use Node.js 22+ and build static assets before starting the development server.
 
 ```bash
-# Install dependencies
-npm install
-
-# Build client assets and launch local Cloudflare Workers + Durable Objects dev server
+npm ci
 npm run build
 npm run dev
-
-# Unit test suite (Vitest + happy-dom)
-npm test
-
-# Static Worker/Client contract gates (Gates A–E: workerd exports, CSP blob workers,
-# chunk cap, full-stack PQ & deprecated crypto ban, DO Hibernation & per-room sharding)
-npm run verify:contract
-
-# Real two-peer headless Chrome E2E verification (Doctor/CSP, PQ Safety Number parity & modal,
-# encrypted messaging, and 2 KB + 350 KB multi-volume file SHA-256 integrity)
-npm run build && npm run verify:e2e -- --evidence-dir /tmp/verify-nodecrypt-proof
-
-# For live Cloudflare deployments where Bot Fight Mode / JS Detections injects a root-document
-# inline script blocked by CSP, pass --ignore-cf-jsd (strictly filters root origin inline
-# script-src/script-src-elem violations only, and logs them in report.json for auditability)
-npm run verify:e2e -- --url https://privacy.curvlabs.xyz --ignore-cf-jsd --evidence-dir /tmp/verify-live-proof
-
-# Lint
-npm run lint
 ```
+
+Run these checks separately. The E2E harness starts its own isolated Wrangler instance and uses a local Chrome installation. Call tests use the default direct configuration with synthetic media.
+
+```bash
+npm run verify:contract
+npm run lint
+npm test
+```
+
+| Behavior | Run after building |
+| --- | --- |
+| Encrypted chat, Safety Numbers, file download hashes and CSP | `npm run verify:e2e` |
+| Three-way audio/video, screen sharing and wrong-key rejection | `npm run verify:e2e -- --calls` |
+| Ten-person audio-only meeting | `npm run verify:e2e -- --voice` |
+
+The [browser verification guide](.agents/skills/verify-nodecrypt/SKILL.md) covers evidence directories, live CSP auditing and local SFU verification.
 
 GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), using Node 22 via `.nvmrc`) runs on every `pull_request` and `push` to `main`: `npm run verify:contract`, `npm run lint`, ESLint on `shared/` and unit tests, `npm test`, `npm run build`, and `cd server && npm ci && node --check server.js`.
 

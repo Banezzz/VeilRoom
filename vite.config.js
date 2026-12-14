@@ -1,7 +1,7 @@
 import {
 	defineConfig
 } from 'vite';
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
 	// Root directory
 	// 根目录
 	root: 'client',
@@ -39,7 +39,9 @@ export default defineConfig({
 		// Rollup 选项
 		rollupOptions: {			// Input file
 			// 输入文件
-			input: 'client/index.html',
+			input: mode === 'standalone'
+				? 'client/index.html'
+				: { index: 'client/index.html', usage: 'client/usage/index.html' },
 			// Output options
 			// 输出选项
 			output: {
@@ -92,4 +94,4 @@ export default defineConfig({
 		// 包含
 		include: ['buffer', '@noble/post-quantum', '@noble/curves', '@noble/ciphers', '@noble/hashes', '@dicebear/core', '@dicebear/micah'],
 	},
-});
+}));

@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="robots" content="noindex, nofollow">
+	<meta name="referrer" content="no-referrer">
+	<title data-en="Call usage · NodeCrypt">通话用量 · NodeCrypt</title>
+	<link rel="icon" href="../assets/favicon.svg">
+	<link rel="stylesheet" href="./usage.css">
+	<script type="module" src="./usage.js"></script>
+</head>
+<body>
+	<header>
+		<div class="wrap row">
+			<div class="brand"><img src="../assets/favicon.svg?no-inline" alt="" width="32" height="32">NodeCrypt</div>
+			<nav>
+				<button id="language" lang="en">English</button>
+				<button id="theme" aria-label="切换主题">
+					<svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></svg>
+					<svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg>
+				</button>
+				<button id="lock" hidden data-en="Sign out">退出查询</button>
+			</nav>
+		</div>
+	</header>
+	<main class="wrap">
+		<section id="gate" class="card">
+			<div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19h18M6 15V9m6 6V4m6 11v-3"/></svg></div>
+			<h1 data-en="Call usage">通话用量</h1>
+			<p data-en="Check your Cloudflare Realtime allowance, traffic and estimated charges for this billing period.">查看本期 Cloudflare Realtime 免费额度、流量明细与预计费用。</p>
+			<form id="login" autocomplete="off">
+				<label for="code" data-en="Operator usage code">站长用量查询码</label>
+				<input id="code" type="password" required autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="hint" maxlength="128">
+				<small id="hint" data-en="Only use the dedicated usage code. Never enter a call code, room password or API token.">请使用专用查询码。切勿输入通话访问码、房间密码或 API 令牌。</small>
+				<button id="login-button" class="primary" type="submit" disabled data-en="View usage">查看用量</button>
+			</form>
+			<p role="alert" id="login-error" hidden></p>
+			<small class="privacy" data-en="The code stays in page memory until sign-out or navigation.">查询码仅留在页面内存中，退出查询或离开页面即清除。</small>
+		</section>
+		<section id="dashboard" hidden>
+			<div class="row heading">
+				<div>
+					<h1 data-en="Call usage">通话用量</h1>
+					<p id="period"></p>
+				</div>
+				<div class="actions">
+					<label><input id="auto" type="checkbox" autocomplete="off"><span data-en="Refresh every 60s">每 60 秒刷新</span></label>
+					<button id="refresh" data-en="Refresh">刷新</button>
+				</div>
+			</div>
+			<p role="alert" id="error" hidden></p>
+			<div class="card overview">
+				<div class="row">
+					<h2 data-en="Shared account allowance">账号共享额度</h2>
+					<strong id="status"></strong>
+				</div>
+				<div class="row amount">
+					<div><span id="used"></span> <span id="allowance"></span></div>
+					<strong id="percent"></strong>
+				</div>
+				<svg class="meter" width="100%" height="16" aria-hidden="true">
+					<rect width="100%" height="12" y="2" rx="5" class="empty"></rect>
+					<rect id="progress" height="12" y="2" rx="5" class="turn"></rect>
+					<line id="threshold" y1="0" y2="16"></line>
+				</svg>
+				<div class="row meter-note"><strong id="remaining"></strong><span id="guard"></span></div>
+				<p class="notice" id="notice"></p>
+				<dl class="metrics">
+					<div><dt data-en="Estimated overage">本期预估超额费用</dt><dd id="charge"></dd><small id="price"></small></div>
+					<div><dt data-en="Daily average">日均出站流量</dt><dd id="average"></dd><small data-en="Based on elapsed time">按本期已过时间折算</small></div>
+					<div><dt data-en="Projected period total">预计期末用量</dt><dd id="projected"></dd><small id="projected-charge"></small></div>
+				</dl>
+			</div>
+			<div class="details">
+				<section class="card">
+					<div class="row">
+						<h2 data-en="Daily account egress">账号每日出站流量</h2>
+						<div class="legend"><span>TURN</span><span>SFU</span></div>
+					</div>
+					<div id="chart"></div>
+					<div id="day" aria-live="polite"></div>
+				</section>
+				<section class="card">
+					<h2 data-en="Usage by service">流量明细</h2>
+					<table>
+						<thead>
+							<tr><th scope="col" data-en="Service">服务</th><th scope="col" data-en="Account">账号合计</th><th scope="col" data-en="This site">本站</th></tr>
+						</thead>
+						<tbody>
+							<tr><th scope="row">TURN</th><td id="account-turn"></td><td id="site-turn"></td></tr>
+							<tr><th scope="row">SFU</th><td id="account-sfu"></td><td id="site-sfu"></td></tr>
+							<tr><th scope="row" data-en="Total">合计</th><td id="account-total"></td><td id="site-total"></td></tr>
+						</tbody>
+					</table>
+					<small data-en="Site usage is a subset of account usage, based on this deployment’s configured TURN key and SFU app.">本站列仅统计该部署配置的 TURN 密钥和 SFU 应用，已包含在账号合计中。</small>
+				</section>
+			</div>
+			<footer>
+				<div id="updated" role="status"></div>
+				<p data-en="Cloudflare GraphQL Analytics may be sampled or delayed. Check your invoice for final charges. TURN and SFU share one allowance. Direct P2P does not use it. Workers and Durable Objects are billed separately.">数据来自 Cloudflare GraphQL Analytics，可能存在采样或延迟，结算以账单为准。TURN 与 SFU 共享额度，P2P 直连不占此额度。Workers 和 Durable Objects 另行计费。</p>
+			</footer>
+		</section>
+	</main>
+</body>
+</html>
