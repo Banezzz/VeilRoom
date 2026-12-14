@@ -1,3 +1,11 @@
+import {
+	roles,
+	kindOf,
+	isScreen,
+	tracksByRole,
+	networkMonitor,
+	connectionError,
+} from './call-network.js';
 import { codecs, newSecret, mediaWorker, KEY } from './call-media.js';
 
 // One authenticated signaling channel per pair. Never downgrade an ICE policy on failure.
@@ -15,14 +23,15 @@ export async function meshConfig(mode, accessCode, signal) {
 		cache: 'no-store',
 		signal,
 	});
+	if (response.status >= 500) throw connectionError('Relay unavailable');
 	if (!response.ok) throw new Error('Relay unavailable');
 	const { iceServers } = await response.json();
 	if (!Array.isArray(iceServers) || !iceServers.length) throw new Error('Missing relay');
 	return { iceServers, iceTransportPolicy: 'relay' };
 }
 
-// Reserve the selected media sections once. The smaller peer ID offers, only the other answers.
-// Changing camera or sharing a screen never requires another SDP negotiation.
+// The lower peer ID always offers, including ICE restarts. Reserve the selected
+// media sections once so replacing a track never resets an encryption counter.
 export function meshPeer({
 	config,
 	voiceOnly = false,
@@ -30,13 +39,15 @@ export function meshPeer({
 	localSession,
 	remoteSession,
 	stream,
+	screenStream,
 	send,
 	onStream,
+	onScreen,
 	onState,
 	onFailure,
+	onQuality,
 }) {
 	const pc = new RTCPeerConnection({ ...config, bundlePolicy: 'max-bundle' });
-	const remote = new MediaStream();
 	let worker;
 	try {
 		worker = mediaWorker();
@@ -44,164 +55,304 @@ export function meshPeer({
 		pc.close();
 		throw error;
 	}
-	const kinds = voiceOnly ? ['audio'] : ['audio', 'video'];
-	const outgoing = { audio: newSecret() };
-	if (!voiceOnly) outgoing.video = newSecret();
-	function tag(sender, receiver, kind) {
-		return JSON.stringify(['NodeCrypt/mesh/1', sender, receiver, kind]);
-	}
-	for (const kind of kinds) {
-		worker.postMessage({
-			tag: tag(localSession, remoteSession, kind),
-			secret: kind === 'audio' ? outgoing.audio : outgoing.video,
-			encrypt: true,
-		});
-	}
-	worker.onerror = fail;
-	worker.onmessage = ({ data }) => {
-		if (data !== 'ready') fail();
-	};
+	const slots = voiceOnly ? ['mic'] : roles;
+	const local = tracksByRole(stream, screenStream);
+	const sendKeys = new Map();
+	const sections = new Map();
+	const mids = new Map();
+	let remoteRoles = [];
+	let visible = true;
+	let remoteDemand = 'all';
+	let level = 0;
 	const pending = [];
-	let videoSender;
 	let sentDescription = false;
+	let receivedDescription = false;
 	let chain = Promise.resolve();
 	let closed = false;
-	let receivedDescription = false;
 	let candidates = 0;
-	let timeout = setTimeout(fail, 30000);
+	let generation = 0;
+	let restarting = false;
+	let retryAt = 0;
+	let timeout = setTimeout(expired, 30000);
+	const monitor = networkMonitor({
+		mesh: true,
+		links() {
+			const entries = Array.from(sections.values());
+			return [{ pc, incoming: entries, outgoing: entries }];
+		},
+		onQuality: (_, report) => onQuality?.(report),
+		onLevel(value) {
+			level = value;
+			ask();
+		},
+	});
+
+	function tag(sender, receiver, role) {
+		return JSON.stringify(['NodeCrypt/mesh/2', sender, receiver, role]);
+	}
+	for (const role of slots) {
+		const secret = newSecret();
+		sendKeys.set(role, secret);
+		worker.postMessage({ tag: tag(localSession, remoteSession, role), secret, encrypt: true });
+	}
+	worker.onerror = () => fail(new Error('Media worker failed'));
+	worker.onmessage = ({ data }) => {
+		if (data !== 'ready') fail(new Error('Media encryption failed'));
+	};
 
 	function close() {
+		if (closed) return;
 		closed = true;
 		clearTimeout(timeout);
+		monitor.close();
 		pc.close();
 		worker.terminate();
-		remote.getTracks().forEach((track) => track.stop());
+		for (const { transceiver } of sections.values()) transceiver.receiver.track.stop();
+		sections.clear();
+		local.clear();
+		sendKeys.clear();
 	}
-	function fail() {
+	function fail(error) {
 		if (closed) return;
 		close();
-		onFailure();
+		onFailure(error);
+	}
+	function expired() {
+		fail(connectionError('ICE timeout'));
 	}
 	function enqueue(operation) {
 		chain = chain.then(() => !closed && operation()).catch(fail);
 		return chain;
 	}
+	function demand() {
+		return !visible ? 'audio' : level === 2 ? 'screen' : 'all';
+	}
+	function ask() {
+		if (!closed && sentDescription && !voiceOnly) send({ demand: demand() });
+	}
+
+	function reconnect() {
+		if (closed || restarting || !sentDescription || !receivedDescription) return;
+		if (Date.now() < retryAt) return expired();
+		retryAt = Date.now() + 15000;
+		restarting = true;
+		clearTimeout(timeout);
+		timeout = setTimeout(expired, 20000);
+		monitor.reconnecting('peer');
+		if (!offerer) {
+			send({ restart: true, generation });
+			return;
+		}
+		enqueue(async () => {
+			generation++;
+			candidates = 0;
+			sentDescription = false;
+			pc.restartIce();
+			await describe();
+		});
+	}
+	function recovered() {
+		restarting = false;
+		clearTimeout(timeout);
+		monitor.apply();
+		onState(true);
+	}
 	pc.onconnectionstatechange = () => {
 		if (closed) return;
-		if (pc.connectionState === 'failed') return fail();
-		const connected = pc.connectionState === 'connected';
-		if (connected) {
-			clearTimeout(timeout);
-			// Browsers choose the actual rate. Bound each outgoing copy in a mesh.
-			for (const section of pc.getTransceivers()) {
-				const params = section.sender.getParameters();
-				if (!params.encodings?.length) continue;
-				params.encodings[0].maxBitrate = section.receiver.track.kind === 'video' ? 650000 : 40000;
-				section.sender.setParameters(params).catch(() => {
-					// Some engines only allow bitrate control during negotiation.
-				});
+		if (pc.connectionState === 'connected') return recovered();
+		if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+			monitor.reconnecting('peer');
+			if (!restarting) {
+				clearTimeout(timeout);
+				timeout = setTimeout(reconnect, pc.connectionState === 'failed' ? 0 : 2500);
 			}
 		}
-		if (pc.connectionState === 'disconnected') {
-			clearTimeout(timeout);
-			timeout = setTimeout(fail, 12000);
-		}
-		onState(connected);
+		onState(false);
 	};
-	// Chrome can permanently bypass encoded transforms after the first event loop
-	// turn. Install both directions synchronously in the transceiver creation task.
-	const protectedSections = new Map();
-	function protect(section) {
-		const kind = section.receiver.track.kind;
-		if (protectedSections.get(kind) === section) return;
-		if (!kinds.includes(kind) || protectedSections.has(kind))
+
+	// Install transforms in the same task as the transceiver. Installing later
+	// may cause Chrome to bypass encoded frame transforms permanently.
+	function protect(transceiver, role) {
+		const existing = sections.get(role);
+		if (existing?.transceiver === transceiver) return;
+		const kind = transceiver.receiver.track.kind;
+		if (existing || !slots.includes(role) || kindOf(role) !== kind) {
 			throw new Error('Unexpected media section');
-		section.setCodecPreferences(codecs(kind));
-		section.sender.transform = new RTCRtpScriptTransform(worker, {
-			tag: tag(localSession, remoteSession, kind),
+		}
+		transceiver.setCodecPreferences(codecs(kind));
+		const sender = new RTCRtpScriptTransform(worker, {
+			tag: tag(localSession, remoteSession, role),
 		});
-		section.receiver.transform = new RTCRtpScriptTransform(worker, {
-			tag: tag(remoteSession, localSession, kind),
+		const receiver = new RTCRtpScriptTransform(worker, {
+			tag: tag(remoteSession, localSession, role),
 		});
-		protectedSections.set(kind, section);
+		transceiver.sender.transform = sender;
+		transceiver.receiver.transform = receiver;
+		sections.set(role, { id: 'peer', role, transceiver, sender, receiver });
+	}
+	function refresh() {
+		const incoming = remoteRoles.map((role) => sections.get(role)).filter(Boolean);
+		for (const [screen, handler] of [
+			[false, onStream],
+			[true, onScreen],
+		]) {
+			if (!handler || (screen && voiceOnly)) continue;
+			handler(
+				new MediaStream(
+					incoming
+						.filter((item) => isScreen(item.role) === screen)
+						.map((item) => item.transceiver.receiver.track)
+				)
+			);
+		}
 	}
 	pc.ontrack = ({ track, transceiver }) => {
 		if (closed) return;
 		try {
-			if (!offerer) protect(transceiver);
-			if (protectedSections.get(track.kind) !== transceiver) return fail();
-		} catch {
-			return fail();
+			const role = mids.get(transceiver.mid);
+			if (!offerer) protect(transceiver, role);
+			const entry = sections.get(role);
+			if (
+				entry?.transceiver !== transceiver ||
+				transceiver.receiver.track !== track ||
+				transceiver.receiver.transform !== entry.receiver
+			)
+				throw new Error('Unprotected receiver');
+			refresh();
+		} catch (error) {
+			fail(error);
 		}
-		remote.addTrack(track);
-		onStream(remote);
 	};
 	pc.onicecandidate = ({ candidate }) => {
 		if (!candidate || closed) return;
 		if (config.iceTransportPolicy === 'relay' && candidate.type !== 'relay') return;
-		const data = { candidate: candidate.toJSON() };
+		const data = { candidate: candidate.toJSON(), generation };
 		if (sentDescription) send(data);
 		else pending.push(data);
 	};
+	function sources() {
+		return slots.filter((role) => sections.get(role)?.transceiver.sender.track);
+	}
 	async function describe() {
 		await pc.setLocalDescription();
 		if (closed) return;
-		// Keys are siblings of SDP in the encrypted peer envelope, never SDP attributes.
-		send({ description: pc.localDescription.toJSON(), keys: outgoing });
-		outgoing.audio = outgoing.video = null;
+		const message = {
+			description: pc.localDescription.toJSON(),
+			generation,
+			sources: sources(),
+			demand: demand(),
+		};
+		// Secrets are protected by authenticated PQ envelopes, not placed in SDP.
+		if (!generation) message.keys = Object.fromEntries(sendKeys);
+		send(message);
+		sendKeys.clear();
 		sentDescription = true;
 		for (const item of pending) send(item);
 		pending.length = 0;
 	}
-	async function publish() {
-		for (const kind of kinds) {
-			const section = offerer
-				? pc.addTransceiver(kind, { direction: 'sendrecv' })
-				: pc.getTransceivers().find((t) => t.receiver.track.kind === kind);
-			section.direction = 'sendrecv';
-			if (offerer) protect(section);
-			if (protectedSections.get(kind) !== section) throw new Error('Unprotected transceiver');
-			if (kind === 'video') videoSender = section.sender;
-			await section.sender.replaceTrack(stream.getTracks().find((t) => t.kind === kind) || null);
+	async function syncLocal() {
+		for (const { role, transceiver, sender } of sections.values()) {
+			if (closed) return;
+			const target = transceiver.sender;
+			if (target.transform !== sender) throw new Error('Unprotected sender');
+			const allowed =
+				kindOf(role) === 'audio' ||
+				remoteDemand === 'all' ||
+				(remoteDemand === 'screen' && role === 'screen');
+			const track = (allowed && local.get(role)) || null;
+			if (target.track !== track) await target.replaceTrack(track);
 		}
-		await describe();
+		if (sentDescription && !closed) {
+			send({ sources: sources() });
+			monitor.apply();
+		}
+	}
+	async function publish() {
+		for (const role of slots) {
+			if (offerer) {
+				const transceiver = pc.addTransceiver(kindOf(role), {
+					direction: 'sendrecv',
+					sendEncodings: [monitor.initial(role)],
+				});
+				protect(transceiver, role);
+			}
+			const item = sections.get(role);
+			if (!item) throw new Error('Missing media section');
+			item.transceiver.direction = 'sendrecv';
+		}
+		await syncLocal();
+		if (!closed) await describe();
 	}
 	if (offerer) enqueue(publish);
 
+	function bindMids(sdp) {
+		const lines = sdp.split(/^m=/m).slice(1);
+		if (lines.length !== slots.length) throw new Error('Unexpected section count');
+		for (const [i, line] of lines.entries()) {
+			const mid = line.match(/^a=mid:([\w-]+)\s*$/m)?.[1];
+			const role = slots.at(i);
+			if (!mid || !line.startsWith(kindOf(role) + ' ') || (mids.has(mid) && mids.get(mid) !== role))
+				throw new Error('Unexpected section mapping');
+			mids.set(mid, role);
+		}
+		if (mids.size !== slots.length) throw new Error('Changed media sections');
+	}
 	function receive(data) {
 		if (!data || closed) return;
-		const { description, candidate } = data;
-		if (
-			description &&
-			!receivedDescription &&
-			description.type === (offerer ? 'answer' : 'offer') &&
-			typeof description.sdp === 'string' &&
-			description.sdp.length <= 65536
-		) {
+		const { description, candidate, sources, demand, keys } = data;
+		if (data.restart && offerer && data.generation === generation) return reconnect();
+		if (description) {
 			if (
-				typeof data.keys?.audio !== 'string' ||
-				!KEY.test(data.keys.audio) ||
-				(voiceOnly
-					? data.keys.video !== undefined || /^m=(?!audio )/m.test(description.sdp)
-					: typeof data.keys.video !== 'string' ||
-						!KEY.test(data.keys.video) ||
-						data.keys.audio === data.keys.video)
+				description.type !== (offerer ? 'answer' : 'offer') ||
+				typeof description.sdp !== 'string' ||
+				description.sdp.length > 65536
 			)
-				return fail();
+				return;
+			const initial = !receivedDescription;
+			if (
+				initial
+					? data.generation !== 0
+					: offerer
+						? !restarting || data.generation !== generation
+						: data.generation !== generation + 1
+			)
+				return;
+			if (initial) {
+				const secrets = new Map(Object.entries(keys || {}));
+				if (
+					secrets.size !== slots.length ||
+					new Set(secrets.values()).size !== slots.length ||
+					slots.some(
+						(role) => typeof secrets.get(role) !== 'string' || !KEY.test(secrets.get(role))
+					)
+				) {
+					return fail(new Error('Invalid media keys'));
+				}
+				for (const role of slots) {
+					worker.postMessage({
+						tag: tag(remoteSession, localSession, role),
+						secret: secrets.get(role),
+						encrypt: false,
+					});
+				}
+			} else if (keys) return fail(new Error('Unexpected media keys'));
 			receivedDescription = true;
-			for (const kind of kinds) {
-				worker.postMessage({
-					tag: tag(remoteSession, localSession, kind),
-					secret: kind === 'audio' ? data.keys.audio : data.keys.video,
-					encrypt: false,
-				});
-			}
+			generation = data.generation;
+			candidates = 0;
 			enqueue(async () => {
+				if (!offerer) sentDescription = false;
+				bindMids(description.sdp);
 				await pc.setRemoteDescription(description);
-				if (!offerer) await publish();
+				if (closed) return;
+				if (!offerer) {
+					if (initial) await publish();
+					else await describe();
+				}
+				if (!initial && pc.connectionState === 'connected') recovered();
 			});
 		} else if (
 			receivedDescription &&
+			data.generation === generation &&
 			candidate &&
 			typeof candidate.candidate === 'string' &&
 			candidate.candidate.length <= 2048 &&
@@ -209,6 +360,44 @@ export function meshPeer({
 		) {
 			enqueue(() => pc.addIceCandidate(candidate));
 		}
+		if (
+			Array.isArray(sources) &&
+			sources.length <= slots.length &&
+			sources.every((s) => slots.includes(s))
+		) {
+			remoteRoles = [...new Set(sources)];
+			refresh();
+		}
+		if (!voiceOnly && ['audio', 'screen', 'all'].includes(demand) && demand !== remoteDemand) {
+			remoteDemand = demand;
+			enqueue(syncLocal);
+		}
 	}
-	return { close, receive, setVideo: (track) => enqueue(() => videoSender?.replaceTrack(track)) };
+	function replace(role, track) {
+		if (!slots.includes(role) || closed) return;
+		if (track) local.set(role, track);
+		else local.delete(role);
+		return enqueue(syncLocal);
+	}
+	return {
+		close,
+		receive,
+		restart: reconnect,
+		setQuality: monitor.setQuality,
+		setAudio: (track) => replace('mic', track),
+		setVideo: (track) => replace('camera', track),
+		setScreen(media) {
+			if (voiceOnly || closed) return;
+			const next = tracksByRole(null, media);
+			for (const role of ['screen', 'system']) {
+				if (next.has(role)) local.set(role, next.get(role));
+				else local.delete(role);
+			}
+			return enqueue(syncLocal);
+		},
+		setVisible(value) {
+			visible = value;
+			ask();
+		},
+	};
 }
