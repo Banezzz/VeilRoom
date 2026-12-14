@@ -1,0 +1,150 @@
+// @vitest-environment node
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import worker from '../../worker/index.js';
+
+const admin = 'stats.example.org';
+const main = 'chat.example.org';
+const usage = '/api/calls/usage';
+const auth = 'q'.repeat(48);
+const access = 'p'.repeat(48);
+const config = {
+	CALL_STATS_HOST: admin,
+	CALL_USAGE_CODE: auth,
+	CALL_ACCESS_CODE: access,
+	CALL_ACCOUNT_ID: 'a'.repeat(32),
+	CALL_ANALYTICS_TOKEN: 'analytics'.repeat(5),
+	TURN_KEY_ID: 'b'.repeat(32),
+	TURN_KEY_API_TOKEN: 't'.repeat(48),
+	SFU_APP_ID: 'c'.repeat(32),
+	SFU_APP_SECRET: 's'.repeat(48),
+	ASSETS: { fetch: (request) => new Response(new URL(request.url).pathname) },
+};
+const api = vi.fn();
+const row = (date, egressBytes) => ({ dimensions: { date }, sum: { egressBytes } });
+const empty = { turn: [], sfu: [], siteTurn: [], siteSfu: [] };
+function result(data) {
+	return Response.json({ errors: null, data: { viewer: { accounts: [data] } } });
+}
+function request(env, host = admin, path = usage, code = auth, origin = host) {
+	return worker.fetch(
+		new Request('https://' + host + path, {
+			method: code ? 'POST' : 'GET',
+			headers: {
+				Origin: 'https://' + origin,
+				...(code ? { Authorization: 'Bearer ' + code } : {}),
+			},
+		}),
+		env
+	);
+}
+
+describe('isolated operator dashboard and account budget', () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2026-03-01T00:00:10Z'));
+		vi.stubGlobal('fetch', api);
+	});
+	afterEach(() => {
+		api.mockReset();
+		vi.unstubAllGlobals();
+		vi.useRealTimers();
+	});
+
+	it('isolates assets, usage credentials, and the chat entry point by hostname', async () => {
+		const env = { ...config };
+		for (const path of [usage, '/usage/', '/%75sage/index.html', '/assets/usage-test.js']) {
+			expect((await request(env, main, path, null)).status).toBe(404);
+		}
+		const page = await request(env, admin, '/', null);
+		expect(await page.text()).toBe('/usage/');
+		expect(page.headers.get('content-security-policy')).toContain("script-src 'self';");
+		expect(page.headers.get('permissions-policy')).toContain('microphone=()');
+		expect((await request(env, admin, '/api/calls', null)).status).toBe(404);
+		expect((await request(env, main)).status).toBe(404);
+		expect((await request(env, admin, usage, access)).status).toBe(401);
+		expect((await request(env, admin, usage, auth, main)).status).toBe(403);
+		expect((await request(env, main, '/api/calls/turn', auth)).status).toBe(401);
+		expect((await request({ ...env, CALL_USAGE_CODE: access }, admin, usage, access)).status).toBe(
+			404
+		);
+		expect(api).not.toHaveBeenCalled();
+	});
+
+	it('uses UTC billing boundaries, separates site egress and denies both transports at the account threshold', async () => {
+		const env = { ...config, CALL_CYCLE_DAY: '31' };
+		api.mockResolvedValueOnce(
+			result({
+				turn: [row('2026-03-01', 120e9), row('2026-02-28', 750e9)],
+				sfu: [row('2026-02-28', 30e9)],
+				siteTurn: [row('2026-03-01', 7e9)],
+				siteSfu: [],
+			})
+		);
+		const r = await request(env);
+		expect(r.headers.get('cache-control')).toContain('no-store');
+		const data = await r.json();
+		expect(data).toMatchObject({
+			start: '2026-02-28',
+			end: '2026-03-31',
+			blocked: true,
+			stopGB: 900,
+			includedGB: 1000,
+			pricePerGB: 0.05,
+			account: { turnBytes: 870e9, sfuBytes: 30e9 },
+			site: { turnBytes: 7e9, sfuBytes: 0 },
+			daily: [
+				{ date: '2026-02-28', turnBytes: 750e9, sfuBytes: 30e9 },
+				{ date: '2026-03-01', turnBytes: 120e9, sfuBytes: 0 },
+			],
+		});
+		const query = JSON.parse(api.mock.calls[0][1].body).query;
+		expect(query).toContain('keyId:"' + env.TURN_KEY_ID + '"');
+		expect(query).toContain('appId:"' + env.SFU_APP_ID + '"');
+		expect(query).not.toMatch(/sessionId|username|ingressBytes/);
+		for (const path of ['/api/calls/turn', '/api/calls/sfu/sessions/new']) {
+			expect((await request(env, main, path, access)).status).toBe(429);
+		}
+		expect(api).toHaveBeenCalledOnce();
+		vi.advanceTimersByTime(31000);
+		api
+			.mockResolvedValueOnce(result(empty))
+			.mockResolvedValueOnce(Response.json({ sessionId: 'd'.repeat(64) }));
+		expect((await request(env, main, '/api/calls/sfu/sessions/new', access)).status).toBe(200);
+	});
+
+	it('treats partial responses as unavailable and never reports them as zero', async () => {
+		for (const broken of [
+			{ ...empty, sfu: null },
+			{ ...empty, turn: [row('2026-03-01', -10)] },
+			{ ...empty, turn: [row('2026-03-01', 1), row('2026-03-01', 2)] },
+			{ ...empty, sfu: [row('2026-02-28', 1)] },
+		]) {
+			api.mockResolvedValueOnce(result(broken));
+			expect((await request({ ...config })).status).toBe(503);
+		}
+		api.mockResolvedValueOnce(
+			Response.json({ data: { viewer: { accounts: [empty] } }, errors: [{ message: 'redacted' }] })
+		);
+		expect((await request({ ...config }, main, '/api/calls/turn', access)).status).toBe(503);
+		expect(
+			(await request({ ...config, CALL_ANALYTICS_TOKEN: '' }, main, '/api/calls/turn', access))
+				.status
+		).toBe(503);
+		expect(
+			(await request({ ...config, CALL_STOP_GB: '0' }, main, '/api/calls/turn', access)).status
+		).toBe(429);
+	});
+
+	it('refreshes at midnight even inside the cache window', async () => {
+		const env = { ...config };
+		vi.setSystemTime(new Date('2026-12-31T23:59:59Z'));
+		api.mockResolvedValueOnce(result({ ...empty, turn: [row('2026-12-31', 1001e9)] }));
+		expect((await (await request(env)).json()).blocked).toBe(true);
+		vi.advanceTimersByTime(1000);
+		api.mockResolvedValueOnce(result(empty));
+		const next = await (await request(env)).json();
+		expect(next.start).toBe('2027-01-01');
+		expect(next.blocked).toBe(false);
+		expect(next.daily).toEqual([{ date: '2027-01-01', turnBytes: 0, sfuBytes: 0 }]);
+	});
+});

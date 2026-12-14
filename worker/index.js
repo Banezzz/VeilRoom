@@ -102,9 +102,54 @@ export function resolveShardName(url) {
 	return 'chat-room';
 }
 
+// The operator console shares a build, never a browser origin, with chat.
+const STATS_ASSET = /^\/assets\/(?:usage-[\w-]+\.(?:js|css)|modulepreload-polyfill-[\w-]+\.js|favicon-[\w-]+\.svg)$/;
+
+async function statsResponse(request, env, url) {
+	let response;
+	if (url.pathname === '/api/calls/usage') {
+		response = await handleCallRequest(request, env, url);
+	} else if (
+		(request.method === 'GET' || request.method === 'HEAD') &&
+		!request.headers.has('Upgrade') &&
+		(url.pathname === '/' || STATS_ASSET.test(url.pathname))
+	) {
+		const entry = url.pathname === '/';
+		if (entry) url.pathname = '/usage/';
+		response = await env.ASSETS.fetch(new Request(url, { method: request.method }));
+		// Reject the chat SPA fallback if a requested asset is absent.
+		if (!entry && response.headers.get('Content-Type')?.includes('text/html')) {
+			response = new Response(null, { status: 404 });
+		}
+	} else {
+		response = new Response(null, { status: 404 });
+	}
+	const result = withSecurityHeaders(response);
+	result.headers.set('Content-Security-Policy',
+		"default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; " +
+		"script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'");
+	result.headers.set('Cache-Control', 'private, no-store, no-transform');
+	result.headers.set('X-Robots-Tag', 'noindex, nofollow');
+	result.headers.set('Permissions-Policy', 'camera=(), microphone=(), display-capture=(), geolocation=()');
+	return result;
+}
+
 export default {
 	async fetch(request, env, _ctx) {
 		const url = new URL(request.url);
+		if (env.CALL_STATS_HOST && url.hostname === env.CALL_STATS_HOST) {
+			return statsResponse(request, env, url);
+		}
+		// Keep the console, its assets and its API off every chat hostname.
+		let path;
+		try {
+			path = decodeURIComponent(url.pathname).replace(/\/{2,}/g, '/');
+		} catch {
+			return withSecurityHeaders(new Response(null, { status: 400 }));
+		}
+		if (/^\/(?:usage(?:\/|$)|assets\/usage-|api\/calls\/usage(?:\/|$))/i.test(path)) {
+			return withSecurityHeaders(new Response(null, { status: 404 }));
+		}
 
 		if (url.pathname === '/api/calls' || url.pathname.startsWith('/api/calls/')) {
 			return withSecurityHeaders(await handleCallRequest(request, env, url));

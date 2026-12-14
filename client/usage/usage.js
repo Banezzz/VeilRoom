@@ -36,6 +36,14 @@ function cost(used, data) {
 	return usd > 0 && usd < 0.01 ? '< $0.01' : '$' + usd.toFixed(2);
 }
 
+// Do not round a small amount of usage back up to the full allowance.
+function balance(gb, used) {
+	if (gb >= 1 && used > 0 && used < 0.01) {
+		return number(gb, used < 0.000001 ? 9 : 6) + ' GB';
+	}
+	return volume(gb);
+}
+
 const dateAt = (ms) => new Date(ms).toISOString().slice(0, 10);
 const size = (row) => (row.turnBytes + row.sfuBytes) / GB;
 
@@ -85,11 +93,11 @@ function renderTotals() {
 	set('percent', ratio > 0 && ratio < 0.0001 ? '< 0.01%' : number(ratio * 100) + '%');
 	$('progress').setAttribute('width', Math.min(100, ratio * 100) + '%');
 	for (const attr of ['x1', 'x2']) $('threshold').setAttribute(attr, threshold);
-	set('remaining', t('免费剩余 ', 'Free remaining · ') + volume(remaining));
+	set('remaining', t('免费剩余 ', 'Free remaining · ') + balance(remaining, used));
 	const guardLabel = t('新建保护线 ', 'New session limit · ') + volume(data.stopGB);
 	const margin =
 		data.stopGB > used
-			? t('，距保护线 ', ' · Remaining until limit ') + volume(data.stopGB - used)
+			? t('，距保护线 ', ' · Remaining until limit ') + balance(data.stopGB - used, used)
 			: '';
 	set('guard', guardLabel + margin);
 	const warning = used >= data.stopGB * 0.8 || projected >= data.stopGB;
