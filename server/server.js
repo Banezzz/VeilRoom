@@ -9,6 +9,7 @@ import { x25519 } from '@noble/curves/ed25519.js';
 import { gcm } from '@noble/ciphers/aes.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
+import { MeetingDirectory } from '../shared/meeting.js';
 import { createRelayCrypto } from '../shared/relay-crypto-core.js';
 
 const {
@@ -235,6 +236,8 @@ const sendEncryptedToClient = (targetClientId, messageObj) => {
 	}
 };
 
+const meetings = new MeetingDirectory({ send: sendEncryptedToClient });
+
 const processEncryptedMessage = (clientId, message) => {
 	const client = clients[clientId];
 	if (!client || !(client.c2sKey instanceof Uint8Array)) {
@@ -263,6 +266,8 @@ const processEncryptedMessage = (clientId, message) => {
 		const action = decrypted.a;
 		if (action === 'j') {
 			handleJoinChannel(clientId, decrypted);
+		} else if (action === 'meeting') {
+			meetings.command(client.channel, clientId, decrypted);
 		} else if (action === 'c') {
 			handleClientMessage(clientId, decrypted);
 		} else if (action === 'w') {
@@ -281,6 +286,7 @@ const handleJoinChannel = (clientId, decrypted) => {
 		!client ||
 		!isString(decrypted.p) ||
 		Buffer.byteLength(decrypted.p, 'utf8') > MAX_CHANNEL_NAME_BYTES ||
+		Buffer.byteLength(JSON.stringify(decrypted.p), 'utf8') > 512 ||
 		client.channel
 	) {
 		return;
@@ -297,6 +303,7 @@ const handleJoinChannel = (clientId, decrypted) => {
 		}
 
 		broadcastMemberList(channel);
+		meetings.connect(channel, clientId, decrypted);
 	} catch (error) {
 		logEvent('message-join', [clientId, error], 'error');
 	}
@@ -388,6 +395,7 @@ const removeClient = (clientId, { closeSocket = false, terminateSocket = false }
 	client.c2sKey = null;
 	client.s2cKey = null;
 	delete clients[clientId];
+	meetings.disconnect(channel, clientId);
 
 	if (channel && Array.isArray(channels[channel])) {
 		const members = channels[channel];

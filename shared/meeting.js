@@ -1,0 +1,388 @@
+// The Worker and standalone relay share one synchronous control plane. All actor
+// IDs come from authenticated relay sockets, never from the command's payload.
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+
+const RECOVERY_MS = 20_000;
+const LEASE_MS = 55 * 60_000;
+const DEFAULT_POLICY = Object.freeze({
+	connection: 'auto',
+	voiceOnly: false,
+	chatOnly: false,
+	muted: false,
+	allowShare: true,
+	approval: false,
+});
+
+const nonce = () => randomBytes(16).toString('hex');
+const digest = (s) => createHash('sha256').update(s).digest('hex');
+const accepted = (member) => member?.status === 'admitted';
+const active = (member) => Boolean(member?.lease);
+
+function parsePolicy(p) {
+	if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
+	const { connection, voiceOnly, chatOnly, muted, allowShare, approval } = {
+		...DEFAULT_POLICY,
+		...p,
+	};
+	if (
+		!['auto', 'direct', 'relay', 'sfu'].includes(connection) ||
+		![voiceOnly, chatOnly, muted, allowShare, approval].every((v) => typeof v === 'boolean')
+	)
+		return null;
+	return { connection, voiceOnly, chatOnly, muted, allowShare, approval };
+}
+
+function freshRoom(policy) {
+	return {
+		owner: null,
+		reclaim: null,
+		deadline: 0,
+		policy,
+		meetingId: null,
+		revision: 0,
+		mode: null,
+		locked: false,
+		presenter: null,
+		authorized: false,
+	};
+}
+
+function byOrder(room) {
+	return [...room.members.entries()].sort((a, b) => a[1].order - b[1].order);
+}
+
+function snapshot(room) {
+	const { owner, policy, meetingId, revision, mode, locked, presenter, authorized } = room.meta;
+	const state = {
+		owner,
+		policy,
+		meetingId,
+		revision,
+		mode,
+		locked,
+		presenter,
+		authorized,
+		admitted: [],
+		participants: [],
+		waiting: [],
+		blocked: [],
+	};
+	for (const [id, m] of byOrder(room)) {
+		if (accepted(m)) state.admitted.push(id);
+		if (active(m)) state.participants.push(id);
+		if (m.status === 'waiting') state.waiting.push(id);
+		if (m.status === 'blocked' || m.status === 'denied') state.blocked.push(id);
+	}
+	return state;
+}
+
+function stop(room) {
+	room.meta.meetingId = null;
+	room.meta.mode = null;
+	room.meta.presenter = null;
+	room.meta.locked = false;
+	for (const m of room.members.values()) {
+		m.lease = null;
+		if (m.status === 'blocked') m.status = 'pending';
+	}
+}
+
+function leave(room, id) {
+	const member = room.members.get(id);
+	if (!active(member)) return;
+	member.lease = null;
+	if (room.meta.presenter === id) room.meta.presenter = null;
+	if (![...room.members.values()].some(active)) stop(room);
+}
+
+function assign(room, owner) {
+	const resume = randomBytes(32).toString('hex');
+	room.meta.owner = owner;
+	room.meta.reclaim = digest(resume);
+	room.meta.deadline = 0;
+	room.members.get(owner).status = 'admitted';
+	return resume;
+}
+
+// An unknown browser must never inherit usage authorization. If no admitted
+// successor exists, start a fresh, unauthorized room after the grace period.
+function succeed(room) {
+	const ordered = byOrder(room);
+	const next = ordered.find(([, m]) => accepted(m));
+	if (next) return assign(room, next[0]);
+	const revision = room.meta.revision;
+	room.meta = { ...freshRoom(DEFAULT_POLICY), revision };
+	for (const [, m] of ordered) m.status = 'pending';
+	return assign(room, ordered[0][0]);
+}
+
+function maintain(room, now) {
+	const expired = [];
+	for (const [id, m] of room.members) {
+		if (m.lease?.until && m.lease.until <= now) {
+			leave(room, id);
+			expired.push(id);
+		}
+	}
+	let resume;
+	if (!room.meta.owner && room.meta.deadline <= now && room.members.size) resume = succeed(room);
+	return { changed: !!resume || expired.length > 0, resume, expired };
+}
+
+function reconnects(meta, value, now) {
+	if (
+		!meta.reclaim ||
+		(!meta.owner && meta.deadline <= now) ||
+		typeof value !== 'string' ||
+		!/^[a-f0-9]{64}$/.test(value)
+	)
+		return false;
+	return timingSafeEqual(
+		new TextEncoder().encode(meta.reclaim),
+		new TextEncoder().encode(digest(value))
+	);
+}
+
+function start(room, mode, backend) {
+	const { policy, authorized } = room.meta;
+	const choices = ['direct', 'relay', 'sfu'];
+	const connection = choices.find((c) => mode === (policy.voiceOnly ? 'voice-' : '') + c);
+	if (!connection || (policy.connection !== 'auto' && connection !== policy.connection))
+		return 'policy';
+	if (connection !== 'direct') {
+		if (!backend.available(connection)) return 'unavailable';
+		if (!authorized) return 'access_code';
+	}
+	room.meta.mode = mode;
+	room.meta.meetingId = nonce();
+}
+
+function admitParticipant(room, id, msg, backend) {
+	const { meta, members } = room;
+	const member = members.get(id);
+	if (meta.policy.chatOnly) return { error: 'policy' };
+	if (!accepted(member)) return { error: 'approval' };
+	if (!meta.meetingId) {
+		if (meta.owner !== id) return { error: 'not_started' };
+		if (msg.meetingId) return { error: 'stale' };
+		const error = start(room, msg.mode, backend);
+		if (error) return { error };
+	} else {
+		if (msg.meetingId !== meta.meetingId || (msg.mode && msg.mode !== meta.mode))
+			return { error: 'stale' };
+		if (meta.locked && meta.owner !== id && !active(member)) return { error: 'locked' };
+	}
+	const managed = !meta.mode.endsWith('direct');
+	const limit = meta.mode.endsWith('sfu') ? 16 : meta.policy.voiceOnly ? 12 : 4;
+	const changed = !active(member);
+	if (changed) {
+		if ([...members.values()].filter(active).length >= limit) return { error: 'full' };
+		member.lease = {
+			epoch: nonce(),
+			until: managed ? Date.now() + LEASE_MS : 0,
+			sessions: [],
+			turns: 0,
+		};
+	}
+	const token = managed ? backend.issue(id, meta, member.lease) : undefined;
+	return { changed, token };
+}
+
+function transition(room, id, msg, backend) {
+	const { meta, members } = room;
+	const member = members.get(id);
+	const target = typeof msg.target === 'string' && members.get(msg.target);
+	const owner = meta.owner === id;
+	const changed = { changed: true };
+	if (msg.op === 'sync') return {};
+	if (msg.op === 'request') {
+		if (meta.policy.chatOnly || member.status === 'blocked') return { error: 'forbidden' };
+		if (accepted(member) || member.status === 'waiting') return {};
+		if (meta.locked) return { error: 'locked' };
+		member.status = 'waiting';
+		return changed;
+	}
+	if (msg.op === 'join') return admitParticipant(room, id, msg, backend);
+	if (msg.meetingId && msg.meetingId !== meta.meetingId) return { error: 'stale' };
+	if (msg.op === 'leave') {
+		if (!active(member)) return {};
+		leave(room, id);
+		return changed;
+	}
+	if (msg.op === 'share') {
+		if (!active(member) || meta.policy.voiceOnly || (!owner && !meta.policy.allowShare))
+			return { error: 'forbidden' };
+		if (meta.presenter && meta.presenter !== id) return { error: 'presenter' };
+		meta.presenter = id;
+		return changed;
+	}
+	if (msg.op === 'unshare') {
+		if (meta.presenter !== id && !owner) return { error: 'forbidden' };
+		meta.presenter = null;
+		return changed;
+	}
+	if (!owner) return { error: 'owner' };
+
+	switch (msg.op) {
+		case 'configure': {
+			if (meta.meetingId) return { error: 'active' };
+			const policy = parsePolicy(msg.policy);
+			if (!policy) return { error: 'policy' };
+			if (policy.approval && !meta.policy.approval) {
+				for (const [other, guest] of members) {
+					if (other !== id && accepted(guest)) guest.status = 'pending';
+				}
+			}
+			meta.policy = policy;
+			return changed;
+		}
+		case 'authorize':
+			if (!backend.authorize(msg.accessCode)) return { error: 'access_code' };
+			meta.authorized = true;
+			return changed;
+		case 'admit':
+			if (!target || target.status === 'blocked') return { error: 'forbidden' };
+			if (accepted(target)) return {};
+			if (meta.locked) return { error: 'locked' };
+			if (meta.policy.approval && target.status !== 'waiting') return { error: 'approval' };
+			target.status = 'admitted';
+			return changed;
+		case 'deny':
+			if (!target || target.status !== 'waiting') return { error: 'forbidden' };
+			target.status = 'denied';
+			return { changed: true, event: 'deny', recipient: msg.target };
+		case 'lock':
+			if (typeof msg.locked !== 'boolean') return { error: 'policy' };
+			meta.locked = msg.locked;
+			return changed;
+		case 'transfer':
+			if (!accepted(target) || msg.target === id) return { error: 'forbidden' };
+			return { changed: true, resume: assign(room, msg.target) };
+		case 'kick':
+			if (!meta.meetingId || !target || msg.target === id) return { error: 'forbidden' };
+			target.status = 'blocked';
+			leave(room, msg.target);
+			return { changed: true, event: 'kick', recipient: msg.target };
+		case 'mute':
+			if (!active(target) || msg.target === id) return { error: 'forbidden' };
+			return { event: 'mute', recipient: msg.target };
+		case 'end':
+			stop(room);
+			return { changed: true, event: 'end' };
+		default:
+			return { error: 'unknown' };
+	}
+}
+
+export class MeetingDirectory {
+	constructor({ send, authorize = () => false, available = () => false, issue = () => undefined }) {
+		this.rooms = new Map();
+		this.send = send;
+		this.backend = { authorize, available, issue };
+	}
+
+	// Store bounded public metadata and this socket's own seat only. No room
+	// password, media/traffic key, deployment code or bearer credential is serialized.
+	attachment(channel, id) {
+		const room = this.rooms.get(channel);
+		const member = room?.members.get(id);
+		return member ? { meta: room.meta, member } : undefined;
+	}
+
+	restore(channel, id, attachment) {
+		if (!attachment?.meta || !attachment.member) return;
+		const { meta, member } = attachment;
+		const room = this.rooms.get(channel) || { meta, members: new Map() };
+		if (room.meta.revision < meta.revision) room.meta = meta;
+		room.members.set(id, member);
+		this.rooms.set(channel, room);
+	}
+
+	connect(channel, id, msg) {
+		if (msg.meet !== 1 && !msg.policy && !msg.resume) return;
+		const room = this.rooms.get(channel) || {
+			meta: freshRoom(
+				msg.policy === undefined || msg.policy === null
+					? DEFAULT_POLICY
+					: parsePolicy(msg.policy) || { ...DEFAULT_POLICY, chatOnly: true }
+			),
+			members: new Map(),
+		};
+		const first = !room.members.size;
+		this.rooms.set(channel, room);
+		const effect = first ? {} : maintain(room, Date.now());
+		room.members.set(id, { order: room.meta.revision + 1, status: 'pending', lease: null });
+		if (first || reconnects(room.meta, msg.resume, Date.now())) {
+			// A reconnect can beat the previous socket's close notification. Revoke
+			// that seat and rotate its one-time proof before publishing ownership.
+			if (room.meta.owner) {
+				leave(room, room.meta.owner);
+				room.members.get(room.meta.owner).status = 'pending';
+			}
+			effect.resume = assign(room, id);
+		}
+		this.notify(room, { ...effect, changed: true });
+	}
+
+	disconnect(channel, id, depart = false) {
+		const room = this.rooms.get(channel);
+		if (!room?.members.has(id)) return;
+		leave(room, id);
+		room.members.delete(id);
+		if (!room.members.size) {
+			this.rooms.delete(channel);
+			return;
+		}
+		if (room.meta.owner === id) {
+			room.meta.owner = null;
+			room.meta.deadline = depart ? 0 : Date.now() + RECOVERY_MS;
+		}
+		this.notify(room, { ...maintain(room, Date.now()), changed: true });
+	}
+
+	command(channel, id, msg) {
+		const room = this.rooms.get(channel);
+		const requestId = msg.requestId;
+		if (typeof requestId !== 'string' || !requestId || requestId.length > 128) return;
+		if (!room?.members.has(id)) {
+			this.send(id, { a: 'meeting', requestId, ok: false, error: 'forbidden' });
+			return;
+		}
+		if (msg.op === 'depart') {
+			this.disconnect(channel, id, true);
+			this.send(id, { a: 'meeting', requestId, ok: true });
+			return;
+		}
+		const effect = maintain(room, Date.now());
+		const result = transition(room, id, msg, this.backend);
+		this.notify(room, {
+			...effect,
+			...result,
+			changed: effect.changed || result.changed,
+			requester: id,
+			requestId,
+		});
+	}
+
+	notify(
+		room,
+		{ changed, resume, expired = [], requester, requestId, error, token, event, recipient }
+	) {
+		if (changed) room.meta.revision++;
+		const state = snapshot(room);
+		for (const id of room.members.keys()) {
+			const direct = id === requester;
+			const notice = expired.includes(id)
+				? 'expired'
+				: event && (!recipient || recipient === id)
+					? event
+					: null;
+			if (!changed && !direct && !notice) continue;
+			const frame = { a: 'meeting', state };
+			if (id === state.owner && resume) frame.resume = resume;
+			if (direct) Object.assign(frame, { requestId, ok: !error, error, token });
+			if (notice) frame.event = { type: notice };
+			this.send(id, frame);
+		}
+	}
+}
