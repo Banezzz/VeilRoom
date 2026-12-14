@@ -103,7 +103,8 @@ export function trafficMeter() {
 			if (!fresh && at > prior.at) report.bitrate += (8 * delta) / (at - prior.at);
 			aggregate.received += Math.max(0, received - (fresh ? 0 : prior.received));
 			aggregate.lost += Math.max(0, lost - (fresh ? 0 : prior.lost));
-			report.jitter = Math.max(report.jitter, Math.round(1000 * (stat.jitter || 0)));
+			// An idle receiver can retain the last jitter estimate indefinitely.
+			if (delta > 0) report.jitter = Math.max(report.jitter, Math.round(1000 * (stat.jitter || 0)));
 			// A presentation may be a high-resolution, low-frame-rate document.
 			// Never label it with the camera's dimensions or frame rate.
 			if (role === 'camera') {
@@ -158,6 +159,28 @@ export function encoding(role, quality = 'auto', level = 0, mesh = false) {
 		maxFramerate: level === 2 ? 5 : level || profile === 'low' ? 12 : profile === 'high' ? 30 : 24,
 		scaleResolutionDownBy: !screen && (level || profile === 'low') ? 2 : 1,
 	};
+}
+
+// replaceTrack(null) leaves the transceiver and its last RTCP report in Chrome.
+// Ignore only retired senders. Keep the selected ICE route and receive counters.
+function currentStats(stats, outgoing) {
+	const active = new Set();
+	for (const { transceiver } of outgoing) {
+		const track = transceiver.sender.track;
+		if (track && track.readyState !== 'ended' && !transceiver.stopped)
+			active.add(transceiver.mid);
+	}
+	const current = new Map(stats);
+	for (const stat of stats.values()) {
+		if (stat.type !== 'outbound-rtp' || typeof stat.mid !== 'string' || active.has(stat.mid)) continue;
+		current.delete(stat.id);
+		if (stat.remoteId) current.delete(stat.remoteId);
+	}
+	for (const stat of current.values()) {
+		if (stat.type === 'remote-inbound-rtp' && stat.localId && !current.has(stat.localId))
+			current.delete(stat.id);
+	}
+	return current;
 }
 
 // Aggregate only RTP counters. Never forward addresses, candidate details,
@@ -266,9 +289,10 @@ export function networkMonitor({ links, onQuality, mesh = false }) {
 			const reports = new Map();
 			for (const { pc, incoming = [], outgoing = [] } of links()) {
 				if (pc.connectionState !== 'connected') continue;
-				const stats = await pc.getStats();
+				const raw = await pc.getStats();
 				if (closed || pc.connectionState !== 'connected') return;
 				active = true;
+				const stats = currentStats(raw, outgoing);
 				const { level: score, results, uplinkLoss: loss } = meter.sample(stats, incoming);
 				worst = Math.max(worst, score);
 				if (outgoing.length) {
