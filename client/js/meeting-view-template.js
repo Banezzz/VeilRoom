@@ -118,6 +118,7 @@ const shareOptions = `
 		<select id="call-preset">${option('text')}${option('slides')}${option('motion')}</select>
 	</label>
 	${check('share-audio', 'tabAudio')}
+	${check('share-mask', 'mask')}
 	<p data-call-label="shareHint"></p>
 	${button('share-source', 'share', 'shareSource', true)}`;
 const captions = `

@@ -1,3 +1,4 @@
+import { maskShare } from './share-mask.js';
 import { createCollaboration } from './meeting-tools-session.js';
 import { clearOnMeetingLeave, dismissChatNotifications } from './chat-expiry.js';
 import { showInvitations } from './invitations.js';
@@ -44,9 +45,10 @@ export function createRoomCall(room, render, available) {
 	const fingerprints = new Map();
 	let securityNotice = null;
 	function securityEvent(message) {
-		securityNotice = {message, at:Date.now()};
+		securityNotice = { message, at: Date.now() };
 	}
-	const presentingNow=(id)=>controller.state?.presenters?.includes(id) || controller.state?.presenter===id;
+	const presentingNow = (id) =>
+		controller.state?.presenters?.includes(id) || controller.state?.presenter === id;
 	let session = null;
 	let error = '';
 	const self = () => room.chat?.clientId;
@@ -97,9 +99,12 @@ export function createRoomCall(room, render, available) {
 			invitation: room.invitation,
 			collab: s?.collab,
 			securityNotice,
-			protectedPeers: room.userList.filter(u=>room.chat?.isPeerSecured?.(u.clientId)).length,
-			mask:!!s?.mask,
-			inputLive: s?.stream?.getAudioTracks()?.some(track=>track.enabled && track.readyState==='live')||false,
+			protectedPeers: room.userList.filter((u) => room.chat?.isPeerSecured?.(u.clientId)).length,
+			mask: !!s?.mask,
+			inputLive:
+				s?.stream
+					?.getAudioTracks()
+					?.some((track) => track.enabled && track.readyState === 'live') || false,
 			users: room.userList.map((u) => ({
 				id: u.clientId,
 				name: u.username || u.userName || u.name,
@@ -185,15 +190,20 @@ export function createRoomCall(room, render, available) {
 		});
 	}
 	function announce(id) {
-		const user=room.userMap?.[id];
-		if(user?.username && user.safetyNumber && room.chat?.isPeerSecured?.(id)){
-			const before=fingerprints.get(user.username);
-			if(before && before!==user.safetyNumber){
-				securityEvent(text('同昵称成员的身份验证码已变化，请重新核对。','A familiar name has a different verification code. Verify it again.'));
+		const user = room.userMap?.[id];
+		if (user?.username && user.safetyNumber && room.chat?.isPeerSecured?.(id)) {
+			const before = fingerprints.get(user.username);
+			if (before && before !== user.safetyNumber) {
+				securityEvent(
+					text(
+						'同昵称成员的身份验证码已变化，请重新核对。',
+						'A familiar name has a different verification code. Verify it again.'
+					)
+				);
 				render();
 			}
-			if(fingerprints.size>=80)fingerprints.delete(fingerprints.keys().next().value);
-			fingerprints.set(user.username,user.safetyNumber);
+			if (fingerprints.size >= 80) fingerprints.delete(fingerprints.keys().next().value);
+			fingerprints.set(user.username, user.safetyNumber);
 		}
 		controller.admitPeers();
 		const s = session;
@@ -231,7 +241,7 @@ export function createRoomCall(room, render, available) {
 			s.board?.destroy();
 			s.collab?.destroy();
 			s.mask?.close();
-			if(s.seated) clearOnMeetingLeave(room);
+			if (s.seated) clearOnMeetingLeave(room);
 			s.effect?.close();
 			s.camera?.stop();
 			stop(s.screenStream);
@@ -351,7 +361,10 @@ export function createRoomCall(room, render, available) {
 		s.meter.forget(id);
 		s.totals?.forget(id);
 		p.link?.close();
-		if(s.sfu)securityEvent(text('成员离会，正在轮换媒体密钥。','A participant left. Rotating media keys.'));
+		if (s.sfu)
+			securityEvent(
+				text('成员离会，正在轮换媒体密钥。', 'A participant left. Rotating media keys.')
+			);
 		if (s.sfu) Promise.resolve(s.sfu.remove(id)).catch(() => fail(s, networkError()));
 		select(s);
 		render();
@@ -398,7 +411,10 @@ export function createRoomCall(room, render, available) {
 			p.link = null;
 			render();
 		};
-		if(s.sfu)securityEvent(text('成员加入，正在轮换媒体密钥。','A participant joined. Rotating media keys.'));
+		if (s.sfu)
+			securityEvent(
+				text('成员加入，正在轮换媒体密钥。', 'A participant joined. Rotating media keys.')
+			);
 		if (s.sfu) Promise.resolve(s.sfu.add(id)).catch(failed);
 		else {
 			p.link = meshPeer({
@@ -508,7 +524,7 @@ export function createRoomCall(room, render, available) {
 			Promise.resolve(s.sfu.receive(id, data)).catch(() => fail(s, networkError()));
 		if (type === 'reaction') reaction(peer, data);
 		if (type === 'caption' && !peer.muted) caption(s, peer.name, data);
-		if(type==='collab')s.collab?.receive(id,data);
+		if (type === 'collab') s.collab?.receive(id, data);
 		if (type === 'board') s.board?.receive(data, controller.state?.owner === id);
 	}
 	function notice(s, message) {
@@ -727,7 +743,7 @@ export function createRoomCall(room, render, available) {
 				s.token = ticket.token;
 				s.totals = mediaTotals((bytes) => {
 					if (s.meetingId === controller.state?.meetingId) {
-						room.chat?.sendMeeting('traffic',crypto.randomUUID(),{bytes});
+						room.chat?.sendMeeting('traffic', crypto.randomUUID(), { bytes });
 					}
 				});
 				s.expiry = setTimeout(() => fail(s, messageFor('expired')), 55 * 60000);
@@ -784,12 +800,15 @@ export function createRoomCall(room, render, available) {
 			if (mode === 'sfu') await startSFU(s);
 			if (aborted()) return;
 			s.phase = 'active';
-			s.collab=createCollaboration({
-				send:(data,target)=>target ? signal(s,target,'collab',data) : notify(s,'collab',data),
-				selfId:s.local.id,hostId:()=>controller.state?.owner,
-				participants:()=>controller.state?.participants||[],
-				presenter:()=>controller.state?.presenter,
-				presenters:()=>controller.state?.presenters||[],render
+			s.collab = createCollaboration({
+				send: (data, target) =>
+					target ? signal(s, target, 'collab', data) : notify(s, 'collab', data),
+				selfId: s.local.id,
+				hostId: () => controller.state?.owner,
+				participants: () => controller.state?.participants || [],
+				presenter: () => controller.state?.presenter,
+				presenters: () => controller.state?.presenters || [],
+				render,
 			});
 			s.startedAt = Date.now();
 			s.board = meetingBoard({
@@ -957,7 +976,8 @@ export function createRoomCall(room, render, available) {
 		s.screenStream = new MediaStream();
 		s.local.screenStream = null;
 		s.local.screen = false;
-		s.mask?.close();s.mask=null;
+		s.mask?.close();
+		s.mask = null;
 		s.collab?.clearScreen();
 		s.screenPaused = false;
 		stop(old);
@@ -969,13 +989,13 @@ export function createRoomCall(room, render, available) {
 			fail(s, networkError());
 		}
 	}
-	async function share({ audio = false, preset = 'slides', replace = false } = {}) {
+	async function share({ audio = false, preset = 'slides', replace = false, mask = false } = {}) {
 		const s = active(),
 			m = controller.state;
 		if (!s || s.busy || s.profile.voiceOnly) return;
 		if (s.local.screen && !replace) return stopShare(s, true);
 		if (!owner() && !m.policy.allowShare) return;
-		if(!presentingNow(self()) && (m.presenters?.length||0)>=(m.policy.multiShare?2:1)) {
+		if (!presentingNow(self()) && (m.presenters?.length || 0) >= (m.policy.multiShare ? 2 : 1)) {
 			error = messageFor('presenter');
 			render();
 			return;
@@ -984,7 +1004,11 @@ export function createRoomCall(room, render, available) {
 		error = '';
 		render();
 		let media,
+			redacted,
 			granted = false;
+		const previous = s.screenStream;
+		const resume = replace && s.local.screen && !s.screenPaused;
+		if (resume) for (const t of previous.getTracks()) t.enabled = false;
 		try {
 			const motion = preset === 'motion',
 				fps = motion ? 30 : preset === 'text' ? 8 : 15;
@@ -999,17 +1023,34 @@ export function createRoomCall(room, render, available) {
 				},
 				audio: !!audio,
 				selfBrowserSurface: 'exclude',
-				surfaceSwitching: 'include',
+				surfaceSwitching: mask ? 'exclude' : 'include',
 			});
 			if (session !== s) return stop(media);
+			if (mask) {
+				redacted = await maskShare(media, s.abort.signal, () => {
+					if (session === s && redacted && s.mask === redacted) {
+						error = text(
+							'共享来源或尺寸变化，已停止共享。请重新选择遮罩。',
+							'Source changed. Sharing stopped. Choose the redaction area again.'
+						);
+						stopShare(s, true);
+					}
+				});
+				if (session !== s) return redacted.close();
+				media = redacted.stream;
+			}
 			const track = media.getVideoTracks()[0];
 			track.contentHint = motion ? 'motion' : 'detail';
 			await controller.command('share', { meetingId: s.meetingId });
 			granted = true;
-			if (session !== s) return stop(media);
-			if (track.readyState !== 'live' || !presentingNow(self()))
-				throw new Error('presenter');
+			if (session !== s) {
+				redacted?.close();
+				return stop(media);
+			}
+			if (track.readyState !== 'live' || !presentingNow(self())) throw new Error('presenter');
 			const old = s.screenStream;
+			s.mask?.close();
+			s.mask = redacted;
 			s.screenStream = media;
 			s.local.screenStream = media;
 			s.local.screen = true;
@@ -1022,12 +1063,15 @@ export function createRoomCall(room, render, available) {
 			await fanout(s, 'setScreen', media);
 			broadcast(s);
 		} catch (e) {
+			redacted?.close();
 			stop(media);
+			if (session === s && resume && s.screenStream === previous)
+				for (const t of previous.getTracks()) t.enabled = true;
 			if (session !== s) return;
 			if (granted && s.screenStream === media) return fail(s, networkError());
 			if (granted && !s.local.screen)
 				controller.command('unshare', { meetingId: s.meetingId }).catch(() => {});
-			error = media ? messageFor(e.message) : mediaError();
+			if (e.name !== 'AbortError') error = media ? messageFor(e.message) : mediaError();
 		} finally {
 			s.busy = false;
 			render();
@@ -1088,8 +1132,13 @@ export function createRoomCall(room, render, available) {
 		render();
 	}
 	const actions = {
-		invite:()=>showInvitations(room),
-		pip(value){if(session){session.pip=!!value;syncVisibility(session);}},
+		invite: () => showInvitations(room),
+		pip(value) {
+			if (session) {
+				session.pip = !!value;
+				syncVisibility(session);
+			}
+		},
 		join,
 		control,
 		mute,
@@ -1187,7 +1236,7 @@ export function createRoomCall(room, render, available) {
 	return {
 		actions,
 		state,
-		invite: (op,options)=>controller.command(op,options),
+		invite: (op, options) => controller.command(op, options),
 		update: controller.update,
 		reset,
 		depart,

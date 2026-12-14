@@ -443,24 +443,32 @@ export function createCallView(actions) {
 		actions.captions(get('lang').value);
 	});
 
-	function share(replace = false, audio = false) {
-		actions.share({ audio, preset: get('preset').value, replace });
-	}
-	// Only a confirmed source selection may include system audio.
-	// A cancelled dialog must not affect the next one-click screen share.
+	// Every new source requires an explicit decision about sound and redaction.
 	function sharingOptions() {
 		get('share-audio').checked = false;
+		get('share-mask').checked = !!current.mask;
 		showDialog('sharing');
 	}
-	onclick('share', () => share());
-	onclick('stop-share', () => share());
+	onclick('share', () => (current.screen ? actions.share() : sharingOptions()));
+	onclick('stop-share', () => actions.share());
 	onclick('share-options', sharingOptions);
 	onclick('replace', sharingOptions);
 	onclick('share-source', () => {
 		const audio = get('share-audio').checked;
+		const mask = get('share-mask').checked;
+		if (
+			current.mask &&
+			!mask &&
+			!window.confirm(
+				getCurrentLanguage() === 'zh'
+					? '新来源将不带遮罩。确认分享吗？'
+					: 'Share the new source without redaction?'
+			)
+		)
+			return;
 		get('share-audio').checked = false;
 		get('sharing-dialog').close();
-		share(!!current.screen, audio);
+		actions.share({ audio, mask, preset: get('preset').value, replace: !!current.screen });
 	});
 
 	get('secure').setAttribute('role', 'button');

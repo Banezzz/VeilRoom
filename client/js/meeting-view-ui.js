@@ -137,6 +137,7 @@ const labels = new Map(
 		pause: ['暂停共享', 'Pause sharing'],
 		resume: ['继续共享', 'Resume sharing'],
 		paused: ['共享已暂停', 'Sharing paused'],
+		mask: ['选择来源后遮挡敏感区域', 'Redact sensitive areas before sharing'],
 		shareHint: [
 			'优先选择标签页或单个窗口，避免共享会议本身和私人通知。',
 			'Choose a tab or window to avoid sharing this meeting and private notifications.',
