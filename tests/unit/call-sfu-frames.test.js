@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { makeFrameCipher } from '../../client/js/call-sfu-frames.js';
+import { makeFrameCipher } from '../../client/js/call-frames.js';
 
 const randomKey = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 const frame = (type) => ({ type, data: crypto.getRandomValues(new Uint8Array(200)).buffer });
 const copy = ({ type, data }) => ({ type, data: data.slice(0) });
 
-describe('SFU media encryption', () => {
+describe('Room media encryption', () => {
 	it.each([
 		[undefined, 1],
 		['key', 10],

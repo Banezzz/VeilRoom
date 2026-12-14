@@ -1,25 +1,10 @@
+import { supportsMedia, codecs, newSecret, mediaWorker, KEY } from './call-media.js';
+
 // Cloudflare Realtime: one outbound transport and one shared receiving transport.
 // SDP goes to the deployment's same-origin API. Track keys never enter that API.
 const SESSION_ID = /^[a-fA-F0-9]{32}$/;
 const TRACK_NAME = /^[a-f0-9-]{36}$/;
-const KEY = /^[A-Za-z0-9+/]{43}=$/;
 const MAX_RETRIES = 2;
-
-export function supportsSFU() {
-	return Boolean(
-		globalThis.isSecureContext &&
-		globalThis.AbortSignal?.any &&
-		globalThis.AbortSignal?.timeout &&
-		globalThis.RTCRtpScriptTransform &&
-		globalThis.RTCRtpSender &&
-		'transform' in RTCRtpSender.prototype &&
-		globalThis.RTCRtpReceiver &&
-		'transform' in RTCRtpReceiver.prototype &&
-		globalThis.RTCRtpTransceiver?.prototype.setCodecPreferences &&
-		globalThis.Worker &&
-		globalThis.crypto?.subtle
-	);
-}
 
 function waitFor(target, event, ready, signal, timeout) {
 	return new Promise((resolve, reject) => {
@@ -52,15 +37,6 @@ async function localSDP(pc, description, signal) {
 		8000
 	);
 	return pc.localDescription;
-}
-
-function codecs(kind) {
-	const codec = kind === 'audio' ? 'audio/opus' : 'video/vp8';
-	const list = RTCRtpSender.getCapabilities(kind).codecs.filter(
-		(c) => c.mimeType.toLowerCase() === codec
-	);
-	if (!list.length) throw new Error('Unsupported SFU codec');
-	return list;
 }
 
 function mediaTag(id, sessionId, { kind, trackName }) {
@@ -150,10 +126,10 @@ export async function createSFU({
 	selfId,
 }) {
 	parent.throwIfAborted();
-	if (!supportsSFU()) throw new Error('Encoded media transforms required');
+	if (!supportsMedia()) throw new Error('Encoded media transforms required');
 	const controller = new AbortController();
 	const { signal } = controller;
-	const worker = new Worker(new URL('./call-sfu-worker.js', import.meta.url), { type: 'module' });
+	const worker = mediaWorker();
 	const peers = new Map();
 	const local = new Map();
 	const subscriptions = new Map();
@@ -196,7 +172,7 @@ export async function createSFU({
 	}
 
 	function rekey(entry) {
-		entry.secret = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+		entry.secret = newSecret();
 		worker.postMessage({ tag: entry.tag, secret: entry.secret, encrypt: true });
 	}
 	function announce(rotate) {

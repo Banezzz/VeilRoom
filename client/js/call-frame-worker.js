@@ -1,4 +1,4 @@
-import { makeFrameCipher } from './call-sfu-frames.js';
+import { makeFrameCipher } from './call-frames.js';
 
 // Keep the replay counter across unsubscribe / resubscribe in speaker mode.
 const ciphers = new Map();

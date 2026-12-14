@@ -365,7 +365,7 @@ class NodeCrypt {
 		if (event.data === 'pong') {
 			return;
 		}
-		this.logEvent('onMessage', event.data);
+		this.logEvent('onMessage');
 
 		// 1-RTT Relay PQ v3 handshake: server sends signed server-hello first
 		if (!this._hasServerSession()) {
@@ -422,7 +422,7 @@ class NodeCrypt {
 		}
 		this.serverLastRecvSeq = serverResult.seq;
 		const serverDecrypted = serverResult.payload;
-		this.logEvent('onMessage-server-decrypted', serverDecrypted);
+		this.logEvent('onMessage-server-decrypted');
 		if (!this.isObject(serverDecrypted) || !this.isString(serverDecrypted.a)) {
 			return;
 		}
