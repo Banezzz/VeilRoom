@@ -1,8 +1,8 @@
 {
-  "name": "nodecrypt",
+  "name": "veilroom",
   "version": "2.1.0",
   "type": "module",
-  "description": "端到端加密聊天房间（后量子混合加密）",
+  "description": "VeilRoom · 支持混合后量子密钥交换的端到端加密聊天、音视频会议与屏幕共享",
   "main": "worker/index.js",
   "scripts": {
     "build": "vite build",
@@ -22,15 +22,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/shuaiplus/NodeCrypt.git"
+    "url": "git+https://github.com/Banezzz/VeilRoom.git"
   },
   "keywords": [],
-  "author": "",
+  "author": "banezzz",
   "license": "ISC",
-  "bugs": {
-    "url": "https://github.com/shuaiplus/NodeCrypt/issues"
-  },
-  "homepage": "https://github.com/shuaiplus/NodeCrypt#readme",
+  "homepage": "https://github.com/Banezzz/VeilRoom#readme",
   "devDependencies": {
     "@vitest/coverage-v8": "^5.1.2",
     "autoprefixer": "^10.4.21",
