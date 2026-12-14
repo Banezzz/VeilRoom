@@ -22,7 +22,7 @@
 }
 .build-dialog code {
 	display: block;
-	font: 12px/1.6 var(--font-mono);
+	font: clamp(10px, 2.8vw, 12px)/1.6 var(--font-mono);
 	margin-top: 4px;
 	user-select: all;
 	color: var(--text-secondary);

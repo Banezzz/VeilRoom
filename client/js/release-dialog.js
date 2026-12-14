@@ -62,6 +62,7 @@ function openVerification() {
 		a.target = '_blank';
 		a.textContent = text;
 		links.append(a);
+		return a;
 	};
 	action.hidden = !valid;
 	if (valid) {
@@ -75,8 +76,8 @@ function openVerification() {
 		find('.build-consent').textContent =
 			(official ? '' : t('这是第三方仓库。', 'Third-party repository. ')) +
 			t(
-				'点击后会下载前端文件并访问 GitHub。GitHub 可见你的 IP、本站域名和公开提交号。不会发送房间地址、密码或聊天内容。',
-				'This downloads the client and contacts GitHub. GitHub sees your IP, site origin and public commit ID. No room URL, password or chat content is sent.'
+				'核验会下载约 13 MB 前端文件并访问 GitHub。GitHub 可见你的 IP、本站域名和公开提交号。不会发送房间地址、密码或聊天内容。',
+				'This downloads about 13 MB of client files and contacts GitHub. GitHub sees your IP, site origin and public commit ID. No room URL, password or chat content is sent.'
 			);
 		action.textContent = t('与 GitHub 比对', 'Compare with GitHub');
 		status.textContent = t('尚未核验', 'Not yet checked');
@@ -130,7 +131,7 @@ function openVerification() {
 			const code = document.createElement('code');
 			code.textContent = 'GitHub SHA-256 · ' + result.expected;
 			status.append(code);
-			link(t('构建记录', 'Build run'), result.run);
+			link(t('构建记录', 'Build run'), result.run).className = 'build-run';
 		}
 	}
 	action.onclick = async () => {
@@ -138,7 +139,7 @@ function openVerification() {
 		controller = new AbortController();
 		const timer = setTimeout(() => controller.abort(), 90000);
 		action.disabled = true;
-		links.querySelectorAll('a')[2]?.remove();
+		links.querySelector('.build-run')?.remove();
 		status.dataset.state = 'checking';
 		status.textContent = t('正在读取 GitHub 构建记录…', 'Reading GitHub build record…');
 		try {
