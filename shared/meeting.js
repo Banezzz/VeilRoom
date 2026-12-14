@@ -11,6 +11,8 @@ const DEFAULT_POLICY = Object.freeze({
 	muted: false,
 	allowShare: true,
 	approval: false,
+	multiShare: false,
+	expiry: 'off',
 });
 
 const nonce = () => randomBytes(16).toString('hex');
@@ -20,16 +22,19 @@ const active = (member) => Boolean(member?.lease);
 
 function parsePolicy(p) {
 	if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
-	const { connection, voiceOnly, chatOnly, muted, allowShare, approval } = {
+	const { connection, voiceOnly, chatOnly, muted, allowShare, approval, multiShare, expiry } = {
 		...DEFAULT_POLICY,
 		...p,
 	};
 	if (
 		!['auto', 'direct', 'relay', 'sfu'].includes(connection) ||
-		![voiceOnly, chatOnly, muted, allowShare, approval].every((v) => typeof v === 'boolean')
+		!['off', 'read10', 'read60', 'sent300', 'sent1800', 'leave'].includes(expiry) ||
+		![voiceOnly, chatOnly, muted, allowShare, approval, multiShare].every(
+			(v) => typeof v === 'boolean'
+		)
 	)
 		return null;
-	return { connection, voiceOnly, chatOnly, muted, allowShare, approval };
+	return { connection, voiceOnly, chatOnly, muted, allowShare, approval, multiShare, expiry };
 }
 
 function freshRoom(policy) {
@@ -42,7 +47,7 @@ function freshRoom(policy) {
 		revision: 0,
 		mode: null,
 		locked: false,
-		presenter: null,
+		presenters: [],
 		authorized: false,
 	};
 }
@@ -52,7 +57,7 @@ function byOrder(room) {
 }
 
 function snapshot(room) {
-	const { owner, policy, meetingId, revision, mode, locked, presenter, authorized } = room.meta;
+	const { owner, policy, meetingId, revision, mode, locked, presenters, authorized } = room.meta;
 	const state = {
 		owner,
 		policy,
@@ -60,7 +65,9 @@ function snapshot(room) {
 		revision,
 		mode,
 		locked,
-		presenter,
+		presenter: presenters[0] || null,
+		presenters: [...presenters],
+		inviteUntil: room.meta.invite?.e || 0,
 		authorized,
 		admitted: [],
 		participants: [],
@@ -79,7 +86,7 @@ function snapshot(room) {
 function stop(room) {
 	room.meta.meetingId = null;
 	room.meta.mode = null;
-	room.meta.presenter = null;
+	room.meta.presenters = [];
 	room.meta.locked = false;
 	for (const m of room.members.values()) {
 		m.lease = null;
@@ -91,7 +98,7 @@ function leave(room, id) {
 	const member = room.members.get(id);
 	if (!active(member)) return;
 	member.lease = null;
-	if (room.meta.presenter === id) room.meta.presenter = null;
+	room.meta.presenters = room.meta.presenters.filter((who) => who !== id);
 	if (![...room.members.values()].some(active)) stop(room);
 }
 
@@ -212,18 +219,36 @@ function transition(room, id, msg, backend) {
 	if (msg.op === 'share') {
 		if (!active(member) || meta.policy.voiceOnly || (!owner && !meta.policy.allowShare))
 			return { error: 'forbidden' };
-		if (meta.presenter && meta.presenter !== id) return { error: 'presenter' };
-		meta.presenter = id;
+		if (meta.presenters.includes(id)) return {};
+		if (meta.presenters.length >= (meta.policy.multiShare ? 2 : 1)) return { error: 'presenter' };
+		meta.presenters.push(id);
 		return changed;
 	}
 	if (msg.op === 'unshare') {
-		if (meta.presenter !== id && !owner) return { error: 'forbidden' };
-		meta.presenter = null;
+		const who = owner && msg.target ? msg.target : id;
+		if (!meta.presenters.includes(who)) return { error: 'forbidden' };
+		meta.presenters = meta.presenters.filter((p) => p !== who);
 		return changed;
 	}
 	if (!owner) return { error: 'owner' };
 
 	switch (msg.op) {
+		case 'invite': {
+			if (![600, 3600].includes(msg.ttl) || typeof msg.once !== 'boolean')
+				return { error: 'policy' };
+			// The relay has only one half of the invitation secret, never the
+			// URL fragment or plaintext room credentials. Bound attachment size.
+			meta.invite = {
+				i: nonce(),
+				k: randomBytes(32).toString('hex'),
+				e: Date.now() + msg.ttl * 1000,
+				o: msg.once,
+			};
+			return { changed: true, grant: { ...meta.invite } };
+		}
+		case 'revoke':
+			delete meta.invite;
+			return changed;
 		case 'configure': {
 			if (meta.meetingId) return { error: 'active' };
 			const policy = parsePolicy(msg.policy);
@@ -275,7 +300,13 @@ function transition(room, id, msg, backend) {
 }
 
 export class MeetingDirectory {
-	constructor({ send, publicHosts = false, authorize = () => false, available = () => false, issue = () => undefined }) {
+	constructor({
+		send,
+		publicHosts = false,
+		authorize = () => false,
+		available = () => false,
+		issue = () => undefined,
+	}) {
 		this.rooms = new Map();
 		this.send = send;
 		this.backend = { publicHosts, authorize, available, issue };
@@ -292,6 +323,11 @@ export class MeetingDirectory {
 	restore(channel, id, attachment) {
 		if (!attachment?.meta || !attachment.member) return;
 		const { meta, member } = attachment;
+		if (!meta.presenters) {
+			meta.presenters = meta.presenter ? [meta.presenter] : [];
+			delete meta.presenter;
+		}
+		meta.policy = { ...DEFAULT_POLICY, ...meta.policy };
 		const room = this.rooms.get(channel) || { meta, members: new Map() };
 		if (room.meta.revision < meta.revision) room.meta = meta;
 		room.members.set(id, member);
@@ -340,6 +376,17 @@ export class MeetingDirectory {
 		this.notify(room, { ...maintain(room, Date.now()), changed: true });
 	}
 
+	redeem(id, msg) {
+		const room = typeof msg.channel === 'string' && this.rooms.get(msg.channel);
+		const grant = room?.meta.invite;
+		const valid = grant && grant.e > Date.now() && grant.i === msg.code;
+		if (valid && grant.o) {
+			delete room.meta.invite;
+			this.notify(room, { changed: true });
+		}
+		this.send(id, { a: 'redeem', share: valid ? grant.k : null });
+	}
+
 	command(channel, id, msg) {
 		const room = this.rooms.get(channel);
 		const requestId = msg.requestId;
@@ -366,7 +413,7 @@ export class MeetingDirectory {
 
 	notify(
 		room,
-		{ changed, resume, expired = [], requester, requestId, error, token, event, recipient }
+		{ changed, resume, expired = [], requester, requestId, error, token, event, recipient, grant }
 	) {
 		if (changed) room.meta.revision++;
 		const state = snapshot(room);
@@ -382,7 +429,7 @@ export class MeetingDirectory {
 			if (!changed && !direct && !notice) continue;
 			const frame = { a: 'meeting', state };
 			if (id === state.owner && resume) frame.resume = resume;
-			if (direct) Object.assign(frame, { requestId, ok: !error, error, token });
+			if (direct) Object.assign(frame, { requestId, ok: !error, error, token, grant });
 			if (notice) frame.event = { type: notice };
 			this.send(id, frame);
 		}

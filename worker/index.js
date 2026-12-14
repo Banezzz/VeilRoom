@@ -781,7 +781,9 @@ export class ChatRoom {
 			}
 
 			const action = decrypted.a;
-			if (action === 'j') {
+			if (action === 'redeem' && !client.channel) {
+				this.meetings.redeem(clientId, decrypted);
+			} else if (action === 'j') {
 				this.handleJoinChannel(clientId, decrypted);
 			} else if (action === 'meeting') {
 				if (decrypted.op === 'traffic') {

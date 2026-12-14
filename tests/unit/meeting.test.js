@@ -204,3 +204,46 @@ it('admits public hosts without receiving any room password or second site code'
 	restricted.connect(alice);
 	expect(restricted.cmd(alice, 'join', { mode: 'sfu' }).error).toBe('access_code');
 });
+
+it('redeems an expiring invite at most once and hides its secret from other members', () => {
+	vi.useFakeTimers();
+	const { connect, cmd, directory, out } = fixture();
+	connect(alice);
+	connect(bob);
+	expect(cmd(bob, 'invite', { ttl: 600, once: false }).ok).toBe(false);
+	const issue = (once) => cmd(alice, 'invite', { ttl: 600, once }).grant;
+	const redeem = (inv) => {
+		directory.redeem(carol, { channel: 'channel', code: inv.i });
+		return out.get(carol).share;
+	};
+	const single = issue(true);
+	expect(JSON.stringify(out.get(bob))).not.toContain(single.k);
+	expect(redeem(single)).toBe(single.k);
+	expect(redeem(single)).toBeNull();
+	const first = issue(false),
+		second = issue(false);
+	expect(redeem(first)).toBeNull();
+	expect(redeem(second)).toBe(second.k);
+	cmd(alice, 'revoke');
+	expect(redeem(second)).toBeNull();
+	const last = issue(false);
+	vi.advanceTimersByTime(600001);
+	expect(redeem(last)).toBeNull();
+});
+
+it('allows two independent presentations only by host policy and removes a departed sharer', () => {
+	const { connect, cmd } = fixture();
+	connect(alice, { policy: { multiShare: true, expiry: 'read60' } });
+	const { meetingId } = cmd(alice, 'join', { mode: 'direct' }).state;
+	for (const id of [bob, carol]) {
+		connect(id);
+		cmd(alice, 'admit', { target: id });
+		cmd(id, 'join', { meetingId });
+	}
+	expect(cmd(bob, 'share').state.presenters).toEqual([bob]);
+	expect(cmd(carol, 'share').state.presenters).toEqual([bob, carol]);
+	expect(cmd(alice, 'share').error).toBe('presenter');
+	expect(cmd(bob, 'leave').state.presenters).toEqual([carol]);
+	expect(cmd(alice, 'share').state.presenters).toEqual([carol, alice]);
+	expect(cmd(alice, 'unshare').state.presenters).toEqual([carol]);
+});
