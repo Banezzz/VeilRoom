@@ -532,6 +532,7 @@ export async function createSFU({
 			},
 			setQuality: monitor.setQuality,
 			setVisible(value) {
+				if (visible === Boolean(value)) return;
 				visible = Boolean(value);
 				scheduleRefresh();
 			},
