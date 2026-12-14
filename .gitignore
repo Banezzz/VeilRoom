@@ -15,6 +15,7 @@ Thumbs.db
 # dotenv environment variables
 .env
 .env.*
+.dev.vars*
 
 # Build output
 dist/

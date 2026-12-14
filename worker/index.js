@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { handleCallRequest } from './calls.js';
 import {
 	RELAY_PROTOCOL_VERSION,
 	RELAY_AES_KEY_BYTES,
@@ -104,6 +105,10 @@ export function resolveShardName(url) {
 export default {
 	async fetch(request, env, _ctx) {
 		const url = new URL(request.url);
+
+		if (url.pathname === '/api/calls' || url.pathname.startsWith('/api/calls/')) {
+			return withSecurityHeaders(await handleCallRequest(request, env, url));
+		}
 
 		// Handle WebSocket upgrade requests with per-room DO sharding
 		const upgradeHeader = request.headers.get('Upgrade');
