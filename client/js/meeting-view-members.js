@@ -102,7 +102,7 @@ export function createMembers(actions, close, openChat) {
 		get('people-close').hidden = side !== 'people';
 		get('host-actions').hidden = !mt || !state.isOwner;
 		get('end').hidden = !mt?.meetingId;
-		get('lock').textContent = tr(mt?.locked ? 'unlock' : 'lock');
+		setText(get('lock'), tr(mt?.locked ? 'unlock' : 'lock'));
 		get('lock').setAttribute('aria-pressed', String(!!mt?.locked));
 		get('lock').title = get('lock').textContent;
 		get('lock').setAttribute('aria-label', get('lock').title);

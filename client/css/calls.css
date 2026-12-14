@@ -899,9 +899,18 @@
 	}
 	#chat-container.meeting-view[data-call-side='chat'] .main {
 		grid-template-columns: 0 minmax(0, 1fr);
+		grid-template-rows: auto minmax(0, 1fr) auto var(--meeting-controls, 100px);
 	}
 	#chat-container.meeting-view[data-call-side='chat'] #call-panel {
+		grid-column: 1 / -1;
 		visibility: hidden;
+	}
+	#chat-container.meeting-view[data-call-side='chat'] #call-bottom {
+		visibility: visible;
+	}
+	#chat-container.meeting-view[data-call-side='people'] #rightbar {
+		bottom: var(--meeting-controls, 100px);
+		height: auto;
 	}
 	#chat-container.meeting-view .chat-input-area {
 		padding-bottom: max(12px, env(safe-area-inset-bottom));
@@ -974,10 +983,10 @@
 	}
 	#call-stage[data-layout='speaker'] #call-grid {
 		grid-row: 1 / -1;
-		grid-template-columns: minmax(0, 1fr);
+		grid-template-columns: 144px;
 		grid-template-rows: minmax(0, 1fr) clamp(90px, 15dvh, 140px);
 		grid-auto-flow: column;
-		grid-auto-columns: minmax(130px, 1fr);
+		grid-auto-columns: 144px;
 	}
 	#call-stage[data-layout='speaker'] .call-tile {
 		grid-column: auto;
@@ -985,7 +994,8 @@
 	}
 	#call-stage[data-layout='speaker'] .is-primary {
 		grid-row: 1;
-		grid-column: 1 / -1;
+		grid-column: 1;
+		width: calc(100cqw - 14px);
 		height: 100%;
 		left: 0;
 	}
@@ -1085,6 +1095,47 @@
 	#call-panel,
 	#call-host,
 	.call-member-actions {
+		display: none;
+	}
+}
+
+#call-panel #call-mini {
+	display: none;
+}
+#call-panel.is-compact #call-mini {
+	display: flex;
+	flex: 1;
+	justify-content: flex-start;
+	min-width: 0;
+	padding: 3px;
+	gap: 6px;
+	background: transparent;
+}
+#call-mini video,
+#call-mini span {
+	width: 54px;
+	height: 34px;
+	border-radius: 8px;
+	object-fit: cover;
+}
+#call-mini span {
+	display: grid;
+	place-items: center;
+	flex-shrink: 0;
+	color: white;
+	background: #394045;
+}
+#call-mini bdi {
+	font-size: 12px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+@container call (max-width: 460px) {
+	#call-panel.is-compact #call-toggle {
+		max-width: 48%;
+	}
+	#call-panel.is-compact #call-mini bdi {
 		display: none;
 	}
 }

@@ -52,6 +52,7 @@ const labels = new Map(
 		mutedStart: ['加入时静音', 'Join muted'],
 		listen: ['仅收听，不申请麦克风权限', 'Listen only · No microphone permission'],
 		listener: ['仅收听', 'Listening'],
+		enableMic: ['授权并开启麦克风', 'Allow and unmute microphone'],
 		approval: ['新成员需审批', 'Require approval'],
 		sharing: ['允许成员共享屏幕', 'Allow participants to present'],
 		lock: ['锁定会议', 'Lock meeting'],
