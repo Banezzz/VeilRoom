@@ -4,7 +4,8 @@ Encrypted file transfer lets a user compress, split into 96 KB volumes, encrypt,
 
 ## Sub-features
 
-- `file-during-call` keeps encrypted chat attachments separate from live microphone, camera, shared-screen and presentation audio tracks, captions and whiteboard events.
+- `file-during-call` keeps chat attachments separate from encrypted live media, screen masks, virtual backgrounds, ballots, captions and annotations.
+- `file-expiry` releases transfer buffers and closes previews when the corresponding message expires. Previously downloaded copies remain outside the application.
 - `file-modal-open`: Clicking the paperclip attach button or dragging a file over the window opens `.file-upload-modal`.
 - `file-queue-manage`: Users can add one or more files via `#file-upload-input` or drop zone, inspect names/total size, remove individual entries, clear all, or cancel (`Cancel`, close `×`, overlay click, or `Escape`).
 - `single-file-small`: Uploading a small file (~2 KB) sends `file_start`, a single `file_volume`, and `file_complete`, then unlocks Bob's download button.
@@ -34,8 +35,10 @@ Preconditions:
 - **Send and relay.** Click `.file-upload-send-btn`. Confirm Alice's `#chat-area` renders `.file-message` with matching `.file-name` (and NO visible download button for the sender) while Bob's `#chat-area` receives the `.file-message` card and unlocks `.file-download-btn` (`display !== 'none'` and `!disabled`).
 - **Decompress, download, and verify bytes on disk.** Click `.file-download-btn` on Bob's `.file-message` card. Wait for the downloaded file to finish writing to Bob's download directory (no `.crdownload` suffix), then compute its byte length and SHA-256 in Node and verify exact equality with the uploaded file.
 - **Check CSP and console cleanliness.** Confirm `0` `securitypolicyviolation` events (specifically verifying `fflate`'s async `deflate` / `inflate` `blob:` Web Workers are NOT blocked by CSP) and `0` uncaught exceptions.
-- **Concurrent transfer.** In a synthetic video meeting, enable the camera and share a synthetic screen. Open `#call-chat`, transfer the small file and verify the downloaded SHA-256. Confirm that camera, shared video and audio continue while the download completes. Repeat with a private recipient and verify another caller has no attachment.
-- **Independent lifecycles.** Stop sharing during a multi-volume transfer. Confirm that the download still verifies and the camera remains available. End the meeting without leaving chat. Check attachment availability before clearing chat or exiting the room. Screen tracks, captions and whiteboard strokes should never appear in the download list.
+- **Concurrent transfer.** In a synthetic video meeting, confirm the chosen sharing source with the camera still enabled. Open `#call-chat`, send both a public and a private attachment, and verify each recipient and file hash. Screen masking must not alter downloaded bytes or reveal filenames to other callers.
+- **Independent lifecycles.** Stop sharing during a multi-volume transfer. With expiry off, verify that the transfer completes, the received SHA-256 matches and the camera remains available. Select a local virtual background and verify no chat attachment is created.
+- **Verify attachment expiry.** Use read and send deadlines plus clear-on-leave. An in-progress transfer must not start a read countdown. Verify expired bubbles, thumbnail previews, associated upload/download buffers and unread badges are removed. Expiring an incomplete transfer must not leave a usable download button. Confirm a different room’s live transfer is unaffected.
+- **Emergency exit.** With disposable files only, press `Alt+Shift+X` while a transfer and a synthetic meeting are active. Confirm all rooms disconnect, capture indicators clear and the login view returns. Never expect downloaded files to disappear from disk.
 - **Proof.** Persist `report.json`, `alice.png`, and `bob.png` in `--evidence-dir`, confirming both file cards appear in Alice's and Bob's UI and exact SHA-256 hashes match on disk.
 
 ## Gotchas

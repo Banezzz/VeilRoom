@@ -59,14 +59,15 @@ Use an up-to-date Chrome and a local build with the default direct-only configur
 | Video-capable call | `npm run verify:e2e -- --calls` | Three participants and six incoming directions per media kind. Check mute, late camera activation, screen sharing and hangup. Wrong receive keys must yield incoming RTP with zero decoded video and zero audio energy. |
 | Optional mesh interoperability | `node tests/unit/call-mesh-browser.js` after installing the test-only dependencies listed in `tests/unit/call-sfu-browser.js` | Verify listen-only, four independent roles, hidden video suspension, bitrate caps, ICE restart and transform continuity. |
 | Optional SFU interoperability | Follow the setup at the top of `tests/unit/call-sfu-browser.js` | Local RTP forwarder, wrong keys, speaker subscriptions, key rotation, subscriber recovery and teardown. No live provider credentials required. |
+| Optional local effects | `node tests/unit/local-effects-browser.js` after the SFU test dependency setup and `npm run build` | Synthetic speech-band noise, muted meter consent, local backgrounds and fail-closed camera teardown. |
 
-The first meeting-capable member owns the room. The host configures and starts the call. Guests follow that meeting and must never enter the host access code. Confirm policy, capacity and recovery through `tests/unit/meeting.test.js`, `tests/unit/worker.test.js` and `tests/unit/call-api.test.js`. These checks do not exercise the operator’s real account.
+The first meeting-capable member owns the room and controls policy. Admitted members can initiate within that policy. In restricted mode, only the host authorizes managed calls using the site call code. With `CALL_HOST_ACCESS=public`, neither the host nor guests enter that code. Both use short-lived, seat-scoped media credentials. Verify concurrent starts, capacity, recovery and revocation via `tests/unit/meeting.test.js`, `tests/unit/worker.test.js` and `tests/unit/call-api.test.js`. A room password must never be sent to a managed endpoint.
 
-For manual checks, see [room controls](features/room-controls.md) and [call privacy](features/share-link-and-privacy.md). Verify preflight, chat/meeting transitions, reactions, live whiteboard delivery, device-local blur and captions on capable browsers. Distinguish unsupported functionality from a successful run. Report real TURN/SFU tests separately from local substitutes. Never save access codes, temporary tickets, raw session descriptions, private invitations, captions, board contents, keys or real media in evidence.
+For manual checks see [room controls](features/room-controls.md) and [privacy](features/share-link-and-privacy.md). Test invitation redemption, automatic cleanup, screen confirmation, masking and dual presentation, collaboration, local media effects and emergency exit. Distinguish unsupported browser features and local relay substitutes from successful live tests. Keep secrets, temporary tickets, QR codes, invitation fragments, real media, private ballots and transcripts out of evidence.
 
 ## Operator usage checks
 
-Use a disposable local Worker and deterministic usage data to exercise [the dashboard and admission checks](features/room-controls.md). Open the main site's unlinked `/stats` page. Expect authenticated `POST /stats/api/usage` with a dedicated operator code and no separate hostname requirement. Check UTC dates, aggregate units, guard thresholds, manual and timed refresh, and open-page browser alerts. Keep the last five minutes of anonymous RTP payload estimates separate from account egress. The default browser suite cannot validate Cloudflare billing. Record only sanitized totals, excluding account IDs and credential values.
+Use a disposable local Worker and deterministic usage data for [the dashboard and admission checks](features/room-controls.md). Authenticate same-origin `POST /stats/api/usage` and `POST /stats/api/policy` on `/stats` with an independent operator password. Exercise valid and invalid integer thresholds on disposable storage only. Check the UTC cycle, time estimates, five-minute anonymous media mix, projections, notifications and pause/resume behavior. A managed meeting must end after confirmed total exhaustion. A failed query blocks issuance without asserting exhaustion. Direct P2P requires renewed consent. The browser harness cannot validate a provider invoice. Keep only sanitized totals.
 
 ## Doctor
 
@@ -129,7 +130,7 @@ What the core harness drives through real user UI controls:
 4. Multi-volume file (~350 KB incompressible random binary, spanning 4 x 96 KB volumes) upload, chunked relay within the 512 KB Worker frame cap, Bob's download click, decompression, and SHA-256 byte-for-byte match.
 5. Zero app `securitypolicyviolation` / CSP console errors (with any `--ignore-cf-jsd` root-document inline violations transparently audited under `checks.ignoredEdgeCspViolations`) and zero uncaught runtime exceptions across both tabs.
 
-For feature-specific user journeys beyond the core automated run—including login/modal password visibility toggle (`.password-toggle-btn`), random `room-xxxxxx` generation (`#randomNodeBtn`), locked share-link toggle hiding, and multi-room controls—follow the user-POV Feature Map in [features/README.md](features/README.md):
+For journeys beyond automated coverage, including one-use QR redemption, message lifetimes, PWA installation, media privacy, operator controls and multiple rooms, follow the [feature map](features/README.md).
 - [features/join-and-messaging.md](features/join-and-messaging.md)
 - [features/file-transfer.md](features/file-transfer.md)
 - [features/share-link-and-privacy.md](features/share-link-and-privacy.md)
@@ -148,7 +149,9 @@ Pass `--evidence-dir <dir>` to persist objective verification artifacts that sur
 **Evidence red lines:**
 - Always drive through real DOM inputs/clicks and CDP file input / download events—never inject state into `window.fileTransfers` or call internal crypto helpers directly to fake UI state.
 - For file transfers, clicking `.file-download-btn` without verifying the decompressed file written to disk is insufficient; always compare disk byte length and SHA-256 against the uploaded source file.
-- Local `wrangler dev` uses HTTP/WS on `127.0.0.1` with disposable local Durable Object storage and no Cloudflare edge TLS, Bot Fight Mode / JS Detections, or Cloudflare Insights script injection; when verifying production-only edge behavior (HSTS, TLS/WSS, edge CSP), run `--url https://<deployed-host>` (adding `--ignore-cf-jsd` only when Cloudflare Edge injects root-document JSD inline scripts, and always review `checks.ignoredEdgeCspViolations` in `report.json`).
+- For invitations, use a throwaway room and never preserve links, QR codes or form values. Verify one-use rejection by submitting in a second isolated context. Do not mutate a production spending policy for a test.
+- For installation checks use an HTTPS origin and an install-capable browser. Verify the manifest and launch target, and check that no offline chat or operator pages are cached by an application service worker.
+- Local `wrangler dev` uses HTTP/WS and disposable local state. For production-only edge behavior use `--url https://<deployed-host>` and review ignored edge CSP violations if `--ignore-cf-jsd` is needed.
 
 ## Cleanup
 
