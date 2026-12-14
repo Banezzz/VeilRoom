@@ -53,6 +53,10 @@ WRANGLER_PID=$!
 
 On a clean profile, switch languages on the welcome screen and check the logo loads. Verify the title, help, footer, picture-in-picture window, manifest and operator page show VeilRoom. The footer links to `Banezzz/VeilRoom` and credits only `banezzz`. Check the manifest keeps the root ID and both icons load as PNGs. With an existing profile, verify preferences survive and the welcome dialog stays dismissed. Preserve the original `LICENSE` text in the built `LICENSE.txt`.
 
+## Verify build
+
+Test the footer and in-room privacy entry on a clean production build. Observe no GitHub API calls before explicit comparison. Check the commit link and repository, validate SRI on the entry assets and verify the deployed manifest and every listed file with `node scripts/verify-deployment.mjs` against an origin only. Test a changed file and a missing or untrusted status locally. Confirm a match and main freshness are reported separately. For live evidence, wait for main CI publication and the Worker rollout. A mocked GitHub response only tests the UI.
+
 ## Encrypted room calls
 
 Use an up-to-date Chrome and a local build with the default direct-only configuration. Run `npm run verify:e2e -- --voice --calls` for both media checks, or select individual checks below. These checks exercise real WebRTC signaling and media transport using synthetic sources. Start with a fresh browser profile and no managed credentials. Do not send these checks to a public site.

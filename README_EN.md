@@ -4,7 +4,7 @@
 
 VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a room with a nickname, exchange messages, images and files, or start a voice call, video meeting or screen share. No account is required. The server keeps no chat history, so newcomers see only new messages. Chat and meetings share a hybrid post-quantum key exchange (X25519 + ML-KEM-768). Browsers encrypt messages and media frames with AES-256-GCM.
 
-[Room calls](#room-calls) · [Invitations](#invitations-and-message-lifetime) · [Privacy and compatibility](#encryption-privacy-and-compatibility) · [Deployment](#deployment) · [Upgrading](#upgrading-an-existing-deployment) · [Usage](#cost-and-usage) · [Development](#local-development--verification)
+[Verify build](#verify-build) · [Room calls](#room-calls) · [Invitations](#invitations-and-message-lifetime) · [Privacy and compatibility](#encryption-privacy-and-compatibility) · [Deployment](#deployment) · [Upgrading](#upgrading-an-existing-deployment) · [Usage](#cost-and-usage) · [Development](#local-development--verification)
 
 ## First room
 
@@ -90,7 +90,7 @@ sequenceDiagram
 | Browser Native Crypto | Web Cryptography API (`AES-GCM` for share links and encoded media frames, plus CSPRNG) |
 | Client & Safety | Vanilla ES6+, Vite, `fflate` (async Blob Workers), `DOMPurify`, `@dicebear/core` |
 | Server Runtime | Cloudflare Workers + sharded Durable Objects (WebSocket Hibernation + auto-ping) or Node.js 22 ESM + `ws@^8` (`server/server.js`) |
-| CI | GitHub Actions (`.github/workflows/ci.yml`, Node 22 via `.nvmrc`) |
+| CI | GitHub Actions (`.github/workflows/ci.yml`, `.github/workflows/main.yml`, Node 22 via `.nvmrc`) |
 
 ## Room calls
 
@@ -258,6 +258,29 @@ git fetch origin
 - **Existing sites.** Keep your Worker name (the repository defaults to `nodecrypt`), `CHAT_ROOM` binding, migration history, domain and Secrets. No resource recreation or browser storage reset is needed. If using Workers Builds, check the connected repository and production branch.
 - **Compatibility.** `client/js/NodeCrypt.js`, existing cryptographic protocol labels and browser storage keys remain unchanged to preserve key derivation, invitation decryption and preferences. Update any scripts that refer to the repository URL or the [verification guide path](.agents/skills/verify-veilroom/SKILL.md).
 - **Verify.** Build and deploy as usual. The Worker's `/api/health` should return `{"ok":true}`. Join from two independent browser windows, exchange messages and test the chosen call mode. If monitoring is enabled, verify the cycle and threshold at your own `/stats`. End calls before reloading. Page messages and host recovery credentials do not survive a reload.
+
+<a id="verify-build"></a>
+
+## Verify a deployment
+
+1. Choose **Verify build** at the bottom of the login page or under **Privacy & security** in a room (default shortcut `Alt + P`). Check the repository name against `Banezzz/VeilRoom`. **View commit** opens the exact source revision. At this point the page has only identified itself.
+2. Choose **Compare with GitHub**. The browser checks the public commit status and main revision on GitHub and fetches about 13 MB of client files from this site. GitHub sees your IP, site origin, public repository and commit. Verification requests omit cookies, page paths, invitation fragments and room data. Opening the dialog alone makes no GitHub requests.
+3. **Client files match** means the fetched manifest matches the SHA-256 published by GitHub Actions. The check compares file lengths and hashes and checks the page’s script and style references. The current main revision is checked separately. Open **Build run** to compare the digest. A different revision could reflect a deployment in progress or an older open tab. Missing evidence, rate limits and network errors do not count as a match. If files differ, pause sensitive sharing and recheck after ending the meeting and refreshing.
+
+**Independent verification.** An altered page could fake its own result. For sensitive meetings, go directly to GitHub on another trusted device, review the code and build a clean checkout with Node 22. The command below checks the latest main. To check an earlier release, replace `main` in the switch command with an independently confirmed full commit ID. Supply only the site origin. Never paste an invitation.
+
+```bash
+git clone https://github.com/Banezzz/VeilRoom.git
+cd VeilRoom
+git switch --detach main
+npm ci
+npm run build
+node scripts/verify-deployment.mjs https://privacy.curvlabs.xyz
+```
+
+The check covers the room page, scripts, styles, media processing components, models and other listed static files. Entry scripts, preloads and stylesheets also use browser subresource integrity (SRI). This relies on trusted source, build infrastructure and GitHub records. It cannot attest everything already running in memory, third-party scripts, targeted responses, the operator dashboard, server behavior or logging. Compare safety numbers through an independent channel.
+
+**Self-hosting.** The [main workflow](.github/workflows/main.yml) calls [CI](.github/workflows/ci.yml). After success, an isolated job with `statuses: write` publishes the `VeilRoom / browser SHA-256` status. Enable Actions and those permissions on the public repository. Set the Workers Builds variable `VEILROOM_REPOSITORY` to your own `owner/repo` for production and previews, matching GitHub exactly. The build reads `WORKERS_CI_COMMIT_SHA`. Avoid edge injection and asset rewriting. Preview branches, unidentified builds and standalone Docker images may have no verifiable main record.
 
 ## Local Development & Verification
 
