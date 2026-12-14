@@ -34,7 +34,7 @@ async function negotiate(req) {
 			iceAdditionalHostAddresses: ['127.0.0.1'],
 			bundlePolicy: 'max-bundle',
 		});
-		const sessionId = randomBytes(16).toString('hex');
+		const sessionId = randomBytes(32).toString('hex');
 		sessions.set(sessionId, pc);
 		return { sessionId, ownerToken: 'owner-' + sessionId };
 	}
@@ -148,6 +148,25 @@ try {
 			constructor(config) {
 				super({ ...config, iceServers: [] });
 				connections.push(this);
+			}
+			async setRemoteDescription(description) {
+				// Reproduce Cloudflare's repeated track notification for an unchanged
+				// encrypted receiver while other participants are being subscribed.
+				if (description.type === 'offer') {
+					const existing = this.getTransceivers().find((t) => t.currentDirection === 'recvonly');
+					if (existing) {
+						const { receiver } = existing;
+						this.dispatchEvent(
+							new RTCTrackEvent('track', {
+								transceiver: existing,
+								receiver,
+								track: receiver.track,
+								streams: [],
+							})
+						);
+					}
+				}
+				return super.setRemoteDescription(description);
 			}
 		};
 		const incoming = new Map();

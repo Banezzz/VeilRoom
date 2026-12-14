@@ -135,6 +135,22 @@ describe('isolated operator dashboard and account budget', () => {
 		).toBe(429);
 	});
 
+	it('accepts zero-byte POST streams at the edge and rejects non-empty bodies', async () => {
+		const post = (body) =>
+			worker.fetch(
+				new Request('https://' + admin + usage, {
+					method: 'POST',
+					headers: { Authorization: 'Bearer ' + auth, Origin: 'https://' + admin },
+					body,
+				}),
+				{ ...config }
+			);
+		api.mockResolvedValueOnce(result(empty));
+		expect((await post(new Uint8Array(0))).status).toBe(200);
+		expect((await post('{}')).status).toBe(400);
+		expect(api).toHaveBeenCalledOnce();
+	});
+
 	it('refreshes at midnight even inside the cache window', async () => {
 		const env = { ...config };
 		vi.setSystemTime(new Date('2026-12-31T23:59:59Z'));

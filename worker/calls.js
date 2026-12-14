@@ -235,7 +235,7 @@ async function handleUsage(request, env) {
 	const code = env.CALL_USAGE_CODE;
 	if (!configuredMonitor(env)) return fail(404);
 	if (!authorized(request, code)) return fail(401);
-	if (request.body) return fail(400);
+	if (!fields(await readBody(request, 0))) return fail(400);
 	try {
 		if (!(await withinLimit(env, 'report'))) return fail(429);
 		return json(await usageReport(env));

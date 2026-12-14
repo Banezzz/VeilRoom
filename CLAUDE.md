@@ -111,6 +111,12 @@ Serve the operator dashboard only at the root of `CALL_STATS_HOST` (a dedicated 
 
 ## Verification & Contract Gates
 
+| Provider behavior | Executable check |
+| --- | --- |
+| Empty POSTs can contain zero-byte streams. Reject actual bytes on the operator endpoint. | `tests/unit/usage.test.js` via `npm test` |
+| A new SFU offer can regroup an existing encrypted receiver. Keep its transform and reject unknown tracks. | `tests/unit/call-sfu-browser.js` with a local RTP forwarder |
+
+
 In a default, direct-only checkout with Node 22 and current Chrome, build once and choose the relevant browser checks. The core harness starts local Wrangler, runs two independent browser contexts and records evidence. The optional local call checks use synthetic sources and real WebRTC.
 
 ```bash
