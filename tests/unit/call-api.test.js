@@ -12,7 +12,7 @@ const env = {
 	SFU_APP_SECRET: 'secret'.repeat(8),
 };
 const sessions = '/sfu/sessions/';
-const id = '3'.repeat(32);
+const id = '3'.repeat(64);
 const stream = { location: 'local', mid: '0', trackName: 'send-audio' };
 const offer = { type: 'offer', sdp: 'v=0\r\n' };
 const publish = { tracks: [stream], sessionDescription: offer };
@@ -151,7 +151,7 @@ describe('Realtime gateway', () => {
 	it('forwards only supported SDP and track operations and never sends the owner token upstream', async () => {
 		const token = await session();
 		const path = sessions + id + '/';
-		const remote = { location: 'remote', sessionId: '4'.repeat(32), trackName: 'recv-audio' };
+		const remote = { location: 'remote', sessionId: '4'.repeat(64), trackName: 'recv-audio' };
 		for (const body of [
 			{ tracks: [remote, stream] },
 			{ tracks: Array(33).fill(remote) },

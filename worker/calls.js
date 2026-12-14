@@ -5,8 +5,9 @@ const REALTIME = 'https://rtc.live.cloudflare.com/v1';
 const TTL_SECONDS = 3600;
 const MAX_BODY_BYTES = 256 * 1024;
 const SESSION_PATH =
-	/^\/api\/calls\/sfu\/sessions\/([a-fA-F0-9]{32})\/(tracks\/new|renegotiate|tracks\/close)$/;
+	/^\/api\/calls\/sfu\/sessions\/([a-fA-F0-9]{32}(?:[a-fA-F0-9]{32})?)\/(tracks\/new|renegotiate|tracks\/close)$/;
 const isId = (id) => typeof id === 'string' && /^[a-f0-9]{32}$/i.test(id);
+const isSession = (id) => typeof id === 'string' && /^(?:[a-f0-9]{32}){1,2}$/i.test(id);
 const isSecret = (value) => typeof value === 'string' && /^[!-~]{16,512}$/.test(value);
 const digest = (value) => createHash('sha256').update(value).digest();
 
@@ -158,7 +159,7 @@ function validBody(action, body) {
 			(t) =>
 				fields(t, 'location', 'sessionId', 'trackName') &&
 				t.location === 'remote' &&
-				isId(t.sessionId)
+				isSession(t.sessionId)
 		)
 	);
 }
@@ -235,7 +236,7 @@ export async function handleCallRequest(request, env, url) {
 		// Cloudflare requires an absent body when creating a session without an SDP offer.
 		const data = await upstream(path, method, env.SFU_APP_SECRET, sessionId ? body : undefined);
 		if (!sessionId) {
-			if (!isId(data?.sessionId)) return fail(502);
+			if (!isSession(data?.sessionId)) return fail(502);
 			const expiry = Math.floor(Date.now() / 1000) + TTL_SECONDS;
 			data.ownerToken = expiry + '.' + ownerMac(env, data.sessionId, expiry).toString('hex');
 		}

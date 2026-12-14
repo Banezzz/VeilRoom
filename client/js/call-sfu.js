@@ -2,7 +2,7 @@ import { supportsMedia, codecs, newSecret, mediaWorker, KEY } from './call-media
 
 // Cloudflare Realtime: one outbound transport and one shared receiving transport.
 // SDP goes to the deployment's same-origin API. Track keys never enter that API.
-const SESSION_ID = /^[a-fA-F0-9]{32}$/;
+const SESSION_ID = /^(?:[a-fA-F0-9]{32}){1,2}$/;
 const TRACK_NAME = /^[a-f0-9-]{36}$/;
 const MAX_RETRIES = 2;
 
