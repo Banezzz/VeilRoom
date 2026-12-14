@@ -232,11 +232,12 @@ export function renderRooms(activeId = 0) {
 
 // Join a room
 // 加入一个房间
-export function joinRoom(userName, roomName, password, modal = null, onResult, meetingPolicy) {
+export function joinRoom(userName, roomName, password, modal = null, onResult, meetingPolicy, invitation = null) {
 	const newRd = getNewRoomData();
 	newRd.roomName = roomName;
 	newRd.myUserName = userName;
 	newRd.password = password;
+	newRd.invitation = invitation;
 	newRd.call = createRoomCall(newRd, () => {
 		if (roomsData[activeRoomIndex] === newRd) renderCall();
 	}, callServices);
