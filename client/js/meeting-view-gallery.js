@@ -1,3 +1,6 @@
+import { createInk } from './meeting-tools-ink.js';
+import { getCurrentLanguage } from './util.i18n.js';
+import '../css/meeting-tools.css';
 import { icon, label, setText, tr } from './meeting-view-ui.js';
 
 function makeTile() {
@@ -46,6 +49,7 @@ function makeTile() {
 
 export const presentation = `
 	<div id="call-presentation" class="call-presentation" hidden>
+		<div id="call-sources" role="group" hidden></div>
 		<div id="call-content">
 			<video autoplay playsinline muted disablepictureinpicture></video>
 			<audio autoplay></audio>
@@ -62,6 +66,12 @@ export const presentation = `
 function qualityText(q) {
 	if (!q) return '';
 	const parts = [tr(q.quality)];
+	const zh = getCurrentLanguage() === 'zh';
+	if (q.width && q.height) parts.push((zh ? '摄像头 ' : 'Camera ') + q.width + ' × ' + q.height);
+	if (q.fps) parts.push(Math.round(q.fps) + ' fps');
+	if (q.screenWidth && q.screenHeight)
+		parts.push((zh ? '共享 ' : 'Screen ') + q.screenWidth + ' × ' + q.screenHeight);
+	if (q.screenFps) parts.push(Math.round(q.screenFps) + ' fps');
 	for (const [name, value, unit] of [
 		['latency', q.rtt, ' ms'],
 		['jitter', q.jitter, ' ms'],
@@ -70,6 +80,8 @@ function qualityText(q) {
 	]) {
 		if (Number.isFinite(value)) parts.push(tr(name) + ' ' + Number(value.toFixed(1)) + unit);
 	}
+	if (Number.isFinite(q.uplink))
+		parts.push((zh ? '上传 ' : 'Upload ') + Math.round(q.uplink) + ' kbps');
 	return parts.join(' · ');
 }
 
@@ -93,6 +105,49 @@ export function createGallery(get, actions, onNetwork) {
 	let primary;
 	let lastSwitch = 0;
 	let presenter;
+	let activeState;
+	const sources = get('sources');
+	const ink = createInk(get, sharedVideo);
+	let drag;
+	sharedVideo.addEventListener('dblclick', () => get('fullscreen').click());
+	sharedVideo.onpointerdown = (e) => {
+		if (zoom === 1 || e.button !== 0 || e.pointerType === 'touch') return;
+		sharedVideo.setPointerCapture(e.pointerId);
+		drag = { x: e.clientX + content.scrollLeft, y: e.clientY + content.scrollTop };
+	};
+	sharedVideo.onpointermove = (e) => {
+		if (!drag || !sharedVideo.hasPointerCapture(e.pointerId)) return;
+		content.scrollLeft = drag.x - e.clientX;
+		content.scrollTop = drag.y - e.clientY;
+	};
+	sharedVideo.onlostpointercapture = () => {
+		drag = null;
+	};
+	function renderSources(sharing) {
+		sources.hidden = sharing.length < 2;
+		sources.setAttribute(
+			'aria-label',
+			getCurrentLanguage() === 'zh' ? '选择共享画面' : 'Select presentation'
+		);
+		while (sources.childElementCount > sharing.length) sources.lastElementChild.remove();
+		sharing.forEach((p, i) => {
+			let button = sources.children.item(i);
+			if (!button) {
+				button = document.createElement('button');
+				button.type = 'button';
+				sources.append(button);
+			}
+			setText(button, i + 1 + ' · ' + (p.local ? tr('me') : p.name));
+			button.setAttribute('aria-pressed', String(p.id === presenter));
+			button.onclick = () => {
+				if (presenter === p.id || !activeState) return;
+				activeState.collab?.selectScreen(p.id);
+				zoomTo(1);
+				presenter = p.id;
+				render(activeState, 'present');
+			};
+		});
+	}
 	let galleryCount;
 	let layout;
 	let observer;
@@ -103,6 +158,7 @@ export function createGallery(get, actions, onNetwork) {
 		get('zoom-out').disabled = zoom === 1;
 		get('fit').textContent = Math.round(zoom * 100) + '%';
 		sharedVideo.style.width = sharedVideo.style.height = zoom * 100 + '%';
+		sharedVideo.style.cursor = zoom > 1 ? 'grab' : 'zoom-in';
 		if (zoom === 1) content.scrollTop = content.scrollLeft = 0;
 	}
 	get('zoom-in').onclick = () => zoomTo(zoom + 0.5);
@@ -183,11 +239,15 @@ export function createGallery(get, actions, onNetwork) {
 
 	function render(state, requested) {
 		const participants = state.phase === 'active' ? state.participants : [];
-		const next = participants.find((p) => p.screen);
+		activeState = state;
+		const sharing = participants.filter((p) => p.screen);
+		const next = sharing.find((p) => p.id === presenter) || sharing[0];
 		const showScreen = next && requested === 'present';
 		if (next?.id !== presenter) zoomTo(1);
 		presenter = next?.id;
 		share.hidden = !showScreen;
+		renderSources(sharing);
+		ink.render(state, showScreen ? next : null);
 		attach(sharedVideo, showScreen ? next.screenStream?.getVideoTracks()[0] : undefined);
 		attach(sharedAudio, next && !next.local ? next.screenStream?.getAudioTracks()[0] : undefined);
 		setText(
@@ -278,6 +338,7 @@ export function createGallery(get, actions, onNetwork) {
 			pin.hidden = participants.length === 1 || showScreen;
 			pin.onclick = () => actions.pin(p.id === state.pinned ? null : p.id);
 			tile.dataset.local = String(p.local);
+			tile.dataset.peer = p.id;
 			tile.dataset.connected = String(p.connected);
 			tile.classList.toggle('is-video', Boolean(picture));
 			tile.classList.toggle('is-speaking', p.speaking && !p.muted);

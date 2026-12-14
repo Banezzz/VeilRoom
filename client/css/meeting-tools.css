@@ -1,0 +1,260 @@
+#call-panel #call-content {
+	position: relative;
+	isolation: isolate;
+	overscroll-behavior: contain;
+}
+#call-panel .call-ink {
+	position: absolute;
+	display: block;
+	pointer-events: none;
+	touch-action: none;
+	user-select: none;
+}
+#call-panel #call-sources,
+#call-panel #call-draw-tools {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	background: #24252a;
+	color: #fff;
+	padding: 6px 10px;
+	flex-wrap: wrap;
+}
+#call-panel #call-sources button {
+	min-width: 0;
+	max-width: 47%;
+	display: block;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+#call-panel :is(#call-sources, #call-draw-tools) button {
+	background: #373941;
+	color: #fff;
+	min-height: 32px;
+	border-radius: 9px;
+}
+#call-panel
+	:is(#call-sources, #call-draw-tools, #call-presentation-tools)
+	button[aria-pressed='true'] {
+	background: var(--accent-700);
+	color: white;
+}
+#call-panel
+	:is(#call-sources, #call-draw-tools, #call-presentation-tools)
+	button:not([disabled]):hover {
+	box-shadow: inset 0 0 0 1px #fff9;
+}
+#call-panel #call-draw-tools .call-swatch {
+	padding: 3px;
+	background: transparent;
+	min-width: 30px;
+	border-radius: 50%;
+	width: 30px;
+	min-height: 30px;
+}
+#call-draw-tools .call-swatch::after {
+	content: '';
+	display: block;
+	background: var(--color);
+	border-radius: 50%;
+	width: 20px;
+	height: 20px;
+}
+#call-panel #call-draw-tools .call-swatch[aria-pressed='true'] {
+	box-shadow: inset 0 0 0 2px white;
+	background: transparent;
+}
+#call-panel #call-tools span {
+	position: absolute;
+	width: 10px;
+	height: 10px;
+	background: var(--accent-500);
+	border: 2px solid var(--bg-elevated);
+	border-radius: 50%;
+	top: 3px;
+	right: 3px;
+}
+#call-tools-dialog h3 {
+	font-size: 15px;
+	margin: 12px 0;
+}
+#call-poll {
+	overflow-wrap: anywhere;
+}
+#call-poll form,
+#call-poll section,
+.poll-choices {
+	display: grid;
+	gap: 9px;
+}
+#call-panel #call-poll input {
+	width: 100%;
+	border: 1px solid var(--border-primary);
+	color: var(--text-primary);
+	background: var(--bg-tertiary);
+	border-radius: 9px;
+	padding: 10px;
+	min-width: 0;
+}
+#call-panel #call-poll #call-poll-start {
+	background: var(--accent-700);
+	color: white;
+	margin-left: auto;
+}
+#call-panel #call-poll .poll-choices button {
+	display: flex;
+	justify-content: space-between;
+	text-align: start;
+	padding: 10px 12px;
+}
+#call-panel #call-poll .total {
+	opacity: 1;
+	background: linear-gradient(
+		90deg,
+		var(--call-light) var(--count),
+		var(--bg-tertiary) var(--count)
+	);
+}
+#call-poll-close {
+	margin-top: 12px;
+}
+#call-tools-dialog p,
+#call-pip-help {
+	font-size: 13px;
+	color: var(--text-secondary);
+	margin: 10px 0;
+}
+#call-tools-dialog #call-poll-info {
+	margin: 15px 0 0;
+	line-height: 1.6;
+}
+#call-panel #call-poll [role='alert'] {
+	color: var(--call-danger);
+	margin: 0;
+}
+.call-tools-top {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding-block: 12px;
+	border-bottom: 1px solid var(--border-primary);
+}
+.call-tools-top button {
+	flex-shrink: 0;
+}
+#meeting-pip-window {
+	margin: 0;
+	padding: 0;
+	box-sizing: border-box;
+	width: 100%;
+	height: 100dvh;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	color: white;
+	background: #121315;
+	font:
+		500 13px/1.35 system-ui,
+		sans-serif;
+}
+#meeting-pip-window main {
+	flex: 1;
+	min-height: 0;
+	width: 100%;
+	position: relative;
+	display: grid;
+	place-items: center;
+}
+#meeting-pip-window strong {
+	font-size: 32px;
+	background: #324564;
+	border-radius: 100%;
+	padding: 18px 26px;
+}
+#meeting-pip-window video {
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+	position: absolute;
+	inset: 0;
+}
+#meeting-pip-window [hidden] {
+	display: none;
+}
+#meeting-pip-window bdi {
+	position: absolute;
+	inset: auto auto 8px 8px;
+	max-width: 90%;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	background: #121315b8;
+	border-radius: 8px;
+	padding: 5px 8px;
+}
+#meeting-pip-window footer {
+	display: flex;
+	gap: 6px;
+	justify-content: center;
+	flex-wrap: wrap;
+	padding: 6px;
+	max-height: 45dvh;
+	overflow: auto;
+}
+#meeting-pip-window button {
+	border: none;
+	background: #32343b;
+	color: white;
+	padding: 9px 12px;
+	border-radius: 10px;
+	font: inherit;
+	cursor: pointer;
+}
+#meeting-pip-window button:last-child {
+	background: #bb3025;
+}
+#meeting-pip-window button:hover {
+	filter: brightness(1.4);
+}
+@container call (max-width:700px) {
+	#call-panel #call-presentation-tools {
+		gap: 3px;
+		padding: 4px;
+		flex-wrap: wrap;
+		justify-content: center;
+	}
+	#call-panel :is(#call-draw-tools, #call-sources) {
+		gap: 4px;
+		padding: 5px;
+	}
+	#call-panel :is(#call-draw-tools, #call-presentation-tools) button:not(.call-swatch) {
+		min-width: 34px;
+		min-height: 34px;
+		padding: 3px;
+	}
+	#call-panel #call-poll input {
+		font-size: 16px;
+	}
+	#call-panel #call-draw-tools .call-swatch {
+		width: 31px;
+		height: 31px;
+	}
+	#call-panel #call-controls button {
+		touch-action: manipulation;
+	}
+}
+@container call (max-width:450px) {
+	#call-panel #call-presenter {
+		flex: 0 0 100%;
+		text-align: center;
+	}
+	#call-panel #call-tools-dialog {
+		padding: 14px;
+	}
+	.call-tools-top {
+		display: grid;
+		gap: 3px;
+	}
+}
