@@ -11,7 +11,7 @@ const LANGUAGES = {
 		translations: {
 			// Meta tags for SEO
 			'meta.description': 'VeilRoom is an open-source app for end-to-end encrypted chat, file sharing, voice and video meetings, and screen sharing. Join in your browser without an account.',
-			'meta.keywords': 'VeilRoom, end-to-end encryption, post-quantum, ML-KEM-768, private chat, video conferencing, screen sharing, WebRTC, self-hosted, open source',
+			'meta.keywords': 'VeilRoom, end-to-end encryption, post-quantum, ML-KEM-768, ML-DSA-65, private chat, video conferencing, screen sharing, WebRTC, self-hosted, open source',
 			'meta.og_title': 'VeilRoom · Encrypted chat and meetings',
 			'meta.og_description': 'VeilRoom is an open-source app for end-to-end encrypted chat, file sharing, voice and video meetings, and screen sharing. Join in your browser without an account.',
 			'meta.twitter_title': 'VeilRoom · Encrypted chat and meetings',
@@ -192,7 +192,7 @@ const LANGUAGES = {
 			'security.p2p_layer_desc': 'X25519 + ML-KEM-768 (FIPS 203) + PBKDF2-SHA256 (210k) + HKDF-SHA256 + AES-256-GCM AEAD with directional anti-replay counters and 128-bit Safety Number verification.',
 			'security.relay_layer_badge': 'RELAY',
 			'security.relay_layer_title': 'Relay Signaling Layer (Post-Quantum Hybrid)',
-			'security.relay_layer_desc': 'ML-DSA-65, X25519, ML-KEM-768 and AES-256-GCM protect signaling between your browser and the relay.',
+			'security.relay_layer_desc': 'ML-DSA-65 (FIPS 204), X25519 + ML-KEM-768 and AES-256-GCM protect signaling. Cloudflare deployments use per-room Durable Objects with WebSocket Hibernation.',
 			'security.zero_knowledge': 'What the relay sees',
 			'security.zero_knowledge_desc': 'The relay processes routing and meeting controls. It cannot read chat messages or decrypt media.',
 			'security.no_storage': 'No chat archive',
@@ -267,7 +267,7 @@ const LANGUAGES = {
 		translations: {
 			// Meta tags for SEO
 			'meta.description': 'VeilRoom 是开源的端到端加密聊天与会议应用。无需注册，打开浏览器即可聊天、传文件、开语音或视频会议、共享屏幕。',
-			'meta.keywords': 'VeilRoom, 端到端加密, 后量子加密, ML-KEM-768, 私聊, 音视频会议, 屏幕共享, WebRTC, 自托管, 开源',
+			'meta.keywords': 'VeilRoom, 端到端加密, 后量子加密, ML-KEM-768, ML-DSA-65, 私聊, 音视频会议, 屏幕共享, WebRTC, 自托管, 开源',
 			'meta.og_title': 'VeilRoom · 加密聊天与会议',
 			'meta.og_description': 'VeilRoom 是开源的端到端加密聊天与会议应用。无需注册，打开浏览器即可聊天、传文件、开语音或视频会议、共享屏幕。',
 			'meta.twitter_title': 'VeilRoom · 加密聊天与会议',
@@ -449,7 +449,7 @@ const LANGUAGES = {
 			'security.p2p_layer_desc': 'X25519 + ML-KEM-768（FIPS 203）+ PBKDF2-SHA256（21 万次）+ HKDF-SHA256 + AES-256-GCM AEAD，配备双向防重放计数器与 128 位带外安全码校验。',
 			'security.relay_layer_badge': '中继信令',
 			'security.relay_layer_title': '中继信令层（后量子混合）',
-			'security.relay_layer_desc': '浏览器与中继之间的信令由 ML-DSA-65、X25519、ML-KEM-768 和 AES-256-GCM 保护。',
+			'security.relay_layer_desc': '浏览器与中继之间的信令由 ML-DSA-65（FIPS 204）、X25519 + ML-KEM-768 和 AES-256-GCM 保护。Cloudflare 部署按房间使用 Durable Objects，并支持 WebSocket Hibernation。',
 			'security.zero_knowledge': '中继可见范围',
 			'security.zero_knowledge_desc': '中继处理路由和会议控制信息，无法读取聊天内容或解密音视频。',
 			'security.no_storage': '不保存聊天历史',
