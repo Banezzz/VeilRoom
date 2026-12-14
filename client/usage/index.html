@@ -20,7 +20,7 @@
 					<svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></svg>
 					<svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg>
 				</button>
-				<button id="lock" hidden data-en="Sign out">退出查询</button>
+				<button id="lock" hidden data-en="Sign out">退出管理</button>
 			</nav>
 		</div>
 	</header>
@@ -28,15 +28,15 @@
 		<section id="gate" class="card">
 			<div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19h18M6 15V9m6 6V4m6 11v-3"/></svg></div>
 			<h1 data-en="Call usage">通话用量</h1>
-			<p data-en="Check your Cloudflare Realtime allowance, traffic and estimated charges for this billing period.">查看本期 Cloudflare Realtime 免费额度、流量明细与预计费用。</p>
+			<p data-en="Review your Cloudflare Realtime usage, estimate meeting time and manage the site's limits.">查看本期 Cloudflare Realtime 免费额度，估算会议时长并调整保护线。</p>
 			<form id="login" autocomplete="off">
-				<label for="code" data-en="Operator usage code">站长用量查询码</label>
+				<label for="code" data-en="Operator password">站长管理密码</label>
 				<input id="code" type="password" required autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="hint" maxlength="128">
-				<small id="hint" data-en="Only use the dedicated usage code. Never enter a call code, room password or API token.">请使用专用查询码。切勿输入通话访问码、房间密码或 API 令牌。</small>
-				<button id="login-button" class="primary" type="submit" disabled data-en="View usage">查看用量</button>
+				<small id="hint" data-en="Use only the dedicated operator password. Never enter a room password or API token.">请使用独立的站长管理密码，切勿输入房间密码或 API 令牌。</small>
+				<button id="login-button" class="primary" type="submit" disabled data-en="Open dashboard">进入面板</button>
 			</form>
 			<p role="alert" id="login-error" hidden></p>
-			<small class="privacy" data-en="The code stays in page memory until sign-out or navigation.">查询码仅留在页面内存中，退出查询或离开页面即清除。</small>
+			<small class="privacy" data-en="The password stays in page memory until sign-out or navigation.">管理密码仅留在页面内存中，退出管理或离开页面即清除。</small>
 		</section>
 		<section id="dashboard" hidden>
 			<div class="row heading">
@@ -47,7 +47,7 @@
 				<div class="actions">
 					<label><input id="auto" type="checkbox" autocomplete="off"><span data-en="Refresh every 60s">每 60 秒刷新</span></label>
 					<button id="notify" type="button" aria-pressed="false">开启提醒</button>
-					<button id="refresh"  data-en="Refresh">刷新</button>
+					<button id="refresh" data-en="Refresh">刷新</button>
 				</div>
 			</div>
 			<p role="alert" id="error" hidden></p>
@@ -75,6 +75,39 @@
 					<div><dt data-en="Projected period total">预计期末用量</dt><dd id="projected"></dd><small id="projected-charge"></small></div>
 				</dl>
 			</div>
+			<section class="card plan" aria-labelledby="policy-title">
+				<div class="row">
+					<h2 id="policy-title" data-en="Site admission limit">本站保护策略</h2>
+					<strong id="policy-limit"></strong>
+				</div>
+				<p data-en="When the shared account reaches this threshold, this site stops issuing new TURN credentials and SFU sessions for both voice and video.">账号共享用量达到保护线后，本站同时停止新发 TURN 凭据和新建 SFU 会话，语音、视频统一生效。</p>
+				<form id="policy-form" class="fields" autocomplete="off">
+					<label><span data-en="Policy">使用策略</span>
+						<select id="policy-mode">
+							<option value="0" data-en="Pause managed calls · 0 GB">暂停托管 · 0 GB</option>
+							<option value="800" data-en="Conservative · 800 GB">严格免费优先 · 800 GB</option>
+							<option value="900" data-en="Balanced · 900 GB">平衡使用 · 900 GB</option>
+							<option value="950" data-en="Maximize usage · 950 GB">充分使用 · 950 GB</option>
+							<option value="custom" data-en="Custom">自定义</option>
+						</select>
+					</label>
+					<label><span data-en="Threshold (GB)">保护线（GB）</span>
+						<input type="number" id="policy-value" min="0" step="1" required inputmode="numeric">
+					</label>
+					<button type="submit" id="policy-apply" class="primary" disabled data-en="Review change">确认修改</button>
+				</form>
+				<p id="policy-feedback" role="status"></p>
+				<small data-en="Current calls and other apps may still use data. Changes can take a refresh cycle to appear. No automatic upgrades or direct fallback. Users must explicitly accept IP exposure before starting P2P.">已有连接与其他应用仍可能消耗额度，刷新后生效情况可能有延迟。不会自动开通付费套餐或切换到直连。若改用 P2P，所有参与者都需重新同意公开 IP。</small>
+				<dialog id="policy-dialog" aria-labelledby="policy-dialog-title">
+					<h2 id="policy-dialog-title" data-en="Change the limit for this site?">确认修改全站保护线？</h2>
+					<p id="policy-change"></p>
+					<p id="policy-impact"></p>
+					<div class="actions">
+						<button type="button" id="policy-cancel" data-en="Cancel" autofocus>取消</button>
+						<button type="button" id="policy-save" class="primary" data-en="Apply site-wide">全站生效</button>
+					</div>
+				</dialog>
+			</section>
 			<div class="details">
 				<section class="card">
 					<div class="row">
@@ -99,6 +132,86 @@
 					<small data-en="Site usage is a subset of account usage, based on this deployment’s configured TURN key and SFU app.">本站列仅统计该部署配置的 TURN 密钥和 SFU 应用，已包含在账号合计中。</small>
 				</section>
 			</div>
+			<section class="card capacity" aria-labelledby="capacity-title">
+				<div class="row">
+					<h2 id="capacity-title" data-en="Remaining meeting time">剩余会议时长</h2>
+					<div class="segments" role="group" aria-labelledby="capacity-title">
+						<button type="button" data-network="direct" aria-pressed="false">P2P</button>
+						<button type="button" data-network="relay" aria-pressed="false">TURN</button>
+						<button type="button" data-network="sfu" aria-pressed="true">SFU</button>
+					</div>
+				</div>
+				<p id="capacity-budget"></p>
+				<p class="notice" id="capacity-route"></p>
+				<form id="calculator" autocomplete="off">
+					<div class="fields">
+						<label><span data-en="People per room">每场人数</span><input id="calc-count" type="number" min="2" max="16" required value="10" inputmode="numeric"></label>
+						<label><span data-en="Scenario">通话场景</span><select id="calc-scene">
+							<option value="audio" data-en="Voice only">纯语音会议</option>
+							<option value="presenter" data-en="One camera">一人开摄像头</option>
+							<option value="gallery" data-en="Gallery">全员互看</option>
+							<option value="speaker" data-en="Speaker view">主讲视图</option>
+							<option value="screen" data-en="One share">单屏共享</option>
+							<option value="dual" data-en="Two shares">双屏共享</option>
+							<option value="combined" data-en="Gallery + one share">全员视频与单屏共享</option>
+						</select></label>
+						<label><span data-en="More calls this period">本期计划新增场次</span><input type="number" id="calc-calls" min="1" max="100000" required value="20" inputmode="numeric"></label>
+						<label><span data-en="Minutes per call">每场分钟数</span><input type="number" id="calc-minutes" min="1" max="1440" required value="45" inputmode="numeric"></label>
+					</div>
+					<details>
+						<summary data-en="Adjust average bitrates and overhead">调整每路平均码率与协议开销</summary>
+						<div class="fields rates">
+							<label><span data-en="Voice (kbps)">语音（kbps）</span><input id="calc-voice" type="number" min="1" max="512" step="any" required value="40" inputmode="decimal"></label>
+							<label><span data-en="Camera (kbps)">摄像头（kbps）</span><input id="calc-camera" type="number" min="1" max="50000" step="any" required value="650" inputmode="decimal"></label>
+							<label><span data-en="Share incl. audio (kbps)">共享含声音（kbps）</span><input id="calc-screen" type="number" min="1" max="50000" step="any" required value="1200" inputmode="decimal"></label>
+							<label><span data-en="Extra overhead (%)">额外开销（%）</span><input id="calc-overhead" type="number" min="0" max="200" step="any" required value="20" inputmode="decimal"></label>
+						</div>
+						<small data-en="Includes all microphones. Add an allowance for packet headers, encryption and retransmissions. Estimates use decimal GB.">已包含所有人的语音。额外开销用于估算封包、加密和重传。按十进制 GB 计算。</small>
+						<button type="reset" id="calc-reset" data-en="Reset calculator">还原估算参数</button>
+					</details>
+				</form>
+				<p id="calc-invalid" role="alert" hidden></p>
+				<div id="calc-summary" aria-live="polite">
+					<dl class="metrics">
+						<div><dt data-en="Until the site threshold">距保护线还可开会</dt><dd id="calc-hours"></dd><small id="calc-complete"></small></div>
+						<div><dt data-en="Until free allowance runs out">按剩余免费额度折算</dt><dd id="calc-free"></dd><small id="calc-rate"></small></div>
+						<div><dt data-en="Additional traffic this period">计划新增流量</dt><dd id="calc-add"></dd><small id="calc-charge"></small></div>
+					</dl>
+					<p id="calc-usage"></p>
+					<p id="calc-warning"></p>
+				</div>
+				<div class="row compare">
+					<h3 data-en="Compare meeting formats">会议场景对照</h3>
+					<label><span data-en="Display">显示</span>
+					<select id="calc-view">
+						<option value="safeHours" data-en="Hours to threshold">距保护线可用小时</option>
+						<option value="freeHours" data-en="Hours to allowance">剩余免费小时</option>
+						<option value="rate" data-en="GB per hour">每小时流量 GB</option>
+					</select></label>
+				</div>
+				<div class="scroll" tabindex="0">
+					<table id="capacity-table">
+						<thead><tr>
+							<th scope="col" data-en="People">人数</th>
+							<th scope="col" data-en="Voice">纯语音</th>
+							<th scope="col" data-en="One camera">一人视频</th>
+							<th scope="col" data-en="Gallery">全员互看</th>
+							<th scope="col" data-en="Speaker">主讲视图</th>
+							<th scope="col" data-en="1 share">单屏</th>
+							<th scope="col" data-en="2 shares">双屏</th>
+							<th scope="col" data-en="Gallery + 1 share">全员＋单屏</th>
+						</tr></thead>
+						<tbody></tbody>
+					</table>
+				</div>
+				<small id="capacity-legend"></small>
+				<details><summary data-en="Assumptions and limits">估算假设与限制</summary>
+					<p data-en="Each person hears everyone else. One camera goes to all other participants. In speaker view all cameras publish, but SFU forwards one camera per listener. For TURN, hiding a tile does not remove a stream.">每位成员都听到其他人的语音。一人视频指单路画面送给其他人。主讲视图按全员开摄像头计算，SFU 每人只接收一路画面，TURN 仅隐藏画面不会减少传输。</p>
+					<p data-en="Sharing scenarios omit cameras unless specified. Each share goes to all other users. Two shares require host approval. All estimates assume continuous reception. Rejoin managed calls after 55 minutes.">单屏、双屏默认关闭摄像头，每路分享均发送给其余成员，双屏需房主允许。按持续收听观看估算，托管通话每 55 分钟需重新加入。</p>
+					<p data-en="Hypothetical totals add the entire plan to measured usage. They exclude other future traffic and assume no early stop. Fee estimates cover Realtime only. Actual codecs, activity and subscriptions change these figures.">假设计划全部执行，将新增场次加到实测用量，不叠加其他未来流量或提前暂停。费用仅估算 Realtime。实际码率、活跃程度和订阅变化都会影响结果。</p>
+				</details>
+			</section>
+
 			<section class="card mix">
 				<h2 data-en="Managed calls · recent media mix">托管会议 · 近期流量构成</h2>
 				<dl class="metrics">
