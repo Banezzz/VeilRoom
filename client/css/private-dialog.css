@@ -143,3 +143,21 @@
 #call-secure[role='button']:focus-visible {
 	outline: 2px solid var(--accent-600);
 }
+
+#install-app {
+	position: absolute;
+	left: 14px;
+	top: 14px;
+	z-index: 2;
+	padding: 6px 10px;
+	border: 1px solid var(--border-primary);
+	border-radius: 16px;
+	background: transparent;
+	color: var(--text-secondary);
+	font: 12px var(--font-sans);
+	cursor: pointer;
+}
+#install-app:hover {
+	color: var(--accent-600);
+	border-color: currentColor;
+}

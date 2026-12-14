@@ -1,3 +1,4 @@
+import {enableInstall} from './install-app.js';
 import {showPrivacy} from './privacy-center.js';
 import { receiveInvitation, showInvitations } from './invitations.js';
 import { installRoomPolicy, roomPolicy } from './meeting-policy.js';
@@ -902,6 +903,7 @@ export async function autofillRoomPwd(formPrefix = '') {
 // 初始化登录表单
 // Initialize login form
 export function initLoginForm() {
+	enableInstall();
 	const loginFormContainer = document.getElementById('login-form');
 	if (loginFormContainer) {
 		if (loginFormContainer.children.length === 0) {
