@@ -4,7 +4,7 @@
   "type": "module",
   "description": "VeilRoom standalone WebSocket relay",
   "main": "server.js",
-  "author": "banezzz",
+  "author": "Banezzz",
   "license": "ISC",
   "dependencies": {
     "@noble/ciphers": "^2.4.0",
