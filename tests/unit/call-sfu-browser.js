@@ -149,11 +149,23 @@ try {
 			...canvas.captureStream(15).getVideoTracks(),
 		]);
 		const connections = [];
+		let highLatency = false;
 		// Suppress public STUN for this local-only check.
 		window.RTCPeerConnection = class extends RTCPeerConnection {
 			constructor(config) {
 				super({ ...config, iceServers: [] });
 				connections.push(this);
+			}
+			async getStats(...args) {
+				const stats = await super.getStats(...args);
+				if (!highLatency) return stats;
+				// Only alter reported RTT. ICE, media delivery and frame decryption remain real.
+				return new Map(
+					Array.from(stats, ([key, value]) => [
+						key,
+						value.type === 'candidate-pair' ? { ...value, currentRoundTripTime: 0.5 } : value,
+					])
+				);
 			}
 			async setRemoteDescription(description) {
 				// Reproduce Cloudflare's repeated track notification for an unchanged
@@ -178,6 +190,7 @@ try {
 		const incoming = new Map();
 		const shares = new Map();
 		const quality = new Map();
+		const poorSamples = new Map();
 		let presenter = null;
 		const errors = [];
 		const calls = [];
@@ -204,7 +217,10 @@ try {
 				},
 				canReceiveScreen: (id) => id === presenter,
 				onQuality(id, report) {
-					quality.set(selfId + ':' + id, report);
+					const key = selfId + ':' + id;
+					quality.set(key, report);
+					if (highLatency && report.rtt >= 500 && report.quality === 'poor')
+						poorSamples.set(key, (poorSamples.get(key) || 0) + 1);
 				},
 				onScreen(peerId, media) {
 					const key = selfId + ':' + peerId;
@@ -265,6 +281,37 @@ try {
 			);
 		}, 'decrypted audio');
 		console.log('Bidirectional SFU audio and video decoded');
+		// A long route can carry video. Give both monitors a full poll after adapting,
+		// then require new decoded frames and audio in both directions.
+		const pair = ['1:2', '2:1'];
+		highLatency = true;
+		await wait(() => pair.every((key) => poorSamples.get(key) >= 2), 'high RTT on both peers');
+		const frames = (key) => {
+			const video = incoming.get(key);
+			if (!video.srcObject.getVideoTracks().length)
+				throw new Error('High RTT removed the subscribed camera ' + key);
+			return video.getVideoPlaybackQuality().totalVideoFrames;
+		};
+		const beforeFrames = new Map(pair.map((key) => [key, frames(key)]));
+		const audioEnergy = async () =>
+			new Map(
+				(await inbound()).filter((s) => s.kind === 'audio').map((s) => [s.ssrc, s.totalAudioEnergy])
+			);
+		const beforeEnergy = await audioEnergy();
+		if (beforeEnergy.size !== 2) throw new Error('High RTT lost a microphone');
+		await wait(async () => {
+			const energy = await audioEnergy();
+			return (
+				pair.every((key) => frames(key) > beforeFrames.get(key) + 2) &&
+				[...beforeEnergy].every(([ssrc, value]) => energy.get(ssrc) > value)
+			);
+		}, 'bidirectional camera and voice progress during high RTT');
+		highLatency = false;
+		await wait(
+			() => pair.every((key) => incoming.get(key).videoWidth === 320),
+			'camera resolution recovered after high RTT'
+		);
+		console.log('High RTT kept both encrypted cameras and microphones playing');
 		// A third listener must not recover older traffic or retain access after leaving.
 		await create(3);
 		for (const other of [1, 2]) {
