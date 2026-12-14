@@ -3,6 +3,19 @@ import '../css/meeting-policy.css';
 
 const policies = new WeakMap();
 const t = (zh, en) => (getCurrentLanguage() === 'zh' ? zh : en);
+export function expiryOptions() {
+	return [
+		['off', t('不自动清除', 'Keep until exit')],
+		['read10', t('阅后 10 秒', '10 seconds after reading')],
+		['read60', t('阅后 1 分钟', '1 minute after reading')],
+		['sent300', t('发送后 5 分钟', '5 minutes after sending')],
+		['sent1800', t('发送后 30 分钟', '30 minutes after sending')],
+		['leave', t('离开会议时清除', 'Clear when leaving a call')],
+	]
+		.map(([key, label]) => '<option value="' + key + '">' + label + '</option>')
+		.join('');
+}
+
 export function roomPolicy(form) {
 	return policies.get(form);
 }
@@ -34,34 +47,40 @@ export function installRoomPolicy(form, button) {
 			<option value="chat">${t('仅文字聊天', 'Chat only')}</option>
 			</select>
 		</label>
+		<label>${t('消息保留', 'Message lifetime')}<select name="expiry" id="room-expiry">${expiryOptions()}</select></label>
+		<p>${t('仅影响新消息。阅后从本机看到时起算，不能收回已保存的副本。', 'Applies to new messages. Read timers are local. Saved copies cannot be recalled.')}</p>
 		<fieldset>
 		<label>${t('连接方式', 'Connection')}
 			<select name="connection" id="room-mode">
 			<option value="auto">${t('自动选择', 'Automatic')}</option>
-			<option value="direct">${t('P2P · 免费直连', 'P2P · Direct')}</option>
-			<option value="relay">${t('TURN · 隐私中继', 'TURN · Private relay')}</option>
-			<option value="sfu">${t('SFU · 多人会议', 'SFU · Group meeting')}</option>
+			<option value="direct">${t('免费直连', 'P2P · Direct')}</option>
+			<option value="relay">${t('隐私中继', 'TURN · Private relay')}</option>
+			<option value="sfu">${t('多人会议', 'SFU · Group meeting')}</option>
 			</select>
 		</label>
 		<p class="policy-hint"></p>
 		<label><input type="checkbox" name="muted"> ${t('入会时默认静音', 'Start muted')}</label>
 		<label><input type="checkbox" name="allowShare" checked> ${t('允许成员共享屏幕', 'Allow members to present')}</label>
+		<label><input type="checkbox" name="multiShare"> ${t('允许两人同时共享屏幕', 'Allow two simultaneous presentations')}</label>
 		<label><input type="checkbox" name="approval"> ${t('参会需房主批准', 'Host approval to join a call')}</label>
 		</fieldset>
 		<footer><button value="cancel">${t('取消', 'Cancel')}</button><button value="apply">${t('保存', 'Save')}</button></footer>
 		</form>`;
 		document.body.append(dialog);
-		const { kind, connection, muted, allowShare, approval } = dialog.querySelector('form').elements;
+		const { kind, connection, muted, allowShare, approval, multiShare, expiry } =
+			dialog.querySelector('form').elements;
 		if (previous) {
 			kind.value = previous.chatOnly ? 'chat' : previous.voiceOnly ? 'voice' : 'standard';
 			connection.value = previous.connection;
 			muted.checked = previous.muted;
 			allowShare.checked = previous.allowShare;
 			approval.checked = previous.approval;
+			multiShare.checked = previous.multiShare;
+			expiry.value = previous.expiry || 'off';
 		}
 		function update() {
 			dialog.querySelector('fieldset').hidden = kind.value === 'chat';
-			allowShare.parentElement.hidden = kind.value === 'voice';
+			allowShare.parentElement.hidden = multiShare.parentElement.hidden = kind.value === 'voice';
 			dialog.querySelector('.policy-hint').textContent =
 				connection.value === 'direct'
 					? t(
@@ -74,7 +93,7 @@ export function installRoomPolicy(form, button) {
 								'Prefer managed services when configured. Direct calls always require consent.'
 							)
 						: t(
-								'房主开启会议后，其他成员自动沿用房间设置。',
+								'已准入的成员可以发起会议，均沿用房间设置。',
 								'Participants follow the host’s room settings.'
 							);
 		}
@@ -89,6 +108,8 @@ export function installRoomPolicy(form, button) {
 					muted: muted.checked,
 					allowShare: allowShare.checked,
 					approval: approval.checked,
+					multiShare: multiShare.checked,
+					expiry: expiry.value,
 				});
 				describe();
 			}

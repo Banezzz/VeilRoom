@@ -116,6 +116,16 @@ const labels = new Map(
 		reactions: ['表情回应', 'Reactions'],
 		board: ['加密白板', 'Encrypted whiteboard'],
 		move: ['切换共享内容', 'Change source'],
+		expiry: ['消息保留', 'Message lifetime'],
+		expiryHint: [
+			'仅影响新消息。阅后从本机看到时起算，无法收回已保存的副本。',
+			'Only new messages. Read timers start locally and cannot recall saved copies.',
+		],
+		directOnly: [
+			'托管通话已暂停。仅可免费直连，房友可能看到你的公网 IP。',
+			'Managed calls paused. Only direct calls are available. Other participants may see your public IP.',
+		],
+		multiShare: ['允许两人同时共享', 'Two presenters'],
 		shareOptions: ['共享选项', 'Presentation settings'],
 		tabAudio: ['同时共享音频（若浏览器支持）', 'Include audio if your browser supports it'],
 		preset: ['共享内容', 'Content type'],

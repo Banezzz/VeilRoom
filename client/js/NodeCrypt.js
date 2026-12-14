@@ -51,6 +51,26 @@ function buildShardWsUrl(baseAddress, channelHash) {
 
 // Main NodeCrypt class for secure communication
 class NodeCrypt {
+	// Redeem over an authenticated relay connection before joining any room.
+	// The fragment and password never enter this exchange.
+	static redeem(config, channel, code) {
+		return new Promise((resolve, reject) => {
+			const client = new NodeCrypt(config);
+			const finish = (share) => {
+				clearTimeout(timer);
+				client.redemption = null;
+				client.destruct();
+				if (typeof share === 'string' && /^[a-f0-9]{64}$/.test(share)) resolve(share);
+				else reject(new Error('Invite unavailable'));
+			};
+			const timer = setTimeout(() => finish(null), 15000);
+			client.credentials = { channel };
+			client.redemption = { code, finish };
+			client.callbacks.onServerClosed = () => finish(null);
+			if (!client.connect()) finish(null);
+		});
+	}
+
 	constructor(config = {}, callbacks = {}) {
 		this.config = {
 			serverSigPub: config.serverSigPub || '',
@@ -400,6 +420,12 @@ class NodeCrypt {
 			this._persistServerKey(handshake.sigPub);
 
 			const sentHello = this.sendMessage(handshake.clientHelloWire);
+			if (this.redemption) {
+				if (!sentHello || !this._sendServerPayload({
+					a: 'redeem', channel: this.credentials.channel, code: this.redemption.code
+				})) this.redemption.finish(null);
+				return;
+			}
 			const sentJoin = sentHello && this._sendServerPayload({
 				a: 'j',
 				p: this.credentials.channel,
@@ -434,6 +460,10 @@ class NodeCrypt {
 			return;
 		}
 
+		if (this.redemption) {
+			if (serverDecrypted.a === 'redeem') this.redemption.finish(serverDecrypted.share);
+			return;
+		}
 		if (serverDecrypted.a === 'meeting' && this.callbacks.onMeeting) {
 			if (typeof serverDecrypted.resume === 'string') this.meetingResume = serverDecrypted.resume;
 			this.callbacks.onMeeting(serverDecrypted);

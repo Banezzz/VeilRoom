@@ -32,6 +32,7 @@ export function createCallView(actions) {
 	panel.after(chatClose);
 
 	let current;
+	const preflight = new WeakSet();
 	let noticeTimer;
 	let timer;
 	let side = '';
@@ -77,7 +78,7 @@ export function createCallView(actions) {
 		devices.clear();
 		code.value = '';
 		consent.checked = get('video').checked = get('listen').checked = get('preblur').checked = false;
-		get('start-muted').checked = !!current?.meeting?.policy.muted;
+		get('start-muted').checked = !!current?.meeting?.policy.muted || !!current?.invitation?.muted;
 	}
 
 	function showDialog(id) {
@@ -191,6 +192,8 @@ export function createCallView(actions) {
 			muted: get('default-muted').checked,
 			allowShare: get('allow-share').checked,
 			approval: get('approval').checked,
+			multiShare: get('multi-share').checked,
+			expiry: get('expiry').value,
 		};
 	}
 	function updateForm() {
@@ -205,7 +208,8 @@ export function createCallView(actions) {
 		mode.disabled = kind.disabled = !canEdit;
 		mode.closest('label').hidden = form.chatOnly;
 		get('policy-options').hidden = form.chatOnly;
-		get('allow-share').closest('label').hidden = form.voiceOnly;
+		get('allow-share').closest('label').hidden = get('multi-share').closest('label').hidden =
+			form.voiceOnly;
 		get('policy-save').hidden = !dirty;
 		get('configure').disabled = !dirty || !current.connected;
 		const here = mt && (owner || mt.admitted.includes(current.selfId));
@@ -217,7 +221,13 @@ export function createCallView(actions) {
 		const canRequest = !here && !waiting && policy?.approval && !policy.chatOnly && !mt.locked;
 		const locked = !owner && !!mt?.locked;
 		const ready =
-			here && !locked && !policy.chatOnly && !dirty && (ongoing || owner) && current.mode && !full;
+			here &&
+			!locked &&
+			!policy.chatOnly &&
+			!dirty &&
+			(ongoing || owner || direct || mt.authorized) &&
+			current.mode &&
+			!full;
 		const context = !mt
 			? 'connecting'
 			: policy.chatOnly
@@ -228,7 +238,7 @@ export function createCallView(actions) {
 						? 'locked'
 						: waiting
 							? 'waiting'
-							: !owner && !ongoing
+							: !owner && !ongoing && !direct && !mt?.authorized
 								? 'waitHost'
 								: !here && !canRequest
 									? 'connecting'
@@ -262,7 +272,9 @@ export function createCallView(actions) {
 					? tr('unsupported')
 					: !available
 						? tr('unavailable')
-						: tr(current.mode + 'Info')
+						: mt?.directOnly && direct
+							? tr('directOnly')
+							: tr(current.mode + 'Info')
 		);
 		get('code').hidden = !ready || !needCode;
 		code.disabled = get('code').hidden;
@@ -307,6 +319,8 @@ export function createCallView(actions) {
 			listenOnly: get('listen').checked,
 			muted: get('start-muted').checked || get('listen').checked,
 			video: !current.voiceOnly && get('video').checked,
+			...devices.audioOptions(),
+			...devices.videoOptions(),
 			accessCode: !code.disabled && current.isOwner ? code.value.trim() : '',
 			micId: get('mic-id').value,
 			cameraId: get('camera-id').value,
@@ -348,6 +362,8 @@ export function createCallView(actions) {
 			get('default-muted').checked = !!policy?.muted;
 			get('allow-share').checked = !!policy?.allowShare;
 			get('approval').checked = !!policy?.approval;
+			get('multi-share').checked = !!policy?.multiShare;
+			get('expiry').value = policy?.expiry || 'off';
 		}
 		updateForm();
 	}
@@ -479,7 +495,8 @@ export function createCallView(actions) {
 		const blocked =
 			!current.screen &&
 			((!current.isOwner && !mt?.policy.allowShare) ||
-				(mt?.presenter && mt.presenter !== current.selfId));
+				((mt?.presenters?.length || 0) >= (mt?.policy.multiShare ? 2 : 1) &&
+					!mt?.presenters?.includes(current.selfId)));
 		control(
 			'mute',
 			current.muted,
@@ -500,7 +517,7 @@ export function createCallView(actions) {
 		get('share-bar').hidden = !current.screen;
 		setText(get('share-state'), tr(current.screenPaused ? 'paused' : 'screen'));
 		control('hand', current.hand, current.hand ? 'lower' : 'hand');
-		control('blur', current.blur, 'blur', busy);
+		control('blur', current.blur, 'blur', busy || current.hasBackground);
 		control('board', current.board, 'board');
 		control('captions', current.captions, current.captions ? 'stopCaptions' : 'captions');
 		get('captions').hidden = !current.captionSupported || current.listenOnly;
@@ -589,7 +606,18 @@ export function createCallView(actions) {
 		label(get('leave'), leaveLabel);
 		setText(get('leave').querySelector('span'), leaveLabel);
 		devices.render(state);
-		if (idle) renderSetup();
+		if (idle) {
+			renderSetup();
+			if (
+				state.connected &&
+				state.invitation &&
+				state.invitation.kind !== 'chat' &&
+				!preflight.has(state.invitation)
+			) {
+				preflight.add(state.invitation);
+				expand(true);
+			}
+		}
 		if (live) renderActive();
 		else get('mute-request').hidden = get('share-bar').hidden = true;
 		members.render(state, side);

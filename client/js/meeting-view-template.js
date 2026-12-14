@@ -1,3 +1,4 @@
+import { expiryOptions } from './meeting-policy.js';
 import { button, check, icon } from './meeting-view-ui.js';
 import { deviceSettings, previewWindow } from './meeting-view-devices.js';
 import { presentation } from './meeting-view-gallery.js';
@@ -29,8 +30,10 @@ const setup = `
 					<select id="call-mode">${['auto', 'relay', 'sfu', 'direct'].map((k) => option(k)).join('')}</select>
 				</label>
 			</div>
+			<label class="call-field"><span data-call-label="expiry"></span><select id="call-expiry">${expiryOptions()}</select></label>
+			<small data-call-label="expiryHint"></small>
 			<div id="call-policy-options" class="call-actions">
-				${check('default-muted', 'defaultMute')}${check('allow-share', 'sharing')}${check('approval', 'approval')}
+				${check('default-muted', 'defaultMute')}${check('allow-share', 'sharing')}${check('approval', 'approval')}${check('multi-share', 'multiShare')}
 			</div>
 			<div class="call-actions" id="call-policy-save">
 				<small data-call-label="unsaved"></small>

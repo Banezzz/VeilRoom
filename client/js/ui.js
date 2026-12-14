@@ -1,3 +1,4 @@
+import { receiveInvitation, showInvitations } from './invitations.js';
 import { installRoomPolicy, roomPolicy } from './meeting-policy.js';
 // UI logic for NodeCrypt web client
 // NodeCrypt 网页客户端的 UI 逻辑
@@ -28,7 +29,6 @@ import {
 	updateChatInputStyle
 } from './chat.js';
 import {
-	encryptShareData,
 	decryptShareUrl
 } from './util.crypto.js';
 
@@ -150,35 +150,11 @@ async function executeMenuAction(action, closeMenuCallback) {
 	}
 }
 
-// Handle share action with AES-GCM encryption using URL hash fragment
-// 使用AES-GCM加密和 URL Hash 片段处理分享操作（凭证不会发送到服务器）
-async function handleShareAction() {
-	const validation = validateRoomData(roomsData[activeRoomIndex]);
-	if (!validation.valid) {
-		window.addSystemMsg && window.addSystemMsg(`${t('action.cannot_share', 'Cannot share:')} ${validation.error}`);
-		return;
-	}
-
+function handleShareAction() {
 	const rd = roomsData[activeRoomIndex];
-	const roomName = rd.roomName.trim();
-	const password = rd.password || '';
-
-	try {
-		// Encrypt room name and password with AES-GCM
-		const encryptedRoom = await encryptShareData(roomName);
-		const encryptedPwd = password ? await encryptShareData(password) : '';
-
-		// Put encrypted credentials in URL fragment (#...) so they are never sent in HTTP requests or server logs
-		let url = `${location.origin}${location.pathname}#r=${encodeURIComponent(encryptedRoom)}`;
-		if (encryptedPwd) {
-			url += `&p=${encodeURIComponent(encryptedPwd)}`;
-		}
-
-		copyToClipboard(url, t('action.share_copied', 'Share link copied!'), t('action.copy_url_failed', 'Copy failed, url:'));
-	} catch (error) {
-		console.error('Share encryption failed:', error);
-		window.addSystemMsg && window.addSystemMsg(t('action.share_failed', 'Failed to generate share link'));
-	}
+	const result = validateRoomData(rd);
+	if (!result.valid) return window.addSystemMsg?.(result.error);
+	showInvitations(rd);
 }
 
 // Clear current room's chat history, DOM bubbles, and cached file transfers
@@ -848,6 +824,14 @@ export async function autofillRoomPwd(formPrefix = '') {
 	const hashParams = new URLSearchParams(hashStr);
 	const searchParams = new URLSearchParams(window.location.search);
 
+	if (!formPrefix && hashParams.has('invite')) {
+		const value = hashParams.get('invite');
+		window.history.replaceState({}, '', location.pathname);
+		const welcome = document.getElementById('welcome-continue');
+		if (welcome) welcome.addEventListener('click', () => receiveInvitation(value), { once:true });
+		else receiveInvitation(value);
+		return;
+	}
 	const hasHashShare = hashParams.has('r') || hashParams.has('node');
 	const params = hasHashShare ? hashParams : searchParams;
 
