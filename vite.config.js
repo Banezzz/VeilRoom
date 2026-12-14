@@ -12,9 +12,14 @@ export default defineConfig(({ mode }) => ({
 	// Plugins
 	// 插件
 	plugins: [{
-		name: 'local-segmentation',
+		name: 'bundled-resources',
 		apply: 'build',
 		generateBundle() {
+			this.emitFile({
+				type: 'asset',
+				fileName: 'LICENSE.txt',
+				source: readFileSync(new URL('./LICENSE', import.meta.url))
+			});
 			this.emitFile({
 				type: 'asset',
 				fileName: 'effects/rnnoise.wasm',
