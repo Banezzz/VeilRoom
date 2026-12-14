@@ -224,7 +224,7 @@ docker build -t veilroom .
 docker run -d --name veilroom -p 8080:80 veilroom
 ```
 
-使用浏览器打开 [http://localhost:8080](http://localhost:8080)。以上镜像由本机从源码构建。
+使用浏览器打开 [http://localhost:8080](http://localhost:8080)。以上镜像由本机从源码构建。也可在 GitHub Actions 手动运行 [Docker 构建验证](.github/workflows/docker-image.yml)，检查镜像中的页面和许可证。该工作流不会发布镜像。
 
 **独立 Node.js 中继服务器（Node.js 22 ESM）**
 
@@ -242,7 +242,7 @@ cd server && npm ci && node server.js
 
 ### 已有部署升级
 
-项目和仓库已更名为 **VeilRoom**。在线站点继续使用 [privacy.curvlabs.xyz](https://privacy.curvlabs.xyz/)。仅当 `origin` 原来指向此项目的官方仓库时，才需更新下面的地址。自有 Fork 保持自己的 `origin`，如有指向本仓库的 `upstream`，则更新该远端。
+**VeilRoom** 已迁移到独立仓库，沿用原有 Git 提交历史和版本标签。旧仓库保留迁移前的 PR 和发布记录。在线站点继续使用 [privacy.curvlabs.xyz](https://privacy.curvlabs.xyz/)。仅当 `origin` 原来指向此项目的官方仓库时，才需更新下面的地址。自有 Fork 保持自己的 `origin`，如有指向本仓库的 `upstream`，则更新该远端。
 
 ```bash
 git remote -v

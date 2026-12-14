@@ -224,7 +224,7 @@ docker build -t veilroom .
 docker run -d --name veilroom -p 8080:80 veilroom
 ```
 
-Open [http://localhost:8080](http://localhost:8080). These commands build the image locally from source.
+Open [http://localhost:8080](http://localhost:8080). These commands build the image locally from source. You can also run the [Docker workflow](.github/workflows/docker-image.yml) manually in GitHub Actions to check the packaged page and license. It does not publish images.
 
 **Standalone Node.js relay server (Node.js 22 ESM)**
 
@@ -242,7 +242,7 @@ cd server && npm ci && node server.js
 
 ### Upgrading an existing deployment
 
-The project and repository have been renamed **VeilRoom**. The hosted instance remains at [privacy.curvlabs.xyz](https://privacy.curvlabs.xyz/). Update `origin` below only if it points to this project's canonical repository. For your own fork, keep your `origin` and update `upstream` instead if it points here.
+**VeilRoom** now lives in a standalone repository with the original Git history and version tags. Earlier pull requests and release notes remain in the previous repository. The hosted instance remains at [privacy.curvlabs.xyz](https://privacy.curvlabs.xyz/). Update `origin` below only if it points to this project's canonical repository. For your own fork, keep your `origin` and update `upstream` instead if it points here.
 
 ```bash
 git remote -v
