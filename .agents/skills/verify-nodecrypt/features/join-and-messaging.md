@@ -4,6 +4,7 @@ Join and messaging lets first-time and returning users configure language/appear
 
 ## Sub-features
 
+- `call-invitations` show a room call in progress separately from message bubbles. Joining chat or selecting a private recipient leaves capture off.
 - `welcome-wizard`: First-visit modal lets users pick English or Chinese and Light/Dark/System mode before entering the login card.
 - `login-join`: Submitting username, room name, and optional room password connects to the per-room sharded Durable Object (`?r=<32-hex>`), completes the PQ v3 relay signaling handshake (`ML-DSA-65` + `X25519 + ML-KEM-768` + `HKDF-SHA256` + `AES-256-GCM` via `shared/relay-crypto.js`), and opens the chat workspace.
 - `random-room-and-password-toggle`: Clicking `#randomNodeBtn` (`.random-node-btn`, `Generate Random Room`) generates a `room-xxxxxx` name and 16-character strong password and automatically switches `#password` to `type="text"` so the generated password is immediately visible; clicking `.password-toggle-btn` (`#togglePasswordBtn`, placed after `<label>`) manually toggles `#password` between `password` and `text` with `aria-pressed` and `Show password` / `Hide password` labels.
@@ -16,6 +17,7 @@ Join and messaging lets first-time and returning users configure language/appear
 
 ## How to get to it (user POV)
 
+- After joining chat, open `#call-toggle`. Use the [room controls](room-controls.md) to explicitly join or collapse the panel and continue chatting.
 - Open the app root URL (`/`) in a fresh browser profile to trigger `#welcome-modal`, then click `#welcome-continue` to reach `#login-form`.
 - On the login card, click `#help-btn` (and `#back-btn` to return) for the usage guide, or `#preferences-btn` to reopen language/appearance selection.
 - Fill `#userName`, `#roomName`, and `#password` in `#login-form` (or click `#randomNodeBtn` / `Generate Random Room` to populate a `room-xxxxxx` name and auto-revealed 16-character password), optionally click `#togglePasswordBtn` (`.password-toggle-btn`) to toggle password visibility, and submit via `#login-form .login-btn` (or Enter).
@@ -38,10 +40,12 @@ Preconditions:
 - **Send public message.** In Alice's tab, enter `Encrypted hello` in `.input-message-input` and click `.send-message-btn`. Confirm Alice sees `.bubble.me` with `Encrypted hello` and Bob sees `.bubble.other` attributed to `AliceE2E` with `Encrypted hello`.
 - **Toggle private 1-to-1 message.** In Alice's tab, click Bob's `.member` row in `#member-list`. Confirm `.chat-input-area.private-mode` activates and `.input-field-placeholder` updates to `Private Message to BobE2E`; send a message and confirm `.bubble.private-message` renders on both Alice and Bob (and not on a third peer in the same room).
 - **Copy message.** Click `.bubble-copy-btn` on Bob's received bubble (or double-click it) and confirm `.bubble-copy-btn.copied` toggles on for 1.5 s.
+- **Check chat alongside a call.** Have Alice start an audio-only call. Bob should see an invitation without any device prompt, message body or media key in chat. Let Bob join and collapse the panel. Send text both ways, confirm continued audio, then hang up and confirm chat still works.
 - **Proof.** Inspect `alice.png`, `bob.png`, and `report.json` inside the evidence directory showing both peers in `#member-list` and matching decrypted text.
 
 ## Gotchas
 
+- Private composer mode limits message recipients only. Call membership follows explicit room-call joins. Clear the private recipient before testing public chat.
 - `preventSpaceInput` in `client/js/ui.js` allows `-`, `_`, `.`, and `'` in `#userName` and `#roomName` (up to `maxlength="32"`), while `preventPasswordSpaces` on `#password` allows up to `maxlength="64"` printable characters including symbols and only trims/blocks whitespace.
 - `.password-toggle-btn` (`#togglePasswordBtn` / `#togglePasswordBtn-modal`) sits strictly **after** `<label class="floating-label">` inside `.password-input-group` so `input + .floating-label` CSS animations stay intact; when `#password` is locked (`readOnly`) by a share link, `.password-toggle-btn` is hidden and `#password` stays `type="password"`.
 - Seeing `connection secured` only means the server WebSocket handshake succeeded; wait until the peer's username and `data-safety-number` appear in `#member-list` before sending messages so `X25519 + ML-KEM-768` hybrid peer key negotiation (`onClientSecured`) has finished.

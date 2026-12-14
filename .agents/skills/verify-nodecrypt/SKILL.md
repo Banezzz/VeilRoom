@@ -1,11 +1,11 @@
 ---
 name: verify-nodecrypt
-description: Verify NodeCrypt (v2.1.0 Full-Stack PQ + hibernatable per-room sharded DOs) against a real Cloudflare Worker (local wrangler dev or deployed URL) and real headless Google Chrome via CDP, checking encrypted room join, messaging, multi-volume file transfer SHA-256 integrity, CSP/security headers (with optional --ignore-cf-jsd audit filtering for live Cloudflare deployments), and clean PID-based teardown. Use after modifying client/js/, client/, shared/, worker/, or wrangler.toml.
+description: Verify NodeCrypt (v2.1.0 Full-Stack PQ + hibernatable per-room sharded DOs) against a real Cloudflare Worker (local wrangler dev or deployed URL) and real headless Google Chrome via CDP, checking encrypted room join, messaging, optional local ten-person audio and three-party video calls, multi-volume file transfer SHA-256 integrity, CSP/security headers (with optional --ignore-cf-jsd audit filtering for live Cloudflare deployments), and clean PID-based teardown. Use after modifying client/js/, client/, shared/, worker/, or wrangler.toml.
 ---
 
 # Verify NodeCrypt (Real-Surface Verification Harness)
 
-This project-local verification skill drives the built NodeCrypt web client and Cloudflare Worker (`worker/index.js` + `ChatRoom` Durable Object) through real headless Google Chrome (two isolated BrowserContexts: **Alice** and **Bob**) instead of relying on mocks or build-only checks.
+This project-local verification skill drives the built NodeCrypt web client and Cloudflare Worker (`worker/index.js` + `ChatRoom` Durable Object) through real headless Google Chrome. The default suite isolates **Alice** and **Bob** in separate browser contexts. Optional local checks add participants and use synthetic capture devices.
 
 Before starting browser verification, ensure static Worker/Client invariants pass:
 
@@ -32,7 +32,7 @@ npm run build
 
 ```bash
 export PATH="/opt/homebrew/opt/node@22/bin:$PATH"
-node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs --evidence-dir /tmp/verify-nodecrypt-proof
+npm run verify:e2e -- --evidence-dir /tmp/verify-nodecrypt-proof
 ```
 
 - **Manual isolated `wrangler dev` launch (for interactive or multi-journey runs):** Pick an unused loopback port (e.g. `18787`), isolate Durable Object storage with `--persist-to`, and record the exact server PID:
@@ -41,7 +41,9 @@ node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs --evidence-dir /tmp/
 export PATH="/opt/homebrew/opt/node@22/bin:$PATH"
 WRANGLER_STATE=$(mktemp -d /tmp/nodecrypt-wrangler-state.XXXXXX)
 WRANGLER_LOG=/tmp/nodecrypt-wrangler-18787.log
-npx wrangler dev --ip 127.0.0.1 --port 18787 --inspector-port 19229 --persist-to "$WRANGLER_STATE" >"$WRANGLER_LOG" 2>&1 &
+dev=(npx wrangler dev --ip 127.0.0.1 --port 18787)
+dev+=(--inspector-port 19229 --persist-to "$WRANGLER_STATE")
+"${dev[@]}" >"$WRANGLER_LOG" 2>&1 &
 WRANGLER_PID=$!
 ```
 
@@ -49,9 +51,19 @@ WRANGLER_PID=$!
 
 ## Encrypted room calls
 
-Use `npm run verify:e2e -- --calls` on a local build with the default configuration and an up-to-date Chrome. The optional local run adds a third isolated participant. Web Audio and canvas stand in for physical capture devices. Chrome exchanges real WebRTC packets through the app's encrypted signaling path. The test checks consent, six incoming audio and video streams, mute, screen sharing, hangup and cleanup. A second session deliberately supplies incorrect receive keys and requires arriving RTP with zero decoded audio energy or video frames. Evidence includes only synthetic content.
+Use an up-to-date Chrome and a local build with the default direct-only configuration. These checks exercise real WebRTC signaling and media transport using synthetic sources. Start with a fresh browser profile and no managed credentials. Do not send these checks to a public site.
 
-For the optional SFU interoperability test with a local RTP forwarder, follow the setup in `tests/unit/call-sfu-browser.js`. This test uses no Cloudflare credentials.
+| Check | Command | Evidence |
+| --- | --- | --- |
+| Audio-only meeting | `npm run verify:e2e -- --voice` | Ten participants, each receiving nine remote audio tracks. Verify 90 nonzero audio energy readings and no video transmission. |
+| Video-capable call | `npm run verify:e2e -- --calls` | Three participants and six incoming directions per media kind. Check mute, late camera activation, screen sharing and hangup. Wrong receive keys must yield incoming RTP with zero decoded video and zero audio energy. |
+| Optional SFU interoperability | Follow the setup at the top of `tests/unit/call-sfu-browser.js` | Local RTP forwarder, wrong keys, speaker subscriptions, key rotation and teardown. No real provider credentials required. |
+
+For manual checks, see [room controls](features/room-controls.md) and [call privacy](features/share-link-and-privacy.md). Distinguish browser-side interoperability from successful live TURN allocation or SFU setup. Check access-code rejection, service availability and the selected transport separately. Never save access codes, credentials, media keys or real user media in evidence.
+
+## Operator usage checks
+
+Use a disposable local Worker and deterministic usage data to exercise [the dashboard and admission checks](features/room-controls.md). The default browser suite does not validate a live Cloudflare account or bill. Check the distinct operator and call codes, UTC dates, aggregate units, refresh behavior and both sides of the configured guard. Retain only sanitized summary values. Never capture authorization headers, access codes, API tokens, account identifiers or raw WebRTC session descriptions.
 
 ## Doctor
 
@@ -59,19 +71,17 @@ Run a read-only Doctor check to confirm the target instance is healthy, running 
 
 ```bash
 export PATH="/opt/homebrew/opt/node@22/bin:$PATH"
-node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs \
-  --doctor-only \
-  --url http://127.0.0.1:18787 \
-  --pid "$WRANGLER_PID"
+check=(npm run verify:e2e -- --doctor-only)
+check+=(--url http://127.0.0.1:18787)
+"${check[@]}" --pid "$WRANGLER_PID"
 ```
 
 For a deployed HTTPS instance (omit `--pid`):
 
 ```bash
 export PATH="/opt/homebrew/opt/node@22/bin:$PATH"
-node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs \
-  --doctor-only \
-  --url https://privacy.curvlabs.xyz
+site=https://privacy.curvlabs.xyz
+npm run verify:e2e -- --doctor-only --url "$site"
 ```
 
 Exit code `0` and `"ok": true` confirm the target is safe to drive. Any failure prints the exact failing check (status code, missing `/api/health`, CSP regression, or PID ownership mismatch).
@@ -84,19 +94,17 @@ Run the core automated E2E suite against an already-running local or live URL:
 
 ```bash
 export PATH="/opt/homebrew/opt/node@22/bin:$PATH"
-node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs \
-  --url http://127.0.0.1:18787 \
-  --evidence-dir /tmp/verify-nodecrypt-proof
+check=(npm run verify:e2e -- --url http://127.0.0.1:18787)
+"${check[@]}" --evidence-dir /tmp/verify-nodecrypt-proof
 ```
 
 Or run against a live Cloudflare deployment where Bot Fight Mode / JS Detections injects an inline script into the root HTML document:
 
 ```bash
 export PATH="/opt/homebrew/opt/node@22/bin:$PATH"
-node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs \
-  --url https://privacy.curvlabs.xyz \
-  --ignore-cf-jsd \
-  --evidence-dir /tmp/verify-live-proof
+site=https://privacy.curvlabs.xyz
+check=(npm run verify:e2e -- --url "$site" --ignore-cf-jsd)
+"${check[@]}" --evidence-dir /tmp/verify-live-proof
 ```
 
 `--ignore-cf-jsd` (boolean, default `false`) strictly ignores **only** inline script violations matching **all** of:
@@ -129,6 +137,8 @@ For feature-specific user journeys beyond the core automated run—including log
 Pass `--evidence-dir <dir>` to persist objective verification artifacts that survive cleanup:
 
 - `<dir>/report.json`: structured results covering `doctor` (HTTP status, `/api/health`, CSP directives, security headers, PID ownership), `ignoreCfJsd`, `checks.joinAndTextMessage`, `checks.pqSafetyNumberParity` (strictly matched 8-group PQ Safety Number), `checks.smallFileTransfer` (byte count, volume count, exact SHA-256), `checks.multiVolumeFileTransfer` (byte count, volume count, exact SHA-256), `checks.cspViolations`, `checks.ignoredEdgeCspViolations`, `checks.runtimeExceptions`, and `cleanup` status.
+- With `--voice`, check `checks.voice.passed`, `checks.voice.audioOnly`, `checks.voice.participants === 10` and `checks.voice.receivedAudioEnergy`. `<dir>/voice.png` captures the test meeting.
+- With `--calls`, verify `checks.calls.passed` and `checks.calls.wrongKeysRejected` in the report. `<dir>/call.png` shows synthetic screen sharing.
 - `<dir>/alice.png`: full-window (1280x900) PNG screenshot of Alice's Chrome tab.
 - `<dir>/bob.png`: full-window (1280x900) PNG screenshot of Bob's Chrome tab.
 
@@ -161,6 +171,6 @@ ls -la /tmp/verify-nodecrypt-proof
 
 | Helper | Purpose | Example |
 | --- | --- | --- |
-| `.agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs` | Full Launch -> Doctor -> Drive -> Evidence -> Cleanup CDP harness (supports `--doctor-only`, `--url`, and `--ignore-cf-jsd`) | `node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs --evidence-dir /tmp/verify-nodecrypt-proof` |
+| `.agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs` | Full Launch -> Doctor -> Drive -> Evidence -> Cleanup CDP harness (supports `--doctor-only`, `--url`, `--ignore-cf-jsd`, and local call checks `--calls` and `--voice`) | `npm run verify:e2e -- --evidence-dir /tmp/verify-nodecrypt-proof` |
 | `scripts/check-worker-contract.mjs` (`npm run verify:contract`) | Static contract gates enforcing Workerd exports (Gate A), CSP `worker-src blob:` vs `fflate` (Gate B), chunk size vs WS frame cap (Gate C), Full-Stack PQ & banned crypto (`elliptic`, `js-chacha20`, `aes-js`, `js-sha256`) (Gate D), and DO WebSocket Hibernation + `?r=<32-hex>` sharding (Gate E) | `npm run verify:contract` |
 | `npm test` (`vitest run`) | Unit tests for Worker DO/hibernation/sharding/origin/CSP, PQ crypto, client multi-peer frame batching, room bounds, and utilities | `npm test` |
