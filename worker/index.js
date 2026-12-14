@@ -458,7 +458,7 @@ export class ChatRoom {
 		const lease = seat?.member.lease;
 		if (!lease || lease.epoch !== ticket.epoch || lease.until !== ticket.expires ||
 			seat.meta.meetingId !== ticket.meetingId || seat.meta.mode !== ticket.mode ||
-			!seat.meta.authorized) return null;
+			(!seat.meta.authorized && this.env.CALL_HOST_ACCESS !== 'public')) return null;
 		return lease;
 	}
 

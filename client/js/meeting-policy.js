@@ -74,8 +74,8 @@ export function installRoomPolicy(form, button) {
 								'Prefer managed services when configured. Direct calls always require consent.'
 							)
 						: t(
-								'房主首次发起时需要站点通话访问码。',
-								'The host needs the site call code to start the first meeting.'
+								'房主开启会议后，其他成员自动沿用房间设置。',
+								'Participants follow the host’s room settings.'
 							);
 		}
 		dialog.onchange = update;

@@ -151,7 +151,7 @@ function start(room, mode, backend) {
 		return 'policy';
 	if (connection !== 'direct') {
 		if (!backend.available(connection)) return 'unavailable';
-		if (!authorized) return 'access_code';
+		if (!authorized && !backend.publicHosts) return 'access_code';
 	}
 	room.meta.mode = mode;
 	room.meta.meetingId = nonce();
@@ -275,10 +275,10 @@ function transition(room, id, msg, backend) {
 }
 
 export class MeetingDirectory {
-	constructor({ send, authorize = () => false, available = () => false, issue = () => undefined }) {
+	constructor({ send, publicHosts = false, authorize = () => false, available = () => false, issue = () => undefined }) {
 		this.rooms = new Map();
 		this.send = send;
-		this.backend = { authorize, available, issue };
+		this.backend = { publicHosts, authorize, available, issue };
 	}
 
 	// Store bounded public metadata and this socket's own seat only. No room
@@ -370,6 +370,8 @@ export class MeetingDirectory {
 	) {
 		if (changed) room.meta.revision++;
 		const state = snapshot(room);
+		// Public host access is deployment policy. Never persist this grant in a room.
+		if (this.backend.publicHosts) state.authorized = true;
 		for (const id of room.members.keys()) {
 			const direct = id === requester;
 			const notice = expired.includes(id)

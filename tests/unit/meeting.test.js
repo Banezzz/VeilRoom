@@ -13,10 +13,10 @@ const env = {
 	SFU_APP_SECRET: 'X'.repeat(32),
 };
 const objectId = '0'.repeat(64);
-function fixture() {
+function fixture(config = env) {
 	const out = new Map();
 	const directory = new MeetingDirectory({
-		...meetingAccess(env, objectId),
+		...meetingAccess(config, objectId),
 		send: (id, frame) => out.set(id, JSON.parse(JSON.stringify(frame))),
 	});
 	const connect = (id, fields = {}) => {
@@ -186,4 +186,21 @@ describe('one authoritative meeting per encrypted channel', () => {
 		expect(fresh.authorized).toBe(false);
 		expect(fresh.meetingId).toBeNull();
 	});
+});
+
+it('admits public hosts without receiving any room password or second site code', () => {
+	const config = { ...env, CALL_HOST_ACCESS: 'public', CALL_ACCESS_CODE: undefined };
+	const { connect, cmd, directory } = fixture(config);
+	expect(connect(alice).state.authorized).toBe(true);
+	connect(bob);
+	cmd(alice, 'admit', { target: bob });
+	expect(cmd(bob, 'join', { mode: 'sfu' }).error).toBe('not_started');
+	const { token, state } = cmd(alice, 'join', { mode: 'sfu' });
+	expect(readMeetingTicket(config, 'Bearer ' + token).memberId).toBe(alice);
+	const guest = cmd(bob, 'join', { meetingId: state.meetingId });
+	expect(readMeetingTicket(config, 'Bearer ' + guest.token).memberId).toBe(bob);
+	expect(directory.attachment('channel', alice).meta.authorized).toBe(false);
+	const restricted = fixture();
+	restricted.connect(alice);
+	expect(restricted.cmd(alice, 'join', { mode: 'sfu' }).error).toBe('access_code');
 });

@@ -36,7 +36,8 @@ function authorized(request, code) {
 
 function features(env) {
 	const enabled =
-		validCode(env, env.CALL_ACCESS_CODE) && env.CALL_ACCESS_CODE !== env.CALL_USAGE_CODE;
+		env.CALL_HOST_ACCESS === 'public' ||
+		(validCode(env, env.CALL_ACCESS_CODE) && env.CALL_ACCESS_CODE !== env.CALL_USAGE_CODE);
 	return {
 		relay: enabled && isId(env.TURN_KEY_ID) && isSecret(env.TURN_KEY_API_TOKEN),
 		sfu: enabled && isId(env.SFU_APP_ID) && isSecret(env.SFU_APP_SECRET),
@@ -76,13 +77,16 @@ function signature(env, mode, data) {
 	const key = sfu ? env.SFU_APP_SECRET : env.TURN_KEY_API_TOKEN;
 	const resource = sfu ? env.SFU_APP_ID : env.TURN_KEY_ID;
 	return createHmac('sha256', key)
-		.update('nodecrypt:room-ticket:v1:' + resource + ':' + env.CALL_ACCESS_CODE + ':' + data)
+		.update(
+			'nodecrypt:room-ticket:v1:' + resource + ':' + (env.CALL_ACCESS_CODE || '') + ':' + data
+		)
 		.digest();
 }
 
 export function meetingAccess(env, objectId) {
 	const offered = features(env);
 	return {
+		publicHosts: env.CALL_HOST_ACCESS === 'public',
 		available(connection) {
 			return (
 				!!objectId && (connection === 'sfu' ? offered.sfu : connection === 'relay' && offered.relay)
@@ -91,6 +95,7 @@ export function meetingAccess(env, objectId) {
 		authorize(code) {
 			return (
 				(offered.sfu || offered.relay) &&
+				validCode(env, env.CALL_ACCESS_CODE) &&
 				typeof code === 'string' &&
 				code.length <= 128 &&
 				timingSafeEqual(digest(code), digest(env.CALL_ACCESS_CODE))
