@@ -1,18 +1,22 @@
-# NodeCrypt
+# VeilRoom
 
-🌐 **[简体中文 README](README.md)**
+[简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author banezzz](https://github.com/Banezzz)
 
-NodeCrypt (`v2.1.0`) offers ephemeral encrypted rooms for messages, private chat, images, files and host-led audio and video meetings. Browsers protect content with hybrid post-quantum key agreement. The relay manages routing and meeting controls without receiving readable chat, media keys or plaintext media.
+VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a room with a nickname, exchange messages, images and files, or start a voice call, video meeting or screen share. No account is required. The server keeps no chat history, so newcomers see only new messages. Chat and meetings share a hybrid post-quantum key exchange (X25519 + ML-KEM-768). Browsers encrypt messages and media frames with AES-256-GCM.
 
-## Key Features
+[Room calls](#room-calls) · [Invitations](#invitations-and-message-lifetime) · [Privacy and compatibility](#encryption-privacy-and-compatibility) · [Deployment](#deployment) · [Upgrading](#upgrading-an-existing-deployment) · [Usage](#cost-and-usage) · [Development](#local-development--verification)
 
-- **[Room calls](#room-calls)** Each room supports one active meeting at a time. The host sets the connection policy and permissions. Participants share those settings and can use device checks, listen-only mode, independent screen sharing, a live whiteboard, local captions and background blur.
-- **Full-Stack Post-Quantum Cryptography (v2.1.0)**:
-  - **Peer-to-Peer E2EE (v2)**: Ephemeral `X25519 + ML-KEM-768 (FIPS 203)` hybrid key agreement, `PBKDF2-SHA256` (210,000 iterations) room password KDF, `HKDF-SHA256` transcript-bound directional keys, `AES-256-GCM` AEAD with anti-replay counters, and a **128-bit Safety Number** (`8 × 4` uppercase hex) for out-of-band MITM verification.
-  - **Relay Signaling (v3)**: Replaces legacy `RSA-2048 / ECDH P-384 / AES-256-CBC` (removing `aes-js` and `js-sha256` entirely) with `shared/relay-crypto.js` using `ML-DSA-65 (FIPS 204)` server authentication, `X25519 + ML-KEM-768 (FIPS 203)` hybrid key agreement, `HKDF-SHA256`, and `AES-256-GCM`.
-- **Per-Room Sharded Durable Objects & WebSocket Hibernation**: WebSocket upgrades route via `?r=<32-hex>` to isolated `ChatRoom` Durable Object shards instead of a single global instance, backed by Cloudflare WebSocket Hibernation (`acceptWebSocket`, `serializeAttachment`, `webSocketMessage`, `webSocketClose`, `webSocketError`) and auto-ping/pong so idle sockets hibernate cleanly.
-- **Continuous integration** [GitHub Actions](.github/workflows/ci.yml) runs contract checks, lint, Vitest, a Vite build and standalone server verification on PRs and pushes to `main`.
-- **No chat history** The server does not store messages. New members cannot read past messages. Durable Objects store relay identity keys and rotation state.
+## First room
+
+1. Open the [hosted instance](https://privacy.curvlabs.xyz/), enter a nickname and click **Generate Random Room**. Hide the generated password before sharing your screen.
+2. Open **New room settings** and choose chat, voice or video. Select **Chat and video calls** for screen sharing. Each room has one meeting at a time. The host sets the connection and admission policy for everyone.
+3. In the room menu, create a timed invitation. Send the link or QR code through a trusted channel. Share the room password separately if the invitation omits it.
+4. When someone joins, click their shield and compare all eight groups of the Safety Number over an independent channel. The host and admitted members can start a meeting. Entering chat alone does not activate the camera or microphone.
+
+**Self-hosting** includes encrypted chat and direct P2P calls by default. To hide IP addresses from other callers or host video meetings for 5–16 people, review the [connection options](#room-calls) and [managed setup](#optional-cloudflare-realtime-setup). The hosted instance and your deployment manage rooms and quotas separately.
+
+## Chat features
+
 - **Multi-Room & 1-to-1 Private Chat**: Join multiple encrypted rooms simultaneously with unread badges; click a peer in `#member-list` to toggle encrypted 1-to-1 private messaging, or click the shield icon to verify their Safety Number without activating private mode.
 - **Encrypted File Transfers**: Single-file and multi-file archive uploads compressed asynchronously with `fflate` Web Workers, split into **96 KB chunks** (`DEFAULT_VOLUME_SIZE`) to stay within the **512 KB WebSocket frame cap**, verified with **SHA-256** on download, and protected by a **50 MB per-transfer size guard** and WebSocket backpressure throttling.
 - **Adaptive Image Paste**: Paste images directly into the composer (8 MB input limit), adaptively resized and encoded (WebP / JPEG) to fit within the `180 KB` data URL relay budget, encrypted end-to-end with lightbox preview.
@@ -23,7 +27,7 @@ NodeCrypt (`v2.1.0`) offers ephemeral encrypted rooms for messages, private chat
 
 ## Security Architecture (v2.1.0)
 
-NodeCrypt separates end-to-end content protection from the encrypted client-to-relay channel. Both use `@noble/*` for hybrid key agreement.
+VeilRoom separates end-to-end content protection from the encrypted client-to-relay channel. Both use `@noble/*` for hybrid key agreement.
 
 ### 1. Peer-to-Peer E2EE Layer (`client/js/crypto.pq.js`)
 
@@ -120,7 +124,7 @@ Limits include the initiator and apply to the call only. In a ten-person call ea
 ### During a meeting
 
 - **Layouts and chat.** Switch between gallery, speaker and presentation layouts, pin, zoom or go full screen. Use the chat sidebar for messages, images, files and private chats. Open system picture-in-picture from the meeting tools when supported, or minimize the meeting. Adjust each participant's local playback volume independently.
-- **Screen sharing.** One person presents by default. The host may allow two simultaneous presenters. Switch between them, keep the camera on independently and choose a document, slides or motion preset. Confirm each new or replacement source. Include audio only when explicitly enabled and supported. Local redaction masks hide selected regions before sending. If masking fails, the protected source must stop. Annotations and the laser pointer do not redact content. NodeCrypt suppresses its own chat notifications during sharing. Check other applications separately.
+- **Screen sharing.** One person presents by default. The host may allow two simultaneous presenters. Switch between them, keep the camera on independently and choose a document, slides or motion preset. Confirm each new or replacement source. Include audio only when explicitly enabled and supported. Local redaction masks hide selected regions before sending. If masking fails, the protected source stops. Masks stay fixed on the frame. Recheck them after scrolling or moving a window. Annotations and the laser pointer do not redact content. VeilRoom suppresses its own chat notifications during sharing. Check other applications separately.
 - **Collaboration.** Raise a hand, react, draw on the board, or use the laser pointer, pen, arrows and ellipses on a presentation. Board history is not replayed. With 3–16 participants including the host, the host can open an anonymous poll with 2–6 options. Everyone must vote or abstain to reveal totals. A roster or host change or a three-minute timeout cancels the round. Pairwise masks protect individual choices, but collusion or unanimous results can reveal them.
 - **Devices and network.** Choose input, output and camera devices where supported. Diagnostics show latency, jitter, loss, bitrate and available video dimensions and frame rates. Choose auto, low, standard or high quality. Voice takes priority on weak links. Leaving, switching rooms, going offline or losing signaling stops capture.
 - **Local audio.** RNNoise denoising is optional. Muted-speech reminders are off by default. Opting in keeps a local microphone meter active while the outgoing audio track remains disabled. Switching reminders off withdraws consent. Check device settings if input is silent or disconnected.
@@ -132,7 +136,7 @@ Limits include the initiator and apply to the call only. In a ten-person call ea
 
 In every mode, browsers distribute independent random 256-bit sending track keys over the authenticated X25519 + ML-KEM-768 chat channel. In addition to WebRTC transport security, AES-256-GCM protects encoded frames, authenticates track context and required clear codec headers, and rejects replays using frame counters. SFU publishers rotate keys on membership changes. Use a strong room password and verify Safety Numbers over a trusted independent channel for sensitive calls.
 
-NodeCrypt does not record calls or persist media, media keys, captions, board strokes, annotations, ballots or user-entered operator passwords. Explicit downloads and clipboard copies can remain on devices. Preferences including shortcuts can persist in browser storage. The operator configures service secrets. During hibernation, Durable Object WebSocket attachments retain necessary relay state, the host recovery digest and the server-side share of a timed invitation. They do not contain the full invitation or room password. OS paging, browser diagnostics and participant recordings are outside the application's control.
+VeilRoom does not record calls or persist media, media keys, captions, board strokes, annotations, ballots or user-entered operator passwords. Explicit downloads and clipboard copies can remain on devices. Browser storage can retain preferences, shortcuts and the relay signing public key. The operator configures service secrets. Durable Objects persist relay identity keys and rotation state, and can store an operator-selected usage threshold. During hibernation, Durable Object WebSocket attachments retain necessary relay state, the host recovery digest and the server-side share of a timed invitation. They do not contain the full invitation or room password. OS paging, browser diagnostics and participant recordings are outside the application's control.
 
 Use HTTPS (or localhost) and a current Chrome, Edge, Firefox or Safari with [WebRTC encoded transforms](https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransform) and the relevant codecs (Opus for audio, VP8 for video). Incompatible browsers retain chat. Calls never downgrade encryption. Screen sharing requires `getDisplayMedia`.
 
@@ -153,9 +157,11 @@ Direct calls work on Workers, Docker and standalone Node.js without managed cred
 
 Direct P2P uses no Realtime media egress. [Cloudflare Realtime pricing](https://developers.cloudflare.com/realtime/sfu/platform/pricing/) includes 1,000 GB per account per month shared by TURN and SFU, then $0.05/GB. Workers and Durable Objects have separate quotas.
 
-**Operator dashboard.** Open [`/stats`](https://privacy.curvlabs.xyz/stats) on your own trusted deployment and enter the separate operator password. The chat and call UI have no dashboard link. Check current usage, daily trends, projected charges and estimated meeting time. Duration estimates depend on the number of participants, bitrate and subscribed videos. Refresh manually or every 60 seconds. Browser alerts require permission and an open panel. Signing out clears the in-memory password.
+**Operator dashboard.** Open `/stats` on your own deployment. Verify the domain before entering the separate operator password for that deployment. The chat and call UI have no dashboard link. Check current usage, daily trends, projected charges and estimated meeting time. Duration estimates depend on the number of participants, bitrate and subscribed videos. Refresh manually or every 60 seconds. Browser alerts require permission and an open panel. Signing out clears the in-memory password.
 
-Configure the first three settings below for monitoring. Store the operator password and analytics token as Worker Secrets. Docker and standalone deployments use `npm run build:docker` and omit the dashboard.
+**Estimate meeting hours.** Choose P2P, TURN or SFU, then enter 2–16 people, minutes per meeting and the number of meetings. Compare audio only, one camera, all cameras, speaker view, one screen, two screens, and all cameras with screen sharing. Adjust voice, camera and screen bitrates and overhead. For example, ten callers listening to each other receive 90 audio streams in total. The dashboard uses receiver traffic to estimate whole-meeting hours until the overall threshold and the free allowance are reached. A lower video threshold may restrict video sooner.
+
+Configure the first three settings below for monitoring. Store the operator password and analytics token as Worker Secrets. Setting a cycle day or a threshold alone also activates monitoring. Missing required settings will block new managed connections. Docker and standalone deployments use `npm run build:docker` and omit the dashboard.
 
 | Setting | Value |
 | --- | --- |
@@ -170,7 +176,7 @@ Configure the first three settings below for monitoring. Store the operator pass
 
 **Usage protection.** The hosted instance starts with both limits at 950 GB. The operator can select strict (800 GB), balanced (900 GB), extended (950 GB) or a custom integer up to the deployment ceiling. Only this numeric site-wide policy is persisted for budget control. Set a lower video limit to reserve capacity for voice.
 
-With monitoring enabled, new TURN credentials and new SFU sessions require a successful usage check. A failed query blocks issuance. Hitting the total threshold pauses managed calls. Active rooms check approximately once a minute and end managed meetings when the limit is confirmed. Rejoining via direct mode requires fresh IP consent. Existing credentials, in-flight traffic and other sites can still consume the shared allowance. Unmonitored deployments have no automatic budget guard.
+With monitoring enabled, new TURN credentials, SFU sessions and SFU tracks require a successful usage check. A failed query blocks issuance. Hitting the total threshold pauses managed calls. Active rooms check approximately once a minute and end managed meetings when the limit is confirmed. Rejoining via direct mode requires fresh IP consent. Existing credentials, in-flight traffic and other sites can still consume the shared allowance. Unmonitored deployments have no automatic budget guard.
 
 [GraphQL](https://developers.cloudflare.com/realtime/turn/analytics/) figures may be [sampled](https://developers.cloudflare.com/analytics/graphql-api/sampling/), delayed or include overlapping paths. Workers can cache snapshots for up to 30 seconds per instance. Invoices take precedence. Anonymous receive-side voice, camera and presentation counts cover the last five minute buckets in memory and may reset on eviction. They do not determine billing. A threshold cannot guarantee zero overage. Use direct mode only to avoid Realtime overage charges.
 
@@ -178,13 +184,24 @@ With monitoring enabled, new TURN credentials and new SFU sessions require a suc
 
 ### Option 1: Cloudflare Workers (Recommended)
 
-Requires Node.js 22+ and a Cloudflare account:
+Use Node.js 22 as pinned in `.nvmrc` and a Cloudflare account. Clone and build first.
 
 ```bash
-git clone https://github.com/Banezzz/NodeCrypt.git
-cd NodeCrypt
+git clone https://github.com/Banezzz/VeilRoom.git
+cd VeilRoom
 npm ci
 npm run build
+```
+
+Check `name` in `wrangler.toml` before the first deployment. For a new installation, choose an unused name such as `veilroom` to avoid overwriting an existing Worker. See the [upgrade notes](#upgrading-an-existing-deployment) for existing installations. Check your Wrangler account. For first use, sign in with `npx wrangler login`.
+
+```bash
+npx wrangler whoami
+```
+
+Deploy once you have verified the account.
+
+```bash
 npm run deploy
 ```
 
@@ -192,7 +209,7 @@ npm run deploy
 
 You can also deploy continuously via **Cloudflare Workers Builds (GitHub integration)**:
 
-1. Fork or connect `Banezzz/NodeCrypt` in the Cloudflare Workers dashboard (*Import from GitHub*).
+1. Fork [Banezzz/VeilRoom](https://github.com/Banezzz/VeilRoom) and connect your own repository in the Cloudflare Workers dashboard. Match the project name to `name` in `wrangler.toml`.
 2. Set the build command to `npm run build` and the deploy command to `npm run deploy`.
 3. Attach a custom domain with HTTPS enabled (Cloudflare serves TLS 1.3 automatically).
 
@@ -201,13 +218,17 @@ You can also deploy continuously via **Cloudflare Workers Builds (GitHub integra
 **Build and run with Docker (`node:22-alpine` builders + `alpine:3.21` minimal runtime, bundling `shared/`):**
 
 ```bash
-git clone https://github.com/Banezzz/NodeCrypt.git
-cd NodeCrypt
-docker build -t nodecrypt .
-docker run -d --name nodecrypt -p 8080:80 nodecrypt
+git clone https://github.com/Banezzz/VeilRoom.git
+cd VeilRoom
+docker build -t veilroom .
+docker run -d --name veilroom -p 8080:80 veilroom
 ```
 
-**Standalone Node.js relay server (Node.js 22+ ESM):**
+Open [http://localhost:8080](http://localhost:8080). These commands build the image locally from source.
+
+**Standalone Node.js relay server (Node.js 22 ESM)**
+
+Run from the repository root.
 
 ```bash
 npm ci
@@ -219,9 +240,28 @@ cd server && npm ci && node server.js
 
 > Note: Outside `localhost`, browsers require **HTTPS / WSS** for Web Cryptography API (`crypto.subtle`) access. Always terminate TLS at your reverse proxy when self-hosting.
 
+### Upgrading an existing deployment
+
+The project and repository have been renamed **VeilRoom**. The hosted instance remains at [privacy.curvlabs.xyz](https://privacy.curvlabs.xyz/). Update `origin` below only if it points to this project's canonical repository. For your own fork, keep your `origin` and update `upstream` instead if it points here.
+
+```bash
+git remote -v
+```
+
+For an HTTPS checkout of the canonical repository, run the following commands.
+
+```bash
+git remote set-url origin https://github.com/Banezzz/VeilRoom.git
+git fetch origin
+```
+
+- **Existing sites.** Keep your Worker name (the repository defaults to `nodecrypt`), `CHAT_ROOM` binding, migration history, domain and Secrets. No resource recreation or browser storage reset is needed. If using Workers Builds, check the connected repository and production branch.
+- **Compatibility.** `client/js/NodeCrypt.js`, existing cryptographic protocol labels and browser storage keys remain unchanged to preserve key derivation, invitation decryption and preferences. Update any scripts that refer to the repository URL or the [verification guide path](.agents/skills/verify-veilroom/SKILL.md).
+- **Verify.** Build and deploy as usual. The Worker's `/api/health` should return `{"ok":true}`. Join from two independent browser windows, exchange messages and test the chosen call mode. If monitoring is enabled, verify the cycle and threshold at your own `/stats`. End calls before reloading. Page messages and host recovery credentials do not survive a reload.
+
 ## Local Development & Verification
 
-Use Node.js 22+ and build static assets before starting the development server.
+Use Node.js 22 and build static assets before starting the development server.
 
 ```bash
 npm ci
@@ -243,9 +283,9 @@ npm test
 | Three-way audio/video, screen sharing and wrong-key rejection | `npm run verify:e2e -- --calls` |
 | Ten-person audio-only meeting | `npm run verify:e2e -- --voice` |
 
-The [browser verification guide](.agents/skills/verify-nodecrypt/SKILL.md) covers evidence directories, live CSP auditing and local SFU verification.
+The [browser verification guide](.agents/skills/verify-veilroom/SKILL.md) covers evidence directories, live CSP auditing and local SFU verification.
 
-GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), using Node 22 via `.nvmrc`) runs on every `pull_request` and `push` to `main`: `npm run verify:contract`, `npm run lint`, ESLint on `shared/` and unit tests, `npm test`, `npm run build`, and `cd server && npm ci && node --check server.js`.
+GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), using Node 22 via `.nvmrc`) runs on every `pull_request` and `push` to `main`: `npm run verify:contract`, `npm run lint`, ESLint on `shared/` and unit tests, `npm test`, `npm run build`, and syntax and isolated startup checks for the standalone Node.js relay.
 
 Use `npm run verify:e2e -- --voice --calls` to combine audio and video checks in a single local run.
 
@@ -257,8 +297,6 @@ For optional local media checks after building, run `node tests/unit/local-effec
 - **Verify 128-bit Safety Numbers**: For sensitive conversations, click a peer's shield icon and compare the 8-group Safety Number out-of-band to detect active MITM attacks.
 - **Use modern browsers over HTTPS**: Keep browsers up to date and serve production deployments strictly over HTTPS / WSS.
 
-## Attribution, License & Disclaimer
+## Project and license
 
-- Maintained at [`Banezzz/NodeCrypt`](https://github.com/Banezzz/NodeCrypt), originally forked from [`@shuaiplus/NodeCrypt`](https://github.com/shuaiplus/NodeCrypt).
-- License: **ISC**.
-- Disclaimer: Provided for educational, privacy communication, and security research purposes. Users are responsible for complying with applicable laws and regulations.
+[banezzz](https://github.com/Banezzz) maintains VeilRoom at [Banezzz/VeilRoom](https://github.com/Banezzz/VeilRoom). The [ISC license](LICENSE) applies. Preserve the original copyright and permission notices when redistributing the software. See the [third-party notices](client/public/effects/NOTICE.txt) for bundled models and media components.
