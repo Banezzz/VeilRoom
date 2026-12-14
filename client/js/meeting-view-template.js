@@ -1,3 +1,4 @@
+import { expiryOptions } from './meeting-policy.js';
 import { button, check, icon } from './meeting-view-ui.js';
 import { deviceSettings, previewWindow } from './meeting-view-devices.js';
 import { presentation } from './meeting-view-gallery.js';
@@ -29,8 +30,10 @@ const setup = `
 					<select id="call-mode">${['auto', 'relay', 'sfu', 'direct'].map((k) => option(k)).join('')}</select>
 				</label>
 			</div>
+			<label class="call-field"><span data-call-label="expiry"></span><select id="call-expiry">${expiryOptions()}</select></label>
+			<small data-call-label="expiryHint"></small>
 			<div id="call-policy-options" class="call-actions">
-				${check('default-muted', 'defaultMute')}${check('allow-share', 'sharing')}${check('approval', 'approval')}
+				${check('default-muted', 'defaultMute')}${check('allow-share', 'sharing')}${check('approval', 'approval')}${check('multi-share', 'multiShare')}
 			</div>
 			<div class="call-actions" id="call-policy-save">
 				<small data-call-label="unsaved"></small>
@@ -107,13 +110,7 @@ const settings = `
 			</label>
 			${button('blur', null, 'blur', true)}
 		</div>
-		<small class="call-shortcuts"><span data-call-label="shortcut"></span>
-			<kbd>Alt + A</kbd> <span data-call-label="microphone"></span>
-			<kbd>Alt + V</kbd> <span data-call-label="cameraDevice"></span>
-			<kbd>Alt + S</kbd> <span data-call-label="share"></span>
-			<kbd>Alt + H</kbd> <span data-call-label="hand"></span>
-			<kbd>Alt + C</kbd> <span data-call-label="chat"></span>
-		</small>
+		<div class="call-actions">${button('privacy', 'shield', 'privacyCenter', true)}${button('invite', null, 'invitePeople', true)}</div>
 	</div>`;
 const shareOptions = `
 	<label class="call-field">
@@ -121,6 +118,7 @@ const shareOptions = `
 		<select id="call-preset">${option('text')}${option('slides')}${option('motion')}</select>
 	</label>
 	${check('share-audio', 'tabAudio')}
+	${check('share-mask', 'mask')}
 	<p data-call-label="shareHint"></p>
 	${button('share-source', 'share', 'shareSource', true)}`;
 const captions = `

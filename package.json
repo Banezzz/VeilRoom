@@ -52,9 +52,11 @@
     "@noble/curves": "^2.4.0",
     "@noble/hashes": "^2.4.0",
     "@noble/post-quantum": "^0.7.1",
+    "@sapphi-red/web-noise-suppressor": "0.4.2",
     "buffer": "^6.0.3",
     "dompurify": "^3.5.1",
     "emoji-picker-element": "^1.26.3",
-    "fflate": "^0.8.3"
+    "fflate": "^0.8.3",
+    "qrcode": "1.5.4"
   }
 }

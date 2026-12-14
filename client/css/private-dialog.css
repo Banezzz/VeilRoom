@@ -1,0 +1,163 @@
+.private-dialog {
+	box-sizing: border-box;
+	width: min(94vw, 464px);
+	margin: auto;
+	padding: 22px;
+	border: 1px solid var(--border-primary);
+	background: var(--bg-elevated);
+	color: var(--text-primary);
+	max-height: 90dvh;
+	border-radius: 18px;
+	box-shadow: var(--shadow-xl);
+	font: 14px/1.5 var(--font-sans);
+	overscroll-behavior: contain;
+}
+.private-dialog::backdrop {
+	background: #0a1119ad;
+}
+.private-dialog header,
+.private-dialog footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-wrap: wrap;
+}
+.private-dialog header {
+	margin-bottom: 14px;
+}
+.private-dialog h2 {
+	color: inherit;
+	letter-spacing: normal;
+	font: 700 20px/1.4 var(--font-sans);
+	margin: 0;
+}
+.private-dialog label {
+	display: block;
+	margin: 10px 0;
+}
+.private-dialog :is(select, input:not([type='checkbox'])) {
+	display: block;
+	border-radius: 8px;
+	padding: 10px 12px;
+	font: inherit;
+	margin: 5px 0;
+	box-sizing: border-box;
+	color: inherit;
+	min-width: 0;
+	background: var(--bg-primary);
+	width: 100%;
+	border: 1px solid var(--border-primary);
+}
+.private-dialog input {
+	accent-color: var(--accent-600);
+}
+.private-dialog p {
+	font-size: 13px;
+	color: var(--text-secondary);
+	margin: 10px 0;
+	overflow-wrap: anywhere;
+}
+.private-dialog button {
+	background: var(--bg-elevated);
+	cursor: pointer;
+	font: inherit;
+	color: inherit;
+	border: 1px solid var(--border-primary);
+	border-radius: 9px;
+	min-height: 36px;
+	padding: 8px 14px;
+}
+.private-dialog button:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+.private-dialog button.dismiss {
+	font-size: 24px;
+	padding: 2px 9px;
+	background: transparent;
+	border: 0;
+}
+.private-dialog .primary {
+	background: var(--accent-600);
+	color: #fff;
+	border-color: transparent;
+}
+.private-dialog [hidden] {
+	display: none !important;
+}
+.invite-result canvas {
+	max-width: 100%;
+	width: min(245px, 100%) !important;
+	height: auto !important;
+	display: block;
+	margin: 15px auto;
+	border-radius: 12px;
+}
+.invite-sheet .primary {
+	flex: 1;
+}
+.invite-result .primary,
+.invite-sheet form > .primary {
+	width: 100%;
+}
+.private-dialog .warning {
+	color: #c44a32;
+}
+.privacy-center dl {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	font-size: 13px;
+	gap: 8px 10px;
+}
+.privacy-center dt {
+	color: var(--text-secondary);
+}
+.privacy-center dd {
+	text-align: right;
+	font-weight: 600;
+	margin: 0;
+}
+.privacy-center details {
+	border-block: 1px solid var(--border-primary);
+	padding: 12px 0;
+}
+.privacy-center summary {
+	cursor: pointer;
+}
+.privacy-center .key-grid {
+	display: grid;
+	gap: 8px;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.privacy-center #panic-exit {
+	margin-top: 14px;
+	border-color: #dc443e;
+	color: #e55743;
+	width: 100%;
+	font-weight: 600;
+}
+#call-secure[role='button'] {
+	cursor: pointer;
+}
+#call-secure[role='button']:focus-visible {
+	outline: 2px solid var(--accent-600);
+}
+
+#install-app {
+	position: absolute;
+	left: 14px;
+	top: 14px;
+	z-index: 2;
+	padding: 6px 10px;
+	border: 1px solid var(--border-primary);
+	border-radius: 16px;
+	background: transparent;
+	color: var(--text-secondary);
+	font: 12px var(--font-sans);
+	cursor: pointer;
+}
+#install-app:hover {
+	color: var(--accent-600);
+	border-color: currentColor;
+}

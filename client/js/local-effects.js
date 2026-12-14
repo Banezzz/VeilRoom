@@ -6,7 +6,18 @@ export const canBlur = () =>
 		globalThis.HTMLCanvasElement?.prototype.captureStream
 	);
 
-export function blurredCamera(track, signal, onFailure) {
+export function validBackground(file) {
+	return (
+		file instanceof File &&
+		['image/jpeg', 'image/png', 'image/webp'].includes(file.type) &&
+		file.size > 0 &&
+		file.size <= 6 * 1024 * 1024
+	);
+}
+
+// A raw input may be shared with the preview or a new effect pipeline.
+// Its owner is responsible for stopping it, including after an error.
+export function blurredCamera(track, signal, onFailure, options = { blur: true }) {
 	return new Promise((resolve, reject) => {
 		const video = document.createElement('video');
 		video.autoplay = true;
@@ -15,7 +26,8 @@ export function blurredCamera(track, signal, onFailure) {
 		const canvas = document.createElement('canvas');
 		const ctx = canvas.getContext('2d');
 		const worker = new Worker('/effects/blur-engine.js', { type: 'module' });
-		let output, timer;
+		let output, timer, watchdog, started;
+		let processing = 30;
 		let closed = false;
 		const deadline = setTimeout(fail, 30000);
 		function close() {
@@ -23,6 +35,7 @@ export function blurredCamera(track, signal, onFailure) {
 			closed = true;
 			clearTimeout(deadline);
 			clearTimeout(timer);
+			clearTimeout(watchdog);
 			signal.removeEventListener('abort', abort);
 			worker.terminate();
 			video.pause();
@@ -38,16 +51,26 @@ export function blurredCamera(track, signal, onFailure) {
 			if (closed) return;
 			close();
 			if (output) onFailure();
-			else reject(new Error('blur'));
+			else reject(new Error('camera-effect'));
 		}
 		async function step() {
 			if (closed) return;
 			try {
+				if (track.readyState === 'ended') return fail();
 				if (video.readyState < 2) {
 					timer = setTimeout(step, 60);
 					return;
 				}
-				const frame = await createImageBitmap(video);
+				started = performance.now();
+				watchdog = setTimeout(fail, 8000);
+				// Downsample large inputs before transferring them. Processing is
+				// single-flight, so a slower CPU can never build up a frame backlog.
+				const max = processing > 110 ? 480 : 960;
+				const scale = Math.min(1, max / Math.max(video.videoWidth, video.videoHeight));
+				const frame = await createImageBitmap(video, {
+					resizeWidth: Math.max(2, Math.round((video.videoWidth * scale) / 2) * 2),
+					resizeHeight: Math.max(2, Math.round((video.videoHeight * scale) / 2) * 2),
+				});
 				if (closed) frame.close();
 				else worker.postMessage(frame, [frame]);
 			} catch {
@@ -56,26 +79,67 @@ export function blurredCamera(track, signal, onFailure) {
 		}
 		signal.addEventListener('abort', abort, { once: true });
 		if (signal.aborted) return abort();
-		worker.onerror = fail;
+		worker.onerror = worker.onmessageerror = fail;
 		worker.onmessage = ({ data }) => {
 			if (closed) return;
 			if (data === 'error') return fail();
+			if (data === 'loaded') return configure().catch(fail);
 			if (data === 'ready') return step();
-			if (canvas.width !== data.width || canvas.height !== data.height) {
-				canvas.width = data.width;
-				canvas.height = data.height;
+			clearTimeout(watchdog);
+			try {
+				if (canvas.width !== data.width || canvas.height !== data.height) {
+					canvas.width = data.width;
+					canvas.height = data.height;
+				}
+				ctx.drawImage(data, 0, 0);
+				data.close();
+				if (!output) {
+					output = canvas.captureStream(15).getVideoTracks()[0];
+					if (!output) throw new Error('Camera output unavailable');
+					output.onended = fail;
+					clearTimeout(deadline);
+					resolve({
+						track: output,
+						close,
+						setLevel(value) {
+							if (!closed) worker.postMessage({ type: 'level', value });
+						},
+					});
+				}
+				processing = processing * 0.8 + (performance.now() - started) * 0.2;
+				const interval = processing > 90 ? 170 : processing > 50 ? 105 : 67;
+				timer = setTimeout(step, Math.max(20, interval - processing));
+			} catch {
+				fail();
 			}
-			ctx.drawImage(data, 0, 0);
-			data.close();
-			if (!output) {
-				output = canvas.captureStream(15).getVideoTracks()[0];
-				clearTimeout(deadline);
-				resolve({ track: output, close });
-			}
-			timer = setTimeout(step, 55);
 		};
-		video.srcObject = new MediaStream([track]);
-		video.play().catch(fail);
+		async function configure() {
+			let background = null;
+			if (options.background) {
+				if (!validBackground(options.background)) throw new Error('Unsupported image');
+				background = await createImageBitmap(options.background, { resizeWidth: 1280 });
+				if (background.height > 4096) {
+					background.close();
+					throw new Error('Unsupported aspect ratio');
+				}
+			}
+			if (closed) {
+				background?.close();
+				return;
+			}
+			worker.postMessage(
+				{
+					type: 'configure',
+					blur: !!options.blur,
+					blurLevel: options.blurLevel,
+					autoFrame: !!options.autoFrame,
+					background,
+				},
+				background ? [background] : []
+			);
+			video.srcObject = new MediaStream([track]);
+			await video.play();
+		}
 	});
 }
 

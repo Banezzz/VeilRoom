@@ -1,3 +1,6 @@
+import { createInk } from './meeting-tools-ink.js';
+import { getCurrentLanguage } from './util.i18n.js';
+import '../css/meeting-tools.css';
 import { icon, label, setText, tr } from './meeting-view-ui.js';
 
 function makeTile() {
@@ -14,11 +17,11 @@ function makeTile() {
 		<span class="call-raised" hidden>✋</span>
 		<span class="call-reaction" aria-live="polite"></span>
 		<div class="call-caption">
+			<button type="button" class="call-connection">${icon('wifi')}</button>
 			<span class="call-levels" aria-hidden="true">${icon('wave')}</span>
 			<span class="call-mic-off" hidden>${icon('mic')}</span>
 			<bdi class="call-name"></bdi>
 			<span class="call-state"></span>
-			<button type="button" class="call-connection">${icon('wifi')}</button>
 		</div>`;
 	const video = tile.querySelector('video');
 	const audio = tile.querySelector('audio');
@@ -46,6 +49,7 @@ function makeTile() {
 
 export const presentation = `
 	<div id="call-presentation" class="call-presentation" hidden>
+		<div id="call-sources" role="group" hidden></div>
 		<div id="call-content">
 			<video autoplay playsinline muted disablepictureinpicture></video>
 			<audio autoplay></audio>
@@ -62,6 +66,12 @@ export const presentation = `
 function qualityText(q) {
 	if (!q) return '';
 	const parts = [tr(q.quality)];
+	const zh = getCurrentLanguage() === 'zh';
+	if (q.width && q.height) parts.push((zh ? '摄像头 ' : 'Camera ') + q.width + ' × ' + q.height);
+	if (q.fps) parts.push(Math.round(q.fps) + ' fps');
+	if (q.screenWidth && q.screenHeight)
+		parts.push((zh ? '共享 ' : 'Screen ') + q.screenWidth + ' × ' + q.screenHeight);
+	if (q.screenFps) parts.push(Math.round(q.screenFps) + ' fps');
 	for (const [name, value, unit] of [
 		['latency', q.rtt, ' ms'],
 		['jitter', q.jitter, ' ms'],
@@ -70,6 +80,8 @@ function qualityText(q) {
 	]) {
 		if (Number.isFinite(value)) parts.push(tr(name) + ' ' + Number(value.toFixed(1)) + unit);
 	}
+	if (Number.isFinite(q.uplink))
+		parts.push((zh ? '上传 ' : 'Upload ') + Math.round(q.uplink) + ' kbps');
 	return parts.join(' · ');
 }
 
@@ -82,6 +94,44 @@ export function createGallery(get, actions, onNetwork) {
 	const resume = get('play');
 	resume.hidden = true;
 	const tiles = new Map();
+	const network = document.createElement('dialog');
+	network.id = 'call-peer-details';
+	network.innerHTML =
+		'<div class="call-dialog-title"><bdi></bdi><button type="button">×</button></div><p></p><label><span></span><input type="range" min="0" max="100" step="1"><output></output></label>';
+	get('panel').append(network);
+	const slider = network.querySelector('input');
+	const outputValue = network.querySelector('output');
+	const dismiss = network.querySelector('button');
+	dismiss.onclick = () => network.close();
+	let inspected;
+	function peerDetails(id, name, audio, details) {
+		if (inspected !== id) return;
+		const zh = getCurrentLanguage() === 'zh';
+		setText(network.querySelector('bdi'), name);
+		setText(network.querySelector('p'), details);
+		const caption = zh ? '本机播放音量' : 'Local playback volume';
+		network.setAttribute('aria-label', name + ' · ' + caption);
+		setText(network.querySelector('span'), caption);
+		label(dismiss, tr('close'));
+		slider.value = Math.round(audio.volume * 100);
+		setText(outputValue, slider.value + '%');
+		slider.oninput = () => {
+			audio.volume = Number(slider.value) / 100;
+			if (Math.abs(audio.volume * 100 - Number(slider.value)) > 0.5) {
+				slider.value = Math.round(audio.volume * 100);
+				onNetwork(
+					zh ? '当前设备请使用系统音量控制。' : 'Use the system volume controls on this device.'
+				);
+			}
+			setText(outputValue, slider.value + '%');
+		};
+	}
+	network.onclose = () => {
+		inspected = null;
+		slider.oninput = null;
+		network.querySelector('bdi').textContent = network.querySelector('p').textContent = '';
+		network.removeAttribute('aria-label');
+	};
 	const blocked = new Set();
 	const share = get('presentation');
 	const content = get('content');
@@ -93,6 +143,49 @@ export function createGallery(get, actions, onNetwork) {
 	let primary;
 	let lastSwitch = 0;
 	let presenter;
+	let activeState;
+	const sources = get('sources');
+	const ink = createInk(get, sharedVideo);
+	let drag;
+	sharedVideo.addEventListener('dblclick', () => get('fullscreen').click());
+	sharedVideo.onpointerdown = (e) => {
+		if (zoom === 1 || e.button !== 0 || e.pointerType === 'touch') return;
+		sharedVideo.setPointerCapture(e.pointerId);
+		drag = { x: e.clientX + content.scrollLeft, y: e.clientY + content.scrollTop };
+	};
+	sharedVideo.onpointermove = (e) => {
+		if (!drag || !sharedVideo.hasPointerCapture(e.pointerId)) return;
+		content.scrollLeft = drag.x - e.clientX;
+		content.scrollTop = drag.y - e.clientY;
+	};
+	sharedVideo.onlostpointercapture = () => {
+		drag = null;
+	};
+	function renderSources(sharing) {
+		sources.hidden = sharing.length < 2;
+		sources.setAttribute(
+			'aria-label',
+			getCurrentLanguage() === 'zh' ? '选择共享画面' : 'Select presentation'
+		);
+		while (sources.childElementCount > sharing.length) sources.lastElementChild.remove();
+		sharing.forEach((p, i) => {
+			let button = sources.children.item(i);
+			if (!button) {
+				button = document.createElement('button');
+				button.type = 'button';
+				sources.append(button);
+			}
+			setText(button, i + 1 + ' · ' + (p.local ? tr('me') : p.name));
+			button.setAttribute('aria-pressed', String(p.id === presenter));
+			button.onclick = () => {
+				if (presenter === p.id || !activeState) return;
+				activeState.collab?.selectScreen(p.id);
+				zoomTo(1);
+				presenter = p.id;
+				render(activeState, 'present');
+			};
+		});
+	}
 	let galleryCount;
 	let layout;
 	let observer;
@@ -103,6 +196,7 @@ export function createGallery(get, actions, onNetwork) {
 		get('zoom-out').disabled = zoom === 1;
 		get('fit').textContent = Math.round(zoom * 100) + '%';
 		sharedVideo.style.width = sharedVideo.style.height = zoom * 100 + '%';
+		sharedVideo.style.cursor = zoom > 1 ? 'grab' : 'zoom-in';
 		if (zoom === 1) content.scrollTop = content.scrollLeft = 0;
 	}
 	get('zoom-in').onclick = () => zoomTo(zoom + 0.5);
@@ -183,11 +277,15 @@ export function createGallery(get, actions, onNetwork) {
 
 	function render(state, requested) {
 		const participants = state.phase === 'active' ? state.participants : [];
-		const next = participants.find((p) => p.screen);
+		activeState = state;
+		const sharing = participants.filter((p) => p.screen);
+		const next = sharing.find((p) => p.id === presenter) || sharing[0];
 		const showScreen = next && requested === 'present';
 		if (next?.id !== presenter) zoomTo(1);
 		presenter = next?.id;
 		share.hidden = !showScreen;
+		renderSources(sharing);
+		ink.render(state, showScreen ? next : null);
 		attach(sharedVideo, showScreen ? next.screenStream?.getVideoTracks()[0] : undefined);
 		attach(sharedAudio, next && !next.local ? next.screenStream?.getAudioTracks()[0] : undefined);
 		setText(
@@ -238,6 +336,7 @@ export function createGallery(get, actions, onNetwork) {
 		setText(mini.querySelector('bdi'), title);
 		for (const [id, entry] of tiles) {
 			if (participants.some((p) => p.id === id)) continue;
+			if (inspected === id) network.close();
 			attach(entry.video);
 			attach(entry.audio);
 			entry.tile.remove();
@@ -278,6 +377,7 @@ export function createGallery(get, actions, onNetwork) {
 			pin.hidden = participants.length === 1 || showScreen;
 			pin.onclick = () => actions.pin(p.id === state.pinned ? null : p.id);
 			tile.dataset.local = String(p.local);
+			tile.dataset.peer = p.id;
 			tile.dataset.connected = String(p.connected);
 			tile.classList.toggle('is-video', Boolean(picture));
 			tile.classList.toggle('is-speaking', p.speaking && !p.muted);
@@ -302,7 +402,12 @@ export function createGallery(get, actions, onNetwork) {
 			if (details) {
 				quality.dataset.quality = p.quality.quality;
 				label(quality, details);
-				quality.onclick = () => onNetwork(name.textContent + ' · ' + details);
+				peerDetails(p.id, name.textContent, audio, details);
+				quality.onclick = () => {
+					inspected = p.id;
+					peerDetails(p.id, name.textContent, audio, details);
+					network.showModal();
+				};
 			}
 		}
 		if (galleryCount !== participants.length || previous !== layout) {

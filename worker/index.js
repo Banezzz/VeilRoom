@@ -1,4 +1,4 @@
-import { isMeter, createMeter, recordTraffic } from './traffic.js';
+import { isMeter, createMeter, recordTraffic, budgetSnapshot } from './traffic.js';
 import { Buffer } from 'node:buffer';
 import { handleCallRequest, meetingAccess } from './calls.js';
 import { MeetingDirectory } from '../shared/meeting.js';
@@ -109,7 +109,7 @@ const STATS_ASSET = /^\/assets\/(?:usage-[\w-]+\.(?:js|css)|modulepreload-polyfi
 
 async function statsResponse(request, env, url) {
 	let response;
-	if (url.pathname === '/stats/api/usage') {
+	if (['/stats/api/usage','/stats/api/policy'].includes(url.pathname)) {
 		response = await handleCallRequest(request, env, url);
 	} else if (
 		(request.method === 'GET' || request.method === 'HEAD') &&
@@ -190,7 +190,7 @@ export default {
 		// Serve static assets (supports hashed filenames and SPA fallback)
 		const assetResponse = await env.ASSETS.fetch(request);
 		const result = withSecurityHeaders(assetResponse);
-		if (url.pathname === '/effects/blur-engine.js') {
+		if (['/effects/blur-engine.js', '/effects/noise-engine.js'].includes(url.pathname)) {
 			// WebAssembly is only enabled in the local segmentation worker.
 			result.headers.set('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'");
 		}
@@ -204,7 +204,7 @@ export class ChatRoom {
 		this.env = env;
 		this.objectId = state?.id?.toString();
 		if (isMeter(state, env)) {
-			this.collect = createMeter();
+			this.collect = createMeter(env,state.storage);
 			return;
 		}
 		this.meetings = new MeetingDirectory({
@@ -450,6 +450,23 @@ export class ChatRoom {
 	}
 
 	// The bearer ticket locates a socket but cannot outlive its active seat.
+	enforceLimit(id,blocked) {
+		const channel=this.clients[id]?.channel;
+		if(channel)this.meetings.setDirectOnly(channel,blocked);
+	}
+
+	async checkLimit(channel) {
+		const room=this.meetings.rooms.get(channel);
+		if(!room || !this.meetings.backend.metered || room.checkedAt>Date.now()-20000)return;
+		room.checkedAt=Date.now();
+		let blocked=true;
+		try { blocked=(await budgetSnapshot(this.env)).blocked; } catch {
+			// A failed analytics request blocks issuance but cannot signal exhaustion.
+			return;
+		}
+		if(this.meetings.rooms.get(channel)===room)this.meetings.setDirectOnly(channel,blocked);
+	}
+
 	activePermit(ticket) {
 		const client = this.clients[ticket.memberId];
 		if (ticket.objectId !== this.objectId || ticket.expires <= Date.now() || client?.connection?.readyState !== 1)
@@ -458,7 +475,7 @@ export class ChatRoom {
 		const lease = seat?.member.lease;
 		if (!lease || lease.epoch !== ticket.epoch || lease.until !== ticket.expires ||
 			seat.meta.meetingId !== ticket.meetingId || seat.meta.mode !== ticket.mode ||
-			!seat.meta.authorized) return null;
+			(!seat.meta.authorized && this.env.CALL_HOST_ACCESS !== 'public')) return null;
 		return lease;
 	}
 
@@ -781,10 +798,14 @@ export class ChatRoom {
 			}
 
 			const action = decrypted.a;
-			if (action === 'j') {
+			if (action === 'redeem' && !client.channel) {
+				this.meetings.redeem(clientId, decrypted);
+			} else if (action === 'j') {
 				this.handleJoinChannel(clientId, decrypted);
 			} else if (action === 'meeting') {
-				if (decrypted.op === 'traffic') {
+				if (decrypted.op === 'budget') {
+					this.state.waitUntil(this.checkLimit(client.channel));
+				} else if (decrypted.op === 'traffic') {
 					const member = this.meetings.rooms.get(client.channel)?.members.get(clientId);
 					const task = recordTraffic(this.env, member, decrypted.bytes);
 					if (task) this.state.waitUntil(task.catch(() => {}));

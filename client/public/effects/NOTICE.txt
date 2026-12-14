@@ -4,3 +4,10 @@ https://github.com/google-ai-edge/mediapipe
 https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter_landscape/float16/1/selfie_segmenter_landscape.tflite
 Model SHA-256 490e9ea734313e0de10fa0cd9e3c6133e36ea4db2b7a49bde9ef019f72796b8e
 The bundled runtime files are copied from the version pinned in package-lock.json.
+
+RNNoise noise suppression
+https://github.com/xiph/rnnoise
+https://github.com/shiguredo/rnnoise-wasm
+@sapphi-red/web-noise-suppressor 0.4.2, dist/rnnoise.wasm
+SHA-256 8b60a2ab88fdae2d1a9f940249d0eb072f28ba8e796f7304347b4e07839c8853
+See RNNOISE-LICENSE.txt and LICENSE.txt for licenses.

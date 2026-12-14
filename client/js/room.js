@@ -1,3 +1,13 @@
+import {
+	trackMessage,
+	rememberExpiry,
+	forgetMessage,
+	clearRoomHistory,
+	clearOnMeetingLeave,
+	emergencyExit,
+	dismissChatNotifications
+} from './chat-expiry.js';
+export { clearRoomHistory, clearOnMeetingLeave, emergencyExit };
 // Room management logic for NodeCrypt web client
 // NodeCrypt 网页客户端的房间管理逻辑
 
@@ -43,7 +53,9 @@ let requestedServices = false;
 let callView;
 function renderCall() {
 	const call = roomsData[activeRoomIndex]?.call;
-	callView?.render(call?.state() ?? {
+	const state = call?.state();
+	if (state?.screen) dismissChatNotifications();
+	callView?.render(state ?? {
 		roomId: '', connected: false, phase: 'idle', available: callServices, participants: []
 	});
 }
@@ -52,7 +64,7 @@ export function setupRoomCalls() {
 	if (callView) return;
 	const active = () => roomsData[activeRoomIndex]?.call?.actions;
 	const methods = ['join', 'leave', 'camera', 'share', 'sharePause', 'mute', 'focus', 'control',
-		'hand', 'react', 'pin', 'quality', 'visible', 'device', 'blur', 'board', 'captions', 'respondMute'];
+		'invite', 'audioSettings', 'videoSettings', 'pip', 'hand', 'react', 'pin', 'quality', 'visible', 'device', 'blur', 'board', 'captions', 'respondMute'];
 	callView = createCallView(Object.fromEntries(methods.map((key) =>
 		[key, (...args) => active()?.[key](...args)]
 	)));
@@ -132,16 +144,17 @@ function appendRoomSystemMsg(rd, text) {
 // 如果消息数组超过限制则裁剪
 function trimMessages(messages) {
 	if (messages && messages.length > MAX_MESSAGES_PER_ROOM) {
-		messages.splice(0, messages.length - MAX_MESSAGES_PER_ROOM);
+		messages.splice(0, messages.length - MAX_MESSAGES_PER_ROOM).forEach(forgetMessage);
 	}
 }
 
 // Push a message and automatically trim to prevent memory growth
 // 推送消息并自动裁剪以防止内存增长
-export function pushMessage(rd, msg) {
-	if (!rd || !rd.messages) return;
+export function pushMessage(rd, msg, sentAt) {
+	if (!rd || !rd.messages || !trackMessage(rd, msg, sentAt)) return;
 	rd.messages.push(msg);
 	trimMessages(rd.messages);
+	return msg;
 }
 
 // Get a new room data object
@@ -219,11 +232,12 @@ export function renderRooms(activeId = 0) {
 
 // Join a room
 // 加入一个房间
-export function joinRoom(userName, roomName, password, modal = null, onResult, meetingPolicy) {
+export function joinRoom(userName, roomName, password, modal = null, onResult, meetingPolicy, invitation = null) {
 	const newRd = getNewRoomData();
 	newRd.roomName = roomName;
 	newRd.myUserName = userName;
 	newRd.password = password;
+	newRd.invitation = invitation;
 	newRd.call = createRoomCall(newRd, () => {
 		if (roomsData[activeRoomIndex] === newRd) renderCall();
 	}, callServices);
@@ -294,7 +308,10 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 		onClientLeft: (clientId) => handleClientLeft(getRoomIndex(), clientId),
 		onClientMessage: (msg) => handleClientMessage(getRoomIndex(), msg),
 		onCallSignal: (id, signal) => newRd.call.receive(id, signal),
-		onMeeting: (message) => newRd.call.update(message),
+		onMeeting: (message) => {
+			rememberExpiry(newRd, message.state?.policy);
+			newRd.call.update(message);
+		},
 		onClientDecryptFailed: () => {
 			appendRoomSystemMsg(
 				newRd,
@@ -444,38 +461,27 @@ export function handleClientMessage(idx, msg) {
 
 	// Handle file messages
 	if (msgType.startsWith('file_')) {
+		if (msgType.replace(/_private$/, '') !== msg.data?.type) return;
 		const isPrivate = msgType.includes('_private');
 		const isActiveRoom = activeRoomIndex === idx;
 
-		// Part 1: Update message history and send notifications (for 'file_start' type)
+		let record;
 		if (msgType === 'file_start' || msgType === 'file_start_private') {
-			let realUserName = msg.userName || msg.username || (msg.data && msg.data.userName);
-			if (!realUserName && msg.clientId && newRd.userMap[msg.clientId]) {
-				realUserName = newRd.userMap[msg.clientId].userName || newRd.userMap[msg.clientId].username || newRd.userMap[msg.clientId].name;
-			}
-			const historyMsgType = msgType === 'file_start_private' ? 'file_private' : 'file';
-
-			const fileId = msg.data && msg.data.fileId;
-			if (fileId) { // Only proceed if we have a fileId
-				const messageAlreadyInHistory = newRd.messages.some(
-					m => m.msgType === historyMsgType && m.text && m.text.fileId === fileId && m.userName === realUserName
-				);
-
-				if (!messageAlreadyInHistory) {
-					pushMessage(newRd, {
-						type: 'other',
-						text: msg.data, // This is the file metadata object
-						userName: realUserName,
-						avatar: realUserName,
-						msgType: historyMsgType,
-						timestamp: (msg.data && msg.data.timestamp) || Date.now()
-					});
-				}
-			}
-
-			const notificationMsgType = isPrivate ? 'private file' : 'file';
-			if (window.notifyMessage && msg.data && msg.data.fileName) {
-				window.notifyMessage(newRd.roomName, notificationMsgType, `${msg.data.fileName}`, realUserName);
+			const fileId = msg.data?.fileId;
+			if (!fileId || window.fileTransfers?.has(fileId)) return;
+			const user = newRd.userMap?.[msg.clientId];
+			const realUserName = msg.userName || msg.username || msg.data.userName || user?.username || user?.userName || user?.name;
+			record = pushMessage(newRd, {
+				type: 'other',
+				text: msg.data,
+				userName: realUserName,
+				avatar: realUserName,
+				msgType: isPrivate ? 'file_private' : 'file',
+				timestamp: Date.now()
+			}, msg.sentAt);
+			if (!record) return;
+			if (msg.data.fileName) {
+				window.notifyMessage?.(newRd.roomName, isPrivate ? 'private file' : 'file', msg.data.fileName, realUserName);
 			}
 		}
 
@@ -483,7 +489,7 @@ export function handleClientMessage(idx, msg) {
 		const fileMessageHandler = (typeof window !== 'undefined' && typeof window.handleFileMessage === 'function')
 			? window.handleFileMessage
 			: handleFileMessage;
-		fileMessageHandler(msg.data, isPrivate, newRd.roomId, isActiveRoom);
+		fileMessageHandler(msg.data, isPrivate, newRd.roomId, isActiveRoom, record);
 
 		// Part 3: Increment unread badge for inactive rooms on file_start
 		if (!isActiveRoom && (msgType === 'file_start' || msgType === 'file_start_private')) {
@@ -510,19 +516,20 @@ export function handleClientMessage(idx, msg) {
 	}
 
 	// Add message to messages array for chat history
-	pushMessage(roomsData[idx], {
+	const record = pushMessage(newRd, {
 		type: 'other',
 		text: msg.data,
 		userName: realUserName,
 		avatar: realUserName,
 		msgType: msgType,
 		timestamp: Date.now()
-	});
+	}, msg.sentAt);
+	if (!record) return;
 
 	// Only add message to chat display if it's for the active room
 	if (activeRoomIndex === idx) {
 		if (window.addOtherMsg) {
-			window.addOtherMsg(msg.data, realUserName, realUserName, false, msgType);
+			window.addOtherMsg(msg.data, realUserName, realUserName, false, msgType, record.timestamp, record);
 		}
 	} else {
 		roomsData[idx].unreadCount = (roomsData[idx].unreadCount || 0) + 1;
@@ -554,10 +561,9 @@ export function togglePrivateChat(targetId, targetName) {
 
 // Exit the current room
 // 退出当前房间
-export function exitRoom() {
+export function exitRoom(discardAll = false) {
 	if (activeRoomIndex >= 0 && roomsData[activeRoomIndex]) {
 		const rd = roomsData[activeRoomIndex];
-		const exitingRoomId = rd.roomId;
 		rd.call?.depart();
 
 		// 1. Disconnect chat instance
@@ -565,10 +571,12 @@ export function exitRoom() {
 		else if (rd.chat?.disconnect) rd.chat.disconnect();
 
 		// 2. Clean up file transfers for this room by stable roomId
-		cleanupRoomFileTransfers(exitingRoomId);
+		clearRoomHistory(rd);
 
 		// 3. Clean up all room data to avoid dangling references
 		rd.chat = null;
+		rd.call = null;
+		rd.password = rd.myUserName = rd.roomName = '';
 		if (rd.messages) {
 			rd.messages.length = 0;
 			rd.messages = null;
@@ -588,6 +596,10 @@ export function exitRoom() {
 
 		// 4. Remove room from array
 		roomsData.splice(activeRoomIndex, 1);
+		if (discardAll) {
+			activeRoomIndex = roomsData.length - 1;
+			return roomsData.length > 0;
+		}
 
 		// 5. Reset activeRoomIndex
 		if (roomsData.length > 0) {

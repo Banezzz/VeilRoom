@@ -116,6 +116,18 @@ const labels = new Map(
 		reactions: ['表情回应', 'Reactions'],
 		board: ['加密白板', 'Encrypted whiteboard'],
 		move: ['切换共享内容', 'Change source'],
+		privacyCenter: ['隐私与快捷键', 'Privacy & shortcuts'],
+		invitePeople: ['邀请成员', 'Invite people'],
+		expiry: ['消息保留', 'Message lifetime'],
+		expiryHint: [
+			'仅影响新消息。阅后从本机看到时起算，无法收回已保存的副本。',
+			'Only new messages. Read timers start locally and cannot recall saved copies.',
+		],
+		directOnly: [
+			'托管通话已暂停。仅可免费直连，房友可能看到你的公网 IP。',
+			'Managed calls paused. Only direct calls are available. Other participants may see your public IP.',
+		],
+		multiShare: ['允许两人同时共享', 'Two presenters'],
 		shareOptions: ['共享选项', 'Presentation settings'],
 		tabAudio: ['同时共享音频（若浏览器支持）', 'Include audio if your browser supports it'],
 		preset: ['共享内容', 'Content type'],
@@ -125,9 +137,10 @@ const labels = new Map(
 		pause: ['暂停共享', 'Pause sharing'],
 		resume: ['继续共享', 'Resume sharing'],
 		paused: ['共享已暂停', 'Sharing paused'],
+		mask: ['选择来源后遮挡敏感区域', 'Redact sensitive areas before sharing'],
 		shareHint: [
-			'优先选择标签页或单个窗口，避免共享会议本身和私人通知。',
-			'Choose a tab or window to avoid sharing this meeting and private notifications.',
+			'建议只分享单个窗口。应用会隐藏新消息通知，请另行关闭系统通知。遮罩固定在画面位置，不会跟随滚动内容。',
+			'Prefer a single tab. Chat alerts are hidden. Silence system notifications separately. Redactions stay fixed when content scrolls.',
 		],
 		shareSource: ['选择要共享的内容', 'Choose what to share'],
 		shareLocked: [

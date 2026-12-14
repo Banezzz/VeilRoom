@@ -170,6 +170,7 @@ export async function verifyCalls(pages, timeout, screenshot) {
 		`[...document.querySelectorAll('${remote} video')].some(el => el.videoWidth === 320 && el.currentTime > 0)`
 	);
 	await click(alice, 'share');
+	await click(alice,'share-source');
 	const shared = `!document.querySelector('.call-presentation').hidden &&
 		document.querySelector('.call-presentation video').videoWidth === 640 &&
 		document.querySelector('.call-presentation video').currentTime > 0`;

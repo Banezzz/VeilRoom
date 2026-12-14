@@ -1,5 +1,5 @@
-import { liveTraffic } from './traffic.js';
-import { monitoringEnabled, usageReport } from './usage.js';
+import { liveTraffic, budgetSnapshot } from './traffic.js';
+import { monitoringEnabled } from './usage.js';
 import { Buffer } from 'node:buffer';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
@@ -36,7 +36,8 @@ function authorized(request, code) {
 
 function features(env) {
 	const enabled =
-		validCode(env, env.CALL_ACCESS_CODE) && env.CALL_ACCESS_CODE !== env.CALL_USAGE_CODE;
+		env.CALL_HOST_ACCESS === 'public' ||
+		(validCode(env, env.CALL_ACCESS_CODE) && env.CALL_ACCESS_CODE !== env.CALL_USAGE_CODE);
 	return {
 		relay: enabled && isId(env.TURN_KEY_ID) && isSecret(env.TURN_KEY_API_TOKEN),
 		sfu: enabled && isId(env.SFU_APP_ID) && isSecret(env.SFU_APP_SECRET),
@@ -76,13 +77,17 @@ function signature(env, mode, data) {
 	const key = sfu ? env.SFU_APP_SECRET : env.TURN_KEY_API_TOKEN;
 	const resource = sfu ? env.SFU_APP_ID : env.TURN_KEY_ID;
 	return createHmac('sha256', key)
-		.update('nodecrypt:room-ticket:v1:' + resource + ':' + env.CALL_ACCESS_CODE + ':' + data)
+		.update(
+			'nodecrypt:room-ticket:v1:' + resource + ':' + (env.CALL_ACCESS_CODE || '') + ':' + data
+		)
 		.digest();
 }
 
 export function meetingAccess(env, objectId) {
 	const offered = features(env);
 	return {
+		publicHosts: env.CALL_HOST_ACCESS === 'public',
+		metered: monitoringEnabled(env) && (offered.sfu || offered.relay),
 		available(connection) {
 			return (
 				!!objectId && (connection === 'sfu' ? offered.sfu : connection === 'relay' && offered.relay)
@@ -91,6 +96,7 @@ export function meetingAccess(env, objectId) {
 		authorize(code) {
 			return (
 				(offered.sfu || offered.relay) &&
+				validCode(env, env.CALL_ACCESS_CODE) &&
 				typeof code === 'string' &&
 				code.length <= 128 &&
 				timingSafeEqual(digest(code), digest(env.CALL_ACCESS_CODE))
@@ -295,15 +301,27 @@ function configuredMonitor(env) {
 	return validCode(env, env.CALL_USAGE_CODE) && env.CALL_USAGE_CODE !== env.CALL_ACCESS_CODE;
 }
 
-async function handleUsage(request, env) {
+async function handleUsage(request, env, editing = false) {
 	if (request.method !== 'POST') return fail(405);
 	const code = env.CALL_USAGE_CODE;
 	if (!configuredMonitor(env)) return fail(404);
 	if (!authorized(request, code)) return fail(401);
-	if (!fields(await readBody(request, 0))) return fail(400);
+	const body = await readBody(request, editing ? 96 : 0);
+	if (
+		editing
+			? !fields(body, 'stopGB') ||
+				!Number.isInteger(body.stopGB) ||
+				body.stopGB < 0 ||
+				body.stopGB > Number(env.CALL_STOP_GB ?? 950)
+			: !fields(body)
+	)
+		return fail(400);
 	try {
 		if (!(await withinLimit(env, 'report'))) return fail(429);
-		const [usage, traffic] = await Promise.all([usageReport(env), liveTraffic(env)]);
+		const [usage, traffic] = await Promise.all([
+			budgetSnapshot(env, editing ? body.stopGB : undefined),
+			liveTraffic(env),
+		]);
 		return json({ ...usage, traffic });
 	} catch {
 		return fail(503);
@@ -316,8 +334,8 @@ export async function handleCallRequest(request, env, url, room) {
 	if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
 		return fail(403);
 	if (url.search || request.headers.has('Upgrade')) return fail(400);
-	if (url.pathname === '/stats/api/usage') {
-		return handleUsage(request, env);
+	if (['/stats/api/usage', '/stats/api/policy'].includes(url.pathname)) {
+		return handleUsage(request, env, url.pathname.endsWith('/policy'));
 	}
 	const available = features(env);
 	if (url.pathname === '/api/calls') {
@@ -357,11 +375,15 @@ export async function handleCallRequest(request, env, url, room) {
 		if (!validBody(action, body)) return fail(400);
 		if (!(await withinLimit(env, sessionId ? 'control' : action))) return fail(429);
 		// Enforce the shared budget only at issuance. Existing sessions can always close.
-		if (!sessionId && monitoringEnabled(env)) {
+		if (
+			monitoringEnabled(env) &&
+			(action === 'turn' || action === 'session' || action === 'tracks/new')
+		) {
 			try {
 				if (Number(env.CALL_STOP_GB) === 0) return json({ error: 'call_budget_reached' }, 429);
 				if (!configuredMonitor(env)) return json({ error: 'call_usage_unavailable' }, 503);
-				const usage = await usageReport(env);
+				const usage = await budgetSnapshot(env);
+				if (usage.blocked) room.enforceLimit(ticket.memberId, true);
 				if (usage.blocked || (usage.videoBlocked && !ticket.mode.startsWith('voice-')))
 					return json({ error: 'call_budget_reached' }, 429);
 			} catch {

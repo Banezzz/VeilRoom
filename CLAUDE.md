@@ -36,11 +36,16 @@ CLIENT (client/js/)
   ├── NodeCrypt.js      # Core protocol & WebSocket engine (imports ./crypto.pq.js and ../../shared/relay-crypto.js; routes ?r=<32-hex>)
   ├── main.js           # App bootstrap, module orchestration
   ├── ui.js             # UI rendering, forms, Safety Number & Security Architecture modals
-  ├── chat.js           # Message handling & display
+  ├── chat.js           # Message handling and display
+  ├── chat-expiry.js    # In-memory retention and emergency cleanup
+  ├── invitations.js    # Fragment sealing, split-key redemption and local QR generation
+  ├── privacy-center.js # Capture state, transport privacy and local shortcut preferences
   ├── room.js           # Membership, /api/calls discovery and active room transitions
   ├── room-call.js      # Call membership, signaling, consent, devices and teardown
   ├── call-view.js      # Policy, preflight, meeting layouts and controls
   ├── meeting-view-*.js # Device checks, gallery, members, templates and labels
+  ├── local-audio.js + local-effects.js # On-device processing and lifecycle
+  ├── meeting-tools*.js # Live marks, presentation selection, masked polls and PiP
   ├── call-network.js   # Track roles, per-source stats and bitrate adaptation
   ├── call-meter.js     # Local speaking indicators
   ├── call-media.js     # Capabilities, codec selection and fresh track keys
@@ -52,7 +57,8 @@ CLIENT (client/js/)
 SERVER (two deployment options)
   ├── worker/index.js   # Cloudflare Workers + per-room sharded ChatRoom Durable Object (WebSocket Hibernation + auto-ping)
   ├── worker/calls.js   # Optional managed call APIs and short-lived access controls
-  ├── worker/usage.js   # Shared Realtime egress and admission thresholds
+  ├── worker/usage.js   # Shared Realtime egress and deployment ceilings
+  ├── worker/traffic.js # Volatile media buckets and the numeric operator threshold
   └── server/server.js  # Node.js 22 ESM WebSocket server (ws@^8, imports ../shared/relay-crypto-core.js)
 ```
 
@@ -73,22 +79,25 @@ NodeCrypt strictly separates peer-to-peer content encryption from relay signalin
 ### Room calls
 
 - **Room authority.** `shared/meeting.js` serializes meeting commands in both the Worker and standalone server. The first meeting-capable socket to enter an empty room becomes host. Bind every actor to their authenticated socket. Send the host-only resume proof over encrypted signaling. Retain only its digest in the room. Rotate the proof on recovery or transfer. Preserve the 20-second grace window without persistent timers. Destroy state when the last meeting-capable member leaves.
-- **Policy and admission.** Only the host can configure an idle room or start a meeting. Guests follow the authoritative meeting ID, revision, type and connection. The host client admits peers after the PQ handshake, automatically or by explicit approval. Reject stale requests, conflicting starts, excess seats and simultaneous presenters. Removing a caller must preserve chat. Hosts can request mute but cannot turn on another caller’s devices.
-- **Transport choice.** For automatic mode, count the host and secured peers at startup. With both services available, prefer SFU at five voice participants or three video participants, TURN below those thresholds. Prefer the sole configured service if only one is available. With neither service, direct requires fresh IP disclosure consent. Managed failures never switch to direct. Limits are 12 voice or 4 video for direct/TURN, and 16 for SFU. Audio-only sessions exclude video and presentation tracks.
-- **Media.** Keep the four roles `mic`, `camera`, `screen` and `system` independent. Install an authenticated transform for every active role. Respect listen-only, preview cancellation and one presenter. Quality adaptation uses loss, jitter, RTT, bitrate and frame data. Try ICE restart or SFU recovery within the selected transport. Stop devices on hangup, room switch, offline, page exit and signaling loss. Discard late grants.
-- **Interaction.** Keep chat, file uploads, private recipients and Safety Number verification usable in meeting and compact layouts. Scope raised hands, reactions, live board strokes and caption delivery to active participants. Never replay old board events. Run optional blur on device with self-hosted MediaPipe resources. Use speech recognition only with explicit consent, `processLocally` and a ready language pack. Do not fall back to cloud recognition.
+- **Policy and admission.** Only the host can configure an idle room. Any admitted member can start a permitted meeting. Restricted managed services also require the host to authorize the room first. Bind participants to the same server-confirmed ID, revision, type and transport. Preserve chat when a caller is denied or removed. Locking prevents new guest admission. Only the host requests participant mutes, transfers authority and ends a meeting for everyone.
+- **Transport choice.** Count the initiator and secured peers for automatic mode. Prefer SFU from five voice or three video participants, TURN below those boundaries or the sole configured service. Direct P2P requires explicit IP consent every time. End an over-budget managed session before offering a fresh direct join. Never silently switch to P2P. Limits including the initiator are 12 voice or 4 video on direct/TURN and 16 on SFU.
+- **Media.** Keep the four roles `mic`, `camera`, `screen` and `system` distinct. Install authenticated transforms before sending. Voice-only meetings exclude camera and presentations. Confirm every new or replacement share, request system audio only by opt-in and apply any mask locally before publication. The presenter limit is one by default, two with `multiShare`. Negotiate quality within the selected transport, prioritize speech and stop capture on teardown, loss of signaling, room change or offline.
+- **Local processing.** Previews and tests must not publish. Muted detection is opt-in and disables the outgoing track even while the private signal is measured. Keep RNNoise, segmentation, image decoding and framing local. Fail closed if an effect stops. Enable captions only with `processLocally` and a ready speech pack. Never route transcripts to a cloud recognizer.
+- **Collaboration.** Scope whiteboard, live captions, ink and laser messages to current participants via encrypted peer envelopes. Do not replay them through chat. Scope annotations to the active presentation. Polls use a fixed roster of 3–16 participants including the host and 2–6 options. Cancel on roster or host changes, or after three minutes. Avoid claiming protection against collusion.
+- **Invitations.** Emit `#invite=` with a locally generated QR. For host links, derive the key from fragment material and a relay-held share. Keep one grant per room for 600 or 3,600 seconds. Redeem only after explicit submission. Replacing or revoking a grant cannot revoke a disclosed password. Guest links carry only the room name. Keep legacy links readable.
 
 ### Key Design Principles
 
-- Separate encrypted room traffic from the managed media API. The host authorizes its room through encrypted signaling. HTTP endpoints require short-lived, per-member tickets scoped to the meeting, transport and current seat. Hide site credentials from ordinary participants.
-- Persist no messages, media, media keys or caller-entered codes. Hibernation attachments retain bounded relay and meeting state per socket. Durable Object identity keys, rotation state and service configuration have separate lifetimes.
+- Keep the room password local. Configure public or restricted hosting independently of authentication to `/stats`. Require scoped, revocable HTTP media credentials linked to an active seat.
+- Do not persist messages, media, track keys, drawings, captions, individual poll data or caller-entered codes. Hibernation attachments contain bounded signaling and meeting state, including temporary invitation material. Distinguish this from the relay identity key, rotation state, numeric budget setting, operator-managed secrets and local UI preferences.
+- Snapshot message expiry on insertion. Use a visible foreground bubble to begin a read timer and prevent read receipts. Sweep overdue messages on resume. Release attachment buffers and previews when a message expires. Emergency exit must also close all rooms and clear drafts.
 - Ephemeral forward secrecy via fresh per-session hybrid keys and zero message history
 - Room-based cryptographic isolation via PBKDF2-SHA256 + HKDF-SHA256 key binding
 - Out-of-band MITM verification via peer Safety Numbers (`X25519 + ML-KEM-768 · AES-256-GCM`)
 
 ## Build Configuration
 
-- **Vite** builds client from `client/` (importing `../shared/relay-crypto.js`) to `dist/`
+- **Vite** builds `client/` and the required shared browser code into `dist/`. Self-host MediaPipe and RNNoise runtime assets under `/effects/`. The manifest enables installation on compatible browsers without an offline content cache. Keep the standalone build free of the operator page.
 - **wrangler.toml** configures Cloudflare Workers with Durable Objects binding
 - **Dockerfile** uses `node:22-alpine` builders + `alpine:3.21` runtime, copies `shared/` into both build stages and `/app/shared/`, includes `/app/server/package.json` (`"type": "module"`), and symlinks `/app/node_modules -> /app/server/node_modules`
 - Manual chunk splitting: `crypto-libs` (`@noble/*` only)
@@ -104,14 +113,14 @@ NodeCrypt strictly separates peer-to-peer content encryption from relay signalin
 
 ### Managed media setup
 
-Direct calls work with the Worker or standalone relay. On Workers, enable only the desired services with `CALL_ACCESS_CODE` plus `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` for TURN or `SFU_APP_ID` and `SFU_APP_SECRET` for SFU. Keep service secrets server-side. `GET /api/calls` advertises local configuration. Test actual media separately. Managed tickets last up to 55 minutes. Check live membership on every media API request and verify SFU session ownership and subscription scope. Revoking a ticket does not recall a TURN credential already issued by the provider. Account-wide Realtime egress is shared between TURN and SFU. See [configuration](README_EN.md#optional-cloudflare-realtime-setup) and [cost and usage](README_EN.md#cost-and-usage).
+Direct calls work on Worker and standalone relays. TURN and SFU require Worker-side `TURN_KEY_ID` + `TURN_KEY_API_TOKEN` or `SFU_APP_ID` + `SFU_APP_SECRET`. Hosting is restricted by default and requires `CALL_ACCESS_CODE` for managed calls. Setting `CALL_HOST_ACCESS=public` grants site-wide host access without that code. Keep all service credentials server-side. `GET /api/calls` advertises configuration. Test actual media separately. Managed admissions last up to 55 minutes. Validate active membership, SFU session ownership and subscription scope on every media API request. TURN credentials may outlive a revoked ticket until provider expiry. See [configuration](README_EN.md#optional-cloudflare-realtime-setup) and [cost and usage](README_EN.md#cost-and-usage).
 
 ### Operator usage dashboard
 
-Serve the unlinked operator page on the main site at `/stats`. Authenticate same-origin `POST /stats/api/usage` with the distinct `CALL_USAGE_CODE` bearer code. Keep it in page memory. The legacy `CALL_STATS_HOST` is optional and the old host returns 410. Scope `CALL_ANALYTICS_TOKEN` to Account Analytics Read on `CALL_ACCOUNT_ID` and keep it server-side.
+Serve the unlinked operator page at `/stats`. Use the distinct `CALL_USAGE_CODE` as an in-memory bearer credential for same-origin `POST /stats/api/usage` (empty body) and `POST /stats/api/policy` (JSON with only integer `stopGB` from 0 to the deployment ceiling). Never authorize either endpoint with a call ticket. Keep `CALL_ACCOUNT_ID` and `CALL_ANALYTICS_TOKEN` server-side. Scope tokens to Account Analytics Read. The legacy `CALL_STATS_HOST` returns 410.
 
 - Use shared TURN + SFU egress from the UTC `CALL_CYCLE_DAY` (1–31, default 1, clamped to month end). Cache at most 30 seconds per isolate. The dashboard refresh interval is 60 seconds. Browser alerts for 80% of the guard, projected overrun or daily anomalies require an open dashboard and notification permission.
-- Check new managed issuance against `CALL_STOP_GB` (0–1,000, default 900). Zero pauses issuance. `CALL_VIDEO_STOP_GB` defaults to that threshold and cannot exceed it. A lower video threshold preserves voice headroom. Fail closed on unavailable or incomplete monitoring. Preserve established connections, text and explicit direct calls. Never promise a hard billing cap.
+- `CALL_STOP_GB` sets the deployment ceiling (0–1,000 GB, default 950). The operator can lower it with a preset or custom integer. Persist only that numeric site-wide setting for cost control. `CALL_VIDEO_STOP_GB` can reduce new video issuance further. Check new managed requests against account totals. On failed analytics, block new issuance without inferring exhaustion. Metered rooms poll approximately every 60 seconds. On confirmed total exhaustion, end managed meetings and preserve chat. Require renewed consent for direct calls. Provider latency, outstanding credentials and other applications preclude a hard zero-cost guarantee.
 - `CALL_DEFAULT_QUALITY` accepts `auto`, `low`, `standard` and `high`. Keep recent anonymous RTP payload samples for audio, camera and sharing in memory only, for five minutes. They may disappear on eviction. Never use those samples to authorize spending. Use account totals from Cloudflare GraphQL, subject to reporting delays, sampling and other applications’ activity.
 
 ## Verification & Contract Gates
@@ -151,9 +160,11 @@ For full real-browser verification procedures and user-POV journeys (including `
 | Durable Object WebSocket Hibernation (`ChatRoom` defines `webSocketMessage`, `webSocketClose`, `webSocketError`; worker calls `acceptWebSocket` and `serializeAttachment`) and per-room sharding via `?r=<32-hex>` | `npm run verify:contract` — Gate E (`scripts/check-worker-contract.mjs`), `tests/unit/worker.test.js` |
 | Durable Object cold-start serialized via `blockConcurrencyWhile`, WebSocket `Origin` checked, malformed handshakes/oversized frames rejected without logging secrets | `npm test` (`tests/unit/worker.test.js`) |
 | End-to-end room join, PQ Safety Number parity (`checks.pqSafetyNumberParity`), encrypted messaging, small + multi-volume (350 KB random) file relay & SHA-256 download integrity with 0 app CSP/runtime errors (optional `--ignore-cf-jsd` for live CF Edge root-document inline script audit) | `npm run verify:e2e` (`.agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs`) |
-| Host recovery, concurrent starts, capacity, presenter exclusivity and short-ticket revocation | `tests/unit/meeting.test.js`, `tests/unit/worker.test.js`, `tests/unit/call-api.test.js` |
+| Host recovery, concurrent starts, admitted initiation, capacity, one or two presenters and ticket revocation | `tests/unit/meeting.test.js`, `tests/unit/worker.test.js`, `tests/unit/call-api.test.js` |
 | Call consent, device cancellation, independent tracks, ICE restart and subscription recovery | `tests/unit/room-call.test.js`, `tests/unit/call-network.test.js`, optional `tests/unit/call-mesh-browser.js` and `tests/unit/call-sfu-browser.js` |
-| Operator authentication, UTC cycle and issuance guards | `tests/unit/usage.test.js`, `tests/unit/call-api.test.js` |
+| Operator authentication, UTC cycle, budget policy and issuance guards | `tests/unit/usage.test.js`, `tests/unit/call-api.test.js` |
+| Message cleanup, masked votes and presentation tools | `tests/unit/chat-expiry.test.js`, `tests/unit/meeting-tools.test.js` |
+| Local effects and microphone consent | `tests/unit/local-audio.test.js`, `tests/unit/local-privacy.test.js`, optional `tests/unit/local-effects-browser.js` |
 | Frame authenticity, replay rejection, wrong-key rejection and participant key rotation | `tests/unit/call-sfu-frames.test.js`, `npm run verify:e2e -- --calls`, optional local `tests/unit/call-sfu-browser.js` |
 | Ten-person encrypted audio-only meeting | `npm run verify:e2e -- --voice` |
 | Automated PR / `main` verification pipeline (contract gates, lint, unit tests, Vite build, standalone server syntax check) | `.github/workflows/ci.yml` |
@@ -164,7 +175,7 @@ For full real-browser verification procedures and user-POV journeys (including `
 - Both peer-to-peer E2EE (`client/js/crypto.pq.js`) and relay signaling (`shared/relay-crypto.js`) use audited `@noble/*` pure-JS packages (`@noble/post-quantum`, `@noble/curves`, `@noble/ciphers`, `@noble/hashes`); `elliptic`, `js-chacha20`, `aes-js`, and `js-sha256` are banned
 - HTML sanitization via DOMPurify
 - User-facing terminology is unified on **"Room / 房间"** (`Enter a Room` / `进入新的房间`, `Room Name` / `房间名称`, `Room Password` / `房间密码`, `Generate Random Room` / `随机生成安全房间`, generated prefix `room-xxxxxx`), while the brand name `NodeCrypt` and existing i18n keys (`ui.enter_node`, `ui.node_name`, etc.) remain stable for compatibility
-- Login & join-room modal password visibility toggles (`#togglePasswordBtn` / `#togglePasswordBtn-modal`, `.password-toggle-btn`) must be placed strictly **after** `<label class="floating-label">` to preserve `input + .floating-label` CSS animations; `#randomNodeBtn` auto-reveals generated passwords (`type="text"`), while share-link `readOnly` locked passwords stay masked (`type="password"`) with `.password-toggle-btn` hidden
+- Login and join-room password visibility buttons must follow `<label class="floating-label">` to preserve `input + .floating-label`. `#randomNodeBtn` reveals generated passwords. Keep legacy locked fields masked with the toggle hidden. New invitations use a separate redemption dialog. Never log, persist or screenshot real invitation fragments or QR codes.
 - `server/server.js` uses ESM (`"type": "module"`), `ws@^8`, and `../shared/relay-crypto-core.js` (resolving `@noble/*` directly from `server/node_modules`), emitting `clientId` on `server-hello` and `s: member` on member lists (`a: 'l'`) for full PQ v3 / v2 parity with `worker/index.js`
 - Global config available at `window.config = { wsAddress, debug }`
 - Unit tests use Vitest (`tests/unit/*.test.js`); real-browser E2E checks live in `.agents/skills/verify-nodecrypt/`

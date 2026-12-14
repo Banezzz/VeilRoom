@@ -264,7 +264,9 @@ const processEncryptedMessage = (clientId, message) => {
 		}
 
 		const action = decrypted.a;
-		if (action === 'j') {
+		if (action === 'redeem' && !client.channel) {
+			meetings.redeem(clientId, decrypted);
+		} else if (action === 'j') {
 			handleJoinChannel(clientId, decrypted);
 		} else if (action === 'meeting') {
 			meetings.command(client.channel, clientId, decrypted);

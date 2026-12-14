@@ -13,10 +13,10 @@ const env = {
 	SFU_APP_SECRET: 'X'.repeat(32),
 };
 const objectId = '0'.repeat(64);
-function fixture() {
+function fixture(config = env) {
 	const out = new Map();
 	const directory = new MeetingDirectory({
-		...meetingAccess(env, objectId),
+		...meetingAccess(config, objectId),
 		send: (id, frame) => out.set(id, JSON.parse(JSON.stringify(frame))),
 	});
 	const connect = (id, fields = {}) => {
@@ -51,7 +51,7 @@ describe('one authoritative meeting per encrypted channel', () => {
 			'owner'
 		);
 		expect(cmd(alice, 'admit', { target: bob }).ok).toBe(true);
-		expect(cmd(bob, 'join', { ...forged, mode: 'sfu' }).error).toBe('not_started');
+		expect(cmd(bob, 'join', { ...forged, mode: 'sfu' }).error).toBe('policy');
 		expect(cmd(alice, 'join', { mode: 'voice-direct' }).error).toBe('policy');
 		expect(cmd(alice, 'join', { mode: 'sfu' }).error).toBe('policy');
 		const { meetingId } = cmd(alice, 'join', { mode: 'direct' }).state;
@@ -186,4 +186,89 @@ describe('one authoritative meeting per encrypted channel', () => {
 		expect(fresh.authorized).toBe(false);
 		expect(fresh.meetingId).toBeNull();
 	});
+});
+
+it('admits public hosts without receiving any room password or second site code', () => {
+	const config = { ...env, CALL_HOST_ACCESS: 'public', CALL_ACCESS_CODE: undefined };
+	const { connect, cmd, directory } = fixture(config);
+	expect(connect(alice).state.authorized).toBe(true);
+	connect(bob);
+	expect(cmd(bob, 'join', { mode: 'sfu' }).error).toBe('approval');
+	cmd(alice, 'admit', { target: bob });
+	expect(cmd(bob, 'configure', { policy: { voiceOnly: true } }).error).toBe('owner');
+	const { token, state } = cmd(alice, 'join', { mode: 'sfu' });
+	expect(readMeetingTicket(config, 'Bearer ' + token).memberId).toBe(alice);
+	const guest = cmd(bob, 'join', { meetingId: state.meetingId });
+	expect(readMeetingTicket(config, 'Bearer ' + guest.token).memberId).toBe(bob);
+	expect(directory.attachment('channel', alice).meta.authorized).toBe(false);
+	const restricted = fixture();
+	restricted.connect(alice);
+	expect(restricted.cmd(alice, 'join', { mode: 'sfu' }).error).toBe('access_code');
+});
+
+it('redeems an expiring invite at most once and hides its secret from other members', () => {
+	vi.useFakeTimers();
+	const { connect, cmd, directory, out } = fixture();
+	connect(alice);
+	connect(bob);
+	expect(cmd(bob, 'invite', { ttl: 600, once: false }).ok).toBe(false);
+	const issue = (once) => cmd(alice, 'invite', { ttl: 600, once }).grant;
+	const redeem = (inv) => {
+		directory.redeem(carol, { channel: 'channel', code: inv.i });
+		return out.get(carol).share;
+	};
+	const single = issue(true);
+	expect(JSON.stringify(out.get(bob))).not.toContain(single.k);
+	expect(redeem(single)).toBe(single.k);
+	expect(redeem(single)).toBeNull();
+	const first = issue(false),
+		second = issue(false);
+	expect(redeem(first)).toBeNull();
+	expect(redeem(second)).toBe(second.k);
+	cmd(alice, 'revoke');
+	expect(redeem(second)).toBeNull();
+	const last = issue(false);
+	vi.advanceTimersByTime(600001);
+	expect(redeem(last)).toBeNull();
+});
+
+it('allows two independent presentations only by host policy and removes a departed sharer', () => {
+	const { connect, cmd } = fixture();
+	connect(alice, { policy: { multiShare: true, expiry: 'read60' } });
+	const { meetingId } = cmd(alice, 'join', { mode: 'direct' }).state;
+	for (const id of [bob, carol]) {
+		connect(id);
+		cmd(alice, 'admit', { target: id });
+		cmd(id, 'join', { meetingId });
+	}
+	expect(cmd(bob, 'share').state.presenters).toEqual([bob]);
+	expect(cmd(carol, 'share').state.presenters).toEqual([bob, carol]);
+	expect(cmd(alice, 'share').error).toBe('presenter');
+	expect(cmd(bob, 'leave').state.presenters).toEqual([carol]);
+	expect(cmd(alice, 'share').state.presenters).toEqual([carol, alice]);
+	expect(cmd(alice, 'unshare').state.presenters).toEqual([carol]);
+});
+
+it('lets an admitted guest start exactly one meeting and retires managed seats on a budget stop', () => {
+	const { connect, cmd, directory } = fixture({ ...env, CALL_HOST_ACCESS: 'public' });
+	connect(alice, { policy: { connection: 'sfu' } });
+	connect(bob);
+	expect(cmd(bob, 'join', { mode: 'sfu' }).error).toBe('approval');
+	cmd(alice, 'admit', { target: bob });
+	const start = cmd(bob, 'join', { mode: 'sfu' });
+	expect(start.ok).toBe(true);
+	expect(cmd(alice, 'join', { mode: 'direct' }).error).toBe('stale');
+	expect(cmd(alice, 'join', { mode: 'sfu', meetingId: start.state.meetingId }).ok).toBe(true);
+	directory.setDirectOnly('channel', true);
+	const after = cmd(bob, 'sync').state;
+	expect(after).toMatchObject({
+		meetingId: null,
+		directOnly: true,
+		owner: alice,
+		participants: [],
+	});
+	expect(cmd(bob, 'join', { mode: 'sfu' }).ok).toBe(false);
+	expect(cmd(bob, 'join', { mode: 'direct' }).ok).toBe(true);
+	directory.setDirectOnly('channel', false);
+	expect(cmd(bob, 'sync').state.mode).toBe('direct');
 });

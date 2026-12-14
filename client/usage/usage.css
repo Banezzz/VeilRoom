@@ -191,3 +191,60 @@ footer div { color: var(--ink); font-weight: 500; }
 #alert-summary { color: var(--accent, #d86522); font-weight: 600; }
 #alert-summary:empty { display:none }
 .actions {flex-wrap:wrap}
+
+.plan, .capacity {margin-top:16px}
+#policy-limit {color:var(--safe);font-size:15px}
+.fields {display:grid; grid-template-columns:1fr 1.4fr 1fr 1fr; gap:14px; align-items:end; margin:16px 0}
+.fields label {display:grid; min-width:0; gap:6px; color:var(--sub); font-size:13px; }
+#dashboard :is(select,.fields input) {padding:9px 10px; min-width:0; max-width:100%; border-radius:8px; color:var(--ink);background:var(--bg);border:1px solid var(--line);font:inherit;font-size:15px; min-height:42px}
+#dashboard .fields input:invalid {border-color:var(--error)}
+#policy-form {grid-template-columns:1.3fr 1fr minmax(120px,.65fr);}
+#policy-form .primary, #policy-dialog .primary{margin-top:0;min-height:42px}
+#policy-apply:disabled {cursor:not-allowed}
+#policy-feedback {color:var(--safe); font-weight:600}
+#policy-feedback:not(:empty){margin-bottom:10px;}
+#policy-dialog{width:min(440px,90vw);color:var(--ink);background:var(--panel);padding:22px;border-radius:18px;border:1px solid var(--line)}
+#policy-dialog::backdrop{background:#0d1016a8}
+#policy-change {font-weight:650;color:var(--ink);font-size:19px;margin-block:16px 8px}
+#policy-dialog .actions {margin-top:20px;justify-content:flex-end}
+#policy-dialog .primary {width:auto}
+.segments {display:flex;gap:4px;padding:3px;background:var(--bg);border-radius:10px;}
+.segments button {background:transparent;border-color:transparent;padding:6px 13px; min-height:32px}
+.segments [aria-pressed=true]{color:var(--accent);background:var(--panel);box-shadow:0 1px 4px #0001;border-color:var(--line)}
+#capacity-budget {font-weight:600;color:var(--ink)}
+#calculator details {margin-bottom:12px}
+#dashboard details {margin-top:15px}
+#dashboard summary {cursor:pointer; color:var(--accent); font-weight:550;}
+#calc-reset {margin-top:10px}
+#calc-summary {background:var(--bg);padding:18px;border-radius:13px}
+#calc-summary .metrics{border:0;padding:0;margin:0}
+#calc-summary dd {font-size:clamp(18px,2vw,23px)}
+#calc-usage {margin-top:15px}
+#calc-warning:not(:empty),#calc-invalid:not(:empty){color:var(--error);font-weight:600}
+.compare {margin-top:22px}
+.compare label {display:flex;align-items:center;gap:8px}
+.compare h3 {margin:0;font-size:16px}
+#dashboard #calc-view {font-size:13px;padding-block:4px; min-height:34px}
+.scroll {max-width:100%;overflow-x:auto}
+#capacity-table {min-width:760px}
+#capacity-table :is(th,td){padding:10px 8px;vertical-align:bottom;}
+#capacity-table tbody tr:last-child>*{font-weight:normal}
+#capacity-table tbody tr:hover {background:var(--bg)}
+#capacity-table tbody th{position:sticky; left:0; background:var(--panel)}
+#capacity-table th button {min-width:42px;padding:4px 8px;min-height:32px;}
+#capacity-table td.unavailable{color:var(--sub)}
+#capacity-table tr.highlight>*{background:var(--tint); color:var(--accent)}
+#capacity-table tr.highlight td.current {font-weight:bold; text-decoration:underline;text-underline-offset:4px}
+@media(max-width:780px){
+ .fields,#policy-form { grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px }
+ #policy-apply,.rates {grid-column:1/-1;}
+ #dashboard :is(select,.fields input){font-size:16px}
+ .compare label{max-width:100%}
+}
+@media(max-width:420px){
+ #policy-form{grid-template-columns:minmax(0,1fr)}
+ .capacity .fields label {font-size:12px}
+ .segments button {min-height:36px}
+ #calc-summary{padding:12px}
+ .compare label{flex-wrap:wrap}
+}
