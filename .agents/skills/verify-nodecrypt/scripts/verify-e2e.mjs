@@ -722,8 +722,15 @@ async function launchChrome(chromePath, profileDir, timeoutMs) {
 
 	const logs = [];
 	const child = spawn(chromePath, args, {
+		cwd: os.tmpdir(),
 		detached: true,
 		stdio: ['ignore', 'pipe', 'pipe']
+	});
+	// A detached Chrome crash reporter may keep a copy of stderr open after
+	// the browser exits. Do not block verification on that unrelated process.
+	child.once('exit', () => {
+		child.stdout.destroy();
+		child.stderr.destroy();
 	});
 	child.stdout.on('data', (chunk) => logs.push(chunk.toString('utf8')));
 	child.stderr.on('data', (chunk) => logs.push(chunk.toString('utf8')));
