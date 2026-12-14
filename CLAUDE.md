@@ -8,7 +8,7 @@ VeilRoom (`v2.1.0`) supports ephemeral encrypted chat, audio-only meetings and v
 
 ## Project identity and compatibility
 
-[VeilRoom](https://github.com/Banezzz/VeilRoom) is a standalone repository. Use `banezzz` for product attribution. Preserve Git history, the original ISC notice and third-party notices. The production origin is https://privacy.curvlabs.xyz/.
+[VeilRoom](https://github.com/Banezzz/VeilRoom) is a standalone repository. Use `Banezzz` for product attribution. Preserve Git history, the original ISC notice and third-party notices. The production origin is https://privacy.curvlabs.xyz/.
 
 The existing Worker name (`nodecrypt`), Durable Object bindings and identifiers, browser preference and trust keys, and `NodeCrypt` protocol domains are compatibility values. Do not rebrand those strings. Changing them can split room state, invalidate tickets or break key derivation. Keep the manifest ID and scope at `/`.
 
