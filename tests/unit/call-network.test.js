@@ -145,3 +145,89 @@ it('keeps the most recent device quality when browser parameter writes finish as
 		monitor.close();
 	}
 });
+
+it('distinguishes camera from screen resolution, and reserves voice under uplink pressure', async () => {
+	vi.useFakeTimers();
+	const outgoing = ['camera', 'screen', 'mic'].map((role) => ({
+		role,
+		transceiver: {
+			sender: {
+				track: {},
+				getParameters: () => ({ encodings: [{}] }),
+				setParameters: vi.fn().mockResolvedValue(undefined),
+			},
+		},
+	}));
+	const publisher = { connectionState: 'connected', getStats: vi.fn() };
+	const subscriber = { connectionState: 'connected', getStats: vi.fn() };
+	const incoming = [track('Alice', 'camera', '0'), track('Alice', 'screen', '1')];
+	const report = vi.fn();
+	const monitor = networkMonitor({
+		links: () => [
+			{ pc: publisher, outgoing },
+			{ pc: subscriber, incoming },
+		],
+		onQuality: report,
+	});
+	try {
+		for (const i of [1, 2]) {
+			publisher.getStats.mockResolvedValue(
+				snapshot(
+					{
+						id: 'route',
+						type: 'candidate-pair',
+						state: 'succeeded',
+						nominated: true,
+						availableOutgoingBitrate: 200000,
+					},
+					{
+						id: 'send',
+						type: 'outbound-rtp',
+						kind: 'video',
+						bytesSent: 50000 * i,
+						timestamp: i * 2500,
+						qualityLimitationReason: 'bandwidth',
+					},
+					{ id: 'loss', type: 'remote-inbound-rtp', fractionLost: 0.02 }
+				)
+			);
+			subscriber.getStats.mockResolvedValue(
+				snapshot(
+					packet('0', i * 10000, {
+						timestamp: i * 2500,
+						frameWidth: 640,
+						frameHeight: 360,
+						framesPerSecond: 24,
+					}),
+					packet('1', i * 20000, {
+						timestamp: i * 2500,
+						frameWidth: 1920,
+						frameHeight: 1080,
+						framesPerSecond: 8,
+					})
+				)
+			);
+			await vi.advanceTimersByTimeAsync(2500);
+		}
+		expect(report.mock.lastCall[1]).toMatchObject({
+			width: 640,
+			height: 360,
+			fps: 24,
+			screenWidth: 1920,
+			screenHeight: 1080,
+			screenFps: 8,
+			uplink: 160,
+			availableKbps: 200,
+			uplinkLoss: 2,
+			quality: 'poor',
+		});
+		const [camera, screen, mic] = outgoing.map(
+			(item) => item.transceiver.sender.setParameters.mock.lastCall[0].encodings[0].maxBitrate
+		);
+		expect(screen).toBeGreaterThan(camera);
+		expect(mic).toBeGreaterThanOrEqual(24000);
+		expect(screen + camera + mic).toBeLessThanOrEqual(200000);
+	} finally {
+		monitor.close();
+	}
+});
