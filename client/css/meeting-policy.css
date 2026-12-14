@@ -1,0 +1,82 @@
+.room-policy-open {
+	border: 0;
+	background: transparent;
+	color: var(--accent-600);
+	font: 600 13px var(--font-sans);
+	cursor: pointer;
+	align-self: center;
+	padding: 4px 10px;
+	min-height: 28px;
+}
+.flip-card-front:has(.room-policy-open) {
+	overflow-y: auto;
+}
+.room-policy {
+	box-sizing: border-box;
+	width: min(420px, 92vw);
+	max-height: 90dvh;
+	background: var(--bg-elevated);
+	color: var(--text-primary);
+	border: 1px solid var(--border-primary);
+	margin: auto;
+	padding: 24px;
+	border-radius: 18px;
+	box-shadow: var(--shadow-xl);
+	font: 14px/1.5 var(--font-sans);
+}
+.room-policy::backdrop {
+	background: #0b0d15a8;
+}
+.room-policy h2 {
+	font-size: 20px;
+	margin: 0 0 8px;
+}
+.room-policy p {
+	font-size: 13px;
+	color: var(--text-secondary);
+	margin: 4px 0 14px;
+}
+.room-policy fieldset {
+	border: none;
+	padding: 0;
+	margin: 0;
+}
+.room-policy label {
+	display: block;
+	margin: 12px 0;
+}
+.room-policy input {
+	accent-color: var(--accent-600);
+	vertical-align: middle;
+}
+.room-policy select {
+	display: block;
+	width: 100%;
+	font: inherit;
+	margin-top: 5px;
+	background: var(--bg-elevated);
+	color: inherit;
+	padding: 10px;
+	border: 1px solid var(--border-primary);
+	border-radius: 8px;
+}
+.room-policy footer {
+	display: flex;
+	justify-content: flex-end;
+	gap: 10px;
+	margin-top: 20px;
+}
+.room-policy button {
+	font: inherit;
+	cursor: pointer;
+	color: inherit;
+	border-radius: 9px;
+	background: transparent;
+	padding: 8px 22px;
+	border: 1px solid var(--border-primary);
+}
+.room-policy [value='apply'] {
+	background: var(--accent-600);
+	color: white;
+	border-color: transparent;
+}

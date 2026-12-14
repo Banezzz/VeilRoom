@@ -54,6 +54,7 @@ class NodeCrypt {
 	constructor(config = {}, callbacks = {}) {
 		this.config = {
 			serverSigPub: config.serverSigPub || '',
+			meetingPolicy: config.meetingPolicy,
 			wsAddress: config.wsAddress || '',
 			reconnectDelay: config.reconnectDelay || 3000,
 			pingInterval: config.pingInterval || 20000,
@@ -71,6 +72,7 @@ class NodeCrypt {
 			onClientList: callbacks.onClientList || null,
 			onClientMessage: callbacks.onClientMessage || null,
 			onCallSignal: callbacks.onCallSignal || null,
+			onMeeting: callbacks.onMeeting || null,
 			onReconnectFailed: callbacks.onReconnectFailed || null,
 			onClientDecryptFailed: callbacks.onClientDecryptFailed || null
 		};
@@ -296,6 +298,8 @@ class NodeCrypt {
 		this.callbacks.onClientList = null;
 		this.callbacks.onClientMessage = null;
 		this.callbacks.onCallSignal = null;
+		this.callbacks.onMeeting = null;
+		this.meetingResume = null;
 		this.callbacks.onReconnectFailed = null;
 		this.callbacks.onClientDecryptFailed = null;
 		this.closeNotified = true;
@@ -398,7 +402,10 @@ class NodeCrypt {
 			const sentHello = this.sendMessage(handshake.clientHelloWire);
 			const sentJoin = sentHello && this._sendServerPayload({
 				a: 'j',
-				p: this.credentials.channel
+				p: this.credentials.channel,
+				...(this.callbacks.onMeeting ? {
+					meet: 1, policy: this.config.meetingPolicy, resume: this.meetingResume
+				} : {})
 			});
 			if (sentJoin && this.callbacks.onServerSecured) {
 				try {
@@ -427,6 +434,11 @@ class NodeCrypt {
 			return;
 		}
 
+		if (serverDecrypted.a === 'meeting' && this.callbacks.onMeeting) {
+			if (typeof serverDecrypted.resume === 'string') this.meetingResume = serverDecrypted.resume;
+			this.callbacks.onMeeting(serverDecrypted);
+			return;
+		}
 		if (serverDecrypted.a === 'l' && this.isArray(serverDecrypted.p)) {
 			this._handleMemberList(serverDecrypted);
 			return;
@@ -884,6 +896,10 @@ class NodeCrypt {
 	}
 
 	// Send an encrypted private message to a single secured peer
+	sendMeeting(op, requestId, fields = {}) {
+		return this._sendServerPayload({ ...fields, a: 'meeting', op, requestId });
+	}
+
 	sendCallSignal(peerId, data) {
 		return this.isPeerSecured(peerId) && this._sendPeerPayload(peerId, { a: 'rtc1', d: data });
 	}
