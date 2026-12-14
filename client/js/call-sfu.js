@@ -287,15 +287,32 @@ export async function createSFU({
 		if (!pending.size && !response.sessionDescription) return;
 		pc.ontrack = ({ track, transceiver }) => {
 			const entry = pending.get(transceiver.mid);
-			if (!entry || track.kind !== entry.kind) {
+			// A renegotiated Cloudflare offer can repeat a track event for an
+			// existing receiver. Keep that exact receiver's cipher and replay window.
+			const current = [...subscriptions.values()].find((item) => item.transceiver === transceiver);
+			if (
+				current &&
+				!entry &&
+				current.track === track &&
+				transceiver.receiver.transform === current.transform
+			)
+				return;
+			if (current || !entry || track.kind !== entry.kind) {
 				track.stop();
 				fail(new Error('Unexpected SFU track'));
 				return;
 			}
 			try {
-				transceiver.receiver.transform = new RTCRtpScriptTransform(worker, { tag: entry.tag });
+				const transform = new RTCRtpScriptTransform(worker, { tag: entry.tag });
+				transceiver.receiver.transform = transform;
 				transceiver.setCodecPreferences(codecs(entry.kind));
-				subscriptions.set(entry.tag, { id: entry.id, tag: entry.tag, transceiver });
+				subscriptions.set(entry.tag, {
+					id: entry.id,
+					tag: entry.tag,
+					transceiver,
+					track,
+					transform,
+				});
 				pending.delete(transceiver.mid);
 			} catch (error) {
 				fail(error);
