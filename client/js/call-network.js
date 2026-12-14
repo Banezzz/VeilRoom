@@ -10,7 +10,11 @@ export function tracksByRole(stream, screenStream) {
 		const track = source
 			?.getTracks()
 			.find((t) => t.kind === kindOf(role) && t.readyState === 'live');
-		if (track) result.set(role, track);
+		if (track) {
+			if (role === 'screen' && 'contentHint' in track && !track.contentHint)
+				track.contentHint = 'detail';
+			result.set(role, track);
+		}
 	}
 	return result;
 }
@@ -156,6 +160,10 @@ export function networkMonitor({ links, onQuality, onLevel, mesh = false }) {
 				const params = sender.getParameters();
 				if (!params.encodings?.length) continue;
 				Object.assign(params.encodings[0], encoding(role, quality, level, mesh));
+				if (role === 'screen') {
+					params.degradationPreference =
+						sender.track.contentHint === 'motion' ? 'maintain-framerate' : 'maintain-resolution';
+				}
 				// A sender may disappear during renegotiation. Codec-level caps
 				// remain in effect if this browser rejects live changes.
 				sender.setParameters(params).catch(() => {});

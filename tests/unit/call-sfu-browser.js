@@ -170,13 +170,16 @@ try {
 			}
 		};
 		const incoming = new Map();
+		const shares = new Map();
+		const quality = new Map();
+		let presenter = null;
 		const errors = [];
 		const calls = [];
 		const deliveries = [];
 		let wrongKeys = true;
-		const create = async (selfId) => {
+		const create = async (selfId, capture = stream) => {
 			const call = await createSFU({
-				stream,
+				stream: capture,
 				signal: new AbortController().signal,
 				accessCode: 'local-test',
 				selfId,
@@ -184,7 +187,8 @@ try {
 					deliveries.push({ id, selfId, data });
 					if (calls[id]) {
 						const packet = structuredClone(data);
-						if (wrongKeys) for (const track of packet.tracks) track.secret = btoa('x'.repeat(32));
+						if (wrongKeys)
+							for (const track of packet.tracks) track.secret = btoa(track.role.at(0).repeat(32));
 						queueMicrotask(() => calls[id].receive(selfId, packet));
 					}
 				},
@@ -192,12 +196,26 @@ try {
 					errors.push(error);
 					console.error(error);
 				},
+				canReceiveScreen: (id) => id === presenter,
+				onQuality(id, report) {
+					quality.set(selfId + ':' + id, report);
+				},
+				onScreen(peerId, media) {
+					const key = selfId + ':' + peerId;
+					const video = shares.get(key) || document.createElement('video');
+					video.autoplay = true;
+					video.srcObject = media;
+					document.body.append(video);
+					shares.set(key, video);
+				},
 				onStream(peerId, media) {
 					const video = document.createElement('video');
 					video.autoplay = true;
 					video.muted = false;
-					const source = audio.createMediaStreamSource(media);
-					source.connect(audio.createAnalyser());
+					if (media.getAudioTracks().length) {
+						const source = audio.createMediaStreamSource(media);
+						source.connect(audio.createAnalyser());
+					}
 					video.srcObject = media;
 					document.body.append(video);
 					incoming.set(selfId + ':' + peerId, video);
@@ -269,9 +287,9 @@ try {
 		const rotation = deliveries.filter((item) => item.id === 2 && item.selfId === 1);
 		if (rotation.length !== 3 || deliveries.filter((item) => item.id === 3).length !== 2)
 			throw new Error('Unexpected key recipients');
-		for (const kind of ['audio', 'video']) {
+		for (const role of ['mic', 'camera']) {
 			const keys = rotation.map(
-				(item) => item.data.tracks.find((track) => track.kind === kind).secret
+				(item) => item.data.tracks.find((track) => track.role === role).secret
 			);
 			if (new Set(keys).size !== 3) throw new Error('Key reuse');
 		}
@@ -293,6 +311,87 @@ try {
 		calls[2].close();
 		if (errors.length || connections.some((pc) => pc.connectionState !== 'closed'))
 			throw new Error('Teardown failure');
+
+		await create(4);
+		const before = connections.length;
+		await create(5, new MediaStream());
+		if (connections.length !== before) throw Error('Listener created a publisher');
+		calls[4].add(5);
+		calls[5].add(4);
+		await wait(() => incoming.get('5:4')?.videoWidth === 320, 'listener playback');
+		if (connections.length !== before + 1 || incoming.get('4:5').srcObject.getTracks().length) {
+			throw Error('Listener published media');
+		}
+		const display = document.createElement('canvas');
+		display.width = 640;
+		display.height = 360;
+		const pen = display.getContext('2d');
+		setInterval(() => {
+			pen.fillStyle = 'green';
+			pen.fillRect(0, 0, 640, 360);
+			pen.fillStyle = 'black';
+			pen.fillRect((Date.now() / 5) % 600, 20, 16, 280);
+		}, 65);
+		const presentation = display.captureStream(15);
+		presentation.addTrack(stream.getAudioTracks()[0].clone());
+		// Chromium may downscale either source in response to congestion.
+		// Assert decoded 16:9 content independently of the 4:3 camera.
+		const bothVideo = () => {
+			const screen = shares.get('5:4'),
+				cameraVideo = incoming.get('5:4');
+			return (
+				screen.videoWidth > 0 &&
+				cameraVideo.videoWidth > 0 &&
+				screen.videoWidth * 9 === screen.videoHeight * 16 &&
+				cameraVideo.videoWidth * 3 === cameraVideo.videoHeight * 4
+			);
+		};
+		await calls[4].setScreen(presentation);
+		await new Promise((r) => setTimeout(r, 500));
+		if (shares.get('5:4').srcObject.getTracks().length) throw Error('Unauthorized presentation');
+		presenter = 4;
+		calls[5].refreshSubscriptions();
+		await wait(bothVideo, 'screen plus camera');
+		const subscriber = connections.at(-1);
+		await wait(
+			async () =>
+				[...(await subscriber.getStats()).values()].filter(
+					(s) => s.type === 'inbound-rtp' && s.kind === 'audio' && s.totalAudioEnergy > 0
+				).length === 2,
+			'presentation audio'
+		);
+		await wait(() => quality.get('5:4')?.bytes.screen > 0, 'per-peer screen usage');
+		console.log(
+			'Listener received distinct camera, microphone and authorized presentation with audio'
+		);
+		calls[5].setVisible(false);
+		await wait(
+			() =>
+				!shares.get('5:4').srcObject.getVideoTracks().length &&
+				!incoming.get('5:4').srcObject.getVideoTracks().length,
+			'hidden subscriptions removed'
+		);
+		if (incoming.get('5:4').srcObject.getAudioTracks().length !== 1)
+			throw Error('Lost speech while hidden');
+		calls[5].setVisible(true);
+		await wait(bothVideo, 'visible subscriptions restored');
+		presenter = null;
+		calls[5].refreshSubscriptions();
+		if (shares.get('5:4').srcObject.getTracks().length)
+			throw Error('Presentation revocation ignored');
+		await calls[4].setScreen(null);
+		await calls[5].setAudio(stream.getAudioTracks()[0]);
+		await wait(
+			() => incoming.get('4:5').srcObject.getAudioTracks().length === 1,
+			'opt into microphone'
+		);
+		await calls[5].setAudio(null);
+		await wait(() => !incoming.get('4:5').srcObject.getTracks().length, 'back to listen only');
+		console.log('Background suspension, revocation and listener microphone changes passed');
+		calls[4].close();
+		calls[5].close();
+		if (errors.length || connections.some((pc) => pc.connectionState !== 'closed'))
+			throw new Error('Listener teardown failed');
 	}, entry);
 	assert.deepEqual(pageErrors, []);
 } finally {
