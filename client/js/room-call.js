@@ -1,3 +1,4 @@
+import { createLocalAudio } from './local-audio.js';
 import { supportsMedia } from './call-media.js';
 import { getCurrentLanguage } from './util.i18n.js';
 import { meshConfig, meshPeer } from './call-mesh.js';
@@ -21,10 +22,15 @@ const networkError = () =>
 		'无法建立加密通话，请检查网络后重试。',
 		'Encrypted call failed. Check your network and retry.'
 	);
+const noiseError = () =>
+	text(
+		'本地降噪不可用。请检查设备或手动关闭降噪。',
+		'Local noise reduction unavailable. Check the device or explicitly turn the filter off.'
+	);
 const effectError = () =>
 	text(
-		'本机暂时无法模糊背景。请检查设备是否支持图形加速。',
-		'Background blur unavailable. Check hardware acceleration.'
+		'摄像头效果已中断，画面已关闭。请检查设备或手动关闭效果后重试。',
+		'Camera effect unavailable. Video stopped. Check the device or turn off the effect before retrying.'
 	);
 
 export function createRoomCall(room, render, available) {
@@ -101,7 +107,14 @@ export function createRoomCall(room, render, available) {
 			startedAt: s?.startedAt,
 			screenPaused: !!s?.screenPaused,
 			hand: !!s?.local?.hand,
-			blur: !!s?.effect,
+			blur: !!s?.wantBlur,
+			blurLevel: s?.blurLevel || 'strong',
+			hasBackground: !!s?.background,
+			background: s?.background || null,
+			autoFrame: !!s?.autoFrame,
+			noise: !!s?.audioPrefs.noise,
+			mutedDetection: !!(s?.audio?.mutedDetection ?? s?.audioPrefs.mutedDetection),
+			deviceNotice: s?.deviceNotice,
 			captions: !!s?.captionStop,
 			captionText: s?.captionText || '',
 			board: !!s?.boardOpen,
@@ -194,7 +207,9 @@ export function createRoomCall(room, render, available) {
 			s.effect?.close();
 			s.camera?.stop();
 			stop(s.screenStream);
-			stop(s.stream);
+			for (const track of s.stream?.getTracks() || []) {
+				if (track !== s.audio?.track) track.stop();
+			}
 			s.meter.close();
 			for (const p of s.peers.values()) p.link?.close();
 			s.sfu?.close();
@@ -464,17 +479,76 @@ export function createRoomCall(room, render, available) {
 		if (type === 'caption' && !peer.muted) caption(s, peer.name, data);
 		if (type === 'board') s.board?.receive(data, controller.state?.owner === id);
 	}
-	function watch(s, track) {
-		track.onended = () => {
-			if (session !== s) return;
-			if (track.kind === 'audio') {
+	function notice(s, message) {
+		if (session !== s) return;
+		s.deviceNotice = { message };
+		render();
+	}
+	async function prepareAudio(s, raw, prefs, muted) {
+		const device = await createLocalAudio(raw, {
+			...prefs,
+			signal: s.abort.signal,
+			muted,
+			onNotice: (message) => notice(s, message),
+			onFailure() {
+				if (session !== s || s.audio !== device) return;
 				stopCaption(s);
-				s.local.listenOnly = true;
-				s.local.muted = true;
-				error = mediaError();
+				s.stream.removeTrack(device.track);
+				s.audio = null;
+				s.local.listenOnly = s.local.muted = true;
+				notice(
+					s,
+					text(
+						'麦克风或降噪中断，已停止发送音频。请重新开启。',
+						'Microphone or noise filter interrupted. Audio stopped. Enable it to retry.'
+					)
+				);
+				fanout(s, 'setAudio', null).catch(() => fail(s, networkError()));
 				broadcast(s);
-			} else if (s.camera === track) changeCamera(null);
+			},
+		});
+		return device;
+	}
+	function watchCamera(s, track) {
+		track.onended = () => {
+			if (session !== s || track !== s.camera) return;
+			notice(s, text('摄像头已断开。', 'Camera disconnected.'));
+			cameraOff(s);
 		};
+	}
+	function needsEffect(s) {
+		return s.wantBlur || !!s.background || s.autoFrame;
+	}
+	function prepareVideo(s, raw) {
+		return blurredCamera(
+			raw,
+			s.abort.signal,
+			() => {
+				if (session !== s || raw !== s.camera) return;
+				error = effectError();
+				cameraOff(s);
+			},
+			{
+				blur: s.wantBlur,
+				blurLevel: s.blurLevel,
+				background: s.background,
+				autoFrame: s.autoFrame,
+			}
+		);
+	}
+	function cameraOff(s) {
+		const published = s.stream.getVideoTracks()[0];
+		if (published) {
+			s.stream.removeTrack(published);
+			published.stop();
+		}
+		s.effect?.close();
+		s.effect = null;
+		s.camera?.stop();
+		s.camera = null;
+		s.local.video = false;
+		broadcast(s);
+		return fanout(s, 'setVideo', null).catch(() => fail(s, networkError()));
 	}
 	async function startSFU(s) {
 		const { createSFU } = await import('./call-sfu.js');
@@ -586,7 +660,11 @@ export function createRoomCall(room, render, available) {
 			screenStream: new MediaStream(),
 			micId,
 			cameraId,
-			wantBlur: !!blur,
+			wantBlur: !voiceOnly && !!blur,
+			blurLevel: options.blurLevel === 'light' ? 'light' : 'strong',
+			autoFrame: !voiceOnly && !!options.autoFrame,
+			background: (!voiceOnly && options.background) || null,
+			audioPrefs: { noise: !!options.noise, mutedDetection: !!options.mutedDetection },
 			meetingId: m.meetingId,
 		};
 		session = s;
@@ -629,7 +707,9 @@ export function createRoomCall(room, render, available) {
 				listenOnly && !useCamera
 					? new MediaStream()
 					: await navigator.mediaDevices.getUserMedia({
-							audio: listenOnly ? false : constraint(mic, micId),
+							audio: listenOnly
+								? false
+								: constraint({ ...mic, noiseSuppression: !options.noise }, micId),
 							video: useCamera ? constraint(camera, cameraId) : false,
 						});
 			if (aborted()) return stop(stream);
@@ -646,16 +726,27 @@ export function createRoomCall(room, render, available) {
 				listenOnly: !!listenOnly,
 				hand: false,
 			};
-			for (const track of stream.getTracks()) {
-				if (track.kind === 'audio') track.enabled = !s.local.muted;
-				watch(s, track);
-			}
-			if (s.camera && s.wantBlur) {
-				message = effectError;
-				s.effect = await blurredCamera(s.camera, s.abort.signal, () => fail(s, effectError()));
+			const rawMic = stream.getAudioTracks()[0];
+			if (rawMic) {
+				message = s.audioPrefs.noise ? noiseError : mediaError;
+				s.audio = await prepareAudio(s, rawMic, s.audioPrefs, s.local.muted);
 				if (aborted()) return;
+				if (s.audio.track !== rawMic) {
+					stream.removeTrack(rawMic);
+					stream.addTrack(s.audio.track);
+				}
+			}
+			if (s.camera) {
+				watchCamera(s, s.camera);
+				if (needsEffect(s)) {
+					message = effectError;
+					s.effect = await prepareVideo(s, s.camera);
+					if (aborted()) return;
+				}
+				// Publish a clone so a later privacy transition can immediately
+				// stop that sender without stopping the local source.
 				stream.removeTrack(s.camera);
-				stream.addTrack(s.effect.track);
+				stream.addTrack(s.effect?.track || s.camera.clone());
 			}
 			message = networkError;
 			if (mode === 'sfu') await startSFU(s);
@@ -695,39 +786,51 @@ export function createRoomCall(room, render, available) {
 	function active() {
 		return session?.phase === 'active' && !session.reconnecting ? session : null;
 	}
-	async function replaceMic(deviceId, unmute = false) {
+	async function replaceMic(deviceId, unmute = false, prefs = active()?.audioPrefs) {
 		const s = active();
 		if (!s || s.busy) return;
 		s.busy = true;
 		error = '';
+		// Consent withdrawal takes effect immediately, even if requesting the
+		// next device fails or the permission prompt remains unanswered.
+		if (s.audio?.mutedDetection && !prefs.mutedDetection) s.audio.disableDetection();
 		render();
 		let next;
+		let committed = false;
 		try {
 			next = await navigator.mediaDevices.getUserMedia({
-				audio: constraint(mic, deviceId),
+				audio: constraint({ ...mic, noiseSuppression: !prefs.noise }, deviceId),
 				video: false,
 			});
 			if (session !== s) return stop(next);
-			const track = next.getAudioTracks()[0];
-			const previous = s.stream.getAudioTracks()[0];
+			const audio = await prepareAudio(
+				s,
+				next.getAudioTracks()[0],
+				prefs,
+				!unmute && s.local.muted
+			);
+			if (session !== s) return audio.close();
 			stopCaption(s);
-			if (previous) {
-				s.stream.removeTrack(previous);
-				previous.stop();
+			if (s.audio) {
+				s.stream.removeTrack(s.audio.track);
+				s.audio.close();
 			}
+			committed = true;
 			s.micId = deviceId;
+			s.audio = audio;
+			s.audioPrefs = prefs;
 			s.local.listenOnly = false;
 			if (unmute) s.local.muted = false;
-			track.enabled = !s.local.muted;
-			watch(s, track);
-			s.stream.addTrack(track);
-			await fanout(s, 'setAudio', track);
+			audio.setMuted(s.local.muted);
+			s.stream.addTrack(audio.track);
+			await fanout(s, 'setAudio', audio.track);
 			broadcast(s);
 		} catch {
-			if (next) {
+			if (committed) fail(s, networkError());
+			else if (session === s) {
 				stop(next);
-				fail(s, networkError());
-			} else if (session === s) error = mediaError();
+				error = prefs.noise ? noiseError() : mediaError();
+			}
 		} finally {
 			s.busy = false;
 			render();
@@ -736,54 +839,70 @@ export function createRoomCall(room, render, available) {
 	async function changeCamera(source, deviceId) {
 		const s = active();
 		if (!s || s.profile.voiceOnly || s.busy) return;
+		if (!source) return cameraOff(s);
 		s.busy = true;
 		error = '';
 		render();
 		let raw,
 			fx,
 			committed = false;
-		const useBlur = source === 'toggle' ? !s.effect : s.wantBlur;
 		try {
-			if (source === 'toggle') raw = s.camera;
-			else if (source === 'on') {
+			if (source === 'on') {
 				const next = await navigator.mediaDevices.getUserMedia({
 					audio: false,
 					video: constraint(camera, deviceId),
 				});
 				raw = next.getVideoTracks()[0];
 				if (session !== s) return stop(next);
+			} else raw = s.camera;
+			const previous = s.stream.getVideoTracks()[0];
+			// Never leave an already published raw sender running while a privacy
+			// filter loads. Only the original private source feeds the local effect worker.
+			if (needsEffect(s) && previous && !s.effect && source !== 'on') {
+				previous.stop();
+				s.stream.removeTrack(previous);
+				s.camera = raw;
+				s.local.video = false;
+				broadcast(s);
+				await fanout(s, 'setVideo', null);
 			}
-			if (raw && useBlur)
-				fx = await blurredCamera(raw, s.abort.signal, () => fail(s, effectError()));
+			if (session !== s) return raw?.stop();
+			if (raw && needsEffect(s)) fx = await prepareVideo(s, raw);
 			if (session !== s) {
 				fx?.close();
 				raw?.stop();
 				return;
 			}
-			const previous = s.stream.getVideoTracks()[0];
-			const track = fx?.track || raw || null;
-			if (previous) s.stream.removeTrack(previous);
-			if (track) s.stream.addTrack(track);
-			if (raw) watch(s, raw);
+			if (!raw || raw.readyState === 'ended') throw new Error('Camera unavailable');
+			const oldTrack = s.stream.getVideoTracks()[0];
+			const track = fx?.track || raw.clone();
+			if (oldTrack) {
+				s.stream.removeTrack(oldTrack);
+				oldTrack.stop();
+			}
+			s.stream.addTrack(track);
+			watchCamera(s, raw);
 			committed = true;
 			s.effect?.close();
 			if (s.camera !== raw) s.camera?.stop();
 			s.camera = raw;
 			s.effect = fx;
-			s.wantBlur = useBlur;
-			if (deviceId) s.cameraId = deviceId;
+			if (deviceId !== undefined) s.cameraId = deviceId;
 			await fanout(s, 'setVideo', track);
-			s.local.video = !!track;
+			s.local.video = true;
 			broadcast(s);
 		} catch {
 			if (raw !== s.camera) raw?.stop();
 			fx?.close();
+			if (session !== s) return;
 			if (committed) fail(s, networkError());
-			else if (session === s) error = useBlur ? effectError() : mediaError();
+			else if (needsEffect(s)) {
+				error = effectError();
+				await cameraOff(s);
+			} else error = mediaError();
 		} finally {
 			s.busy = false;
 			render();
-			if (session === s && s.camera?.readyState === 'ended') changeCamera(null);
 		}
 	}
 	async function stopShare(s, release) {
@@ -869,7 +988,7 @@ export function createRoomCall(room, render, available) {
 		s.muteRequested = false;
 		if (s.local.listenOnly) return replaceMic(s.micId, true);
 		s.local.muted = !s.local.muted;
-		for (const track of s.stream.getAudioTracks()) track.enabled = !s.local.muted;
+		s.audio?.setMuted(s.local.muted);
 		if (s.local.muted) stopCaption(s);
 		broadcast(s);
 	}
@@ -932,8 +1051,28 @@ export function createRoomCall(room, render, available) {
 			render();
 		},
 		camera: () => changeCamera(session?.camera ? null : 'on', session?.cameraId),
-		blur: () => {
-			if (session?.camera) return changeCamera('toggle');
+		blur() {
+			const s = active();
+			if (!s || s.busy || s.profile.voiceOnly || s.background) return;
+			s.wantBlur = !s.wantBlur;
+			if (s.camera) return changeCamera('effects');
+			render();
+		},
+		videoSettings({ blurLevel, background, autoFrame }) {
+			const s = active();
+			if (!s || s.busy || s.profile.voiceOnly) return;
+			const changed = background !== s.background || autoFrame !== s.autoFrame;
+			s.blurLevel = blurLevel === 'light' ? 'light' : 'strong';
+			s.background = background || null;
+			s.autoFrame = !!autoFrame;
+			if (s.camera && changed) return changeCamera('effects');
+			s.effect?.setLevel(s.blurLevel);
+			render();
+		},
+		audioSettings(prefs) {
+			const s = active();
+			if (!s || s.busy || s.local.listenOnly) return;
+			return replaceMic(s.micId, false, prefs);
 		},
 		device(kind, id) {
 			if (kind === 'audio') return replaceMic(id);
