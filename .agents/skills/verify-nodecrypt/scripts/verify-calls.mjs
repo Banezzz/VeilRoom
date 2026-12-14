@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 
 // Only replace capture devices. Real Chrome WebRTC, encryption, ICE, codecs, audio
 // playback, room membership, and the Worker relay run through their production paths.
-function syntheticDevices() {
+function syntheticDevices(frequency = 440) {
+	const originalMedia = navigator.mediaDevices.getUserMedia;
+	const originalDisplay = navigator.mediaDevices.getDisplayMedia;
 	const captured = [];
 	const peers = [];
 	const Peer = window.RTCPeerConnection;
@@ -19,6 +21,7 @@ function syntheticDevices() {
 			const ctx = new AudioContext();
 			const src = ctx.createOscillator();
 			const output = ctx.createMediaStreamDestination();
+			src.frequency.value = frequency;
 			src.connect(output);
 			src.start();
 			stream.addTrack(output.stream.getAudioTracks()[0]);
@@ -46,6 +49,12 @@ function syntheticDevices() {
 	window.checkMedia = {
 		captured,
 		peers,
+		restore() {
+			window.RTCPeerConnection = Peer;
+			navigator.mediaDevices.getUserMedia = originalMedia;
+			navigator.mediaDevices.getDisplayMedia = originalDisplay;
+			delete window.checkMedia;
+		},
 		async audio() {
 			const results = [];
 			for (const pc of peers) {
@@ -173,4 +182,107 @@ export async function verifyCalls(pages, timeout, screenshot) {
 		cameraWidth: 320,
 		screenWidth: 640,
 	};
+}
+
+// Check a complete direct mesh. Device input is synthetic, while SDP, encoded
+// frame transforms, media playback and all ICE links are real browser objects.
+export async function verifyVoice(pages, timeout, screenshot) {
+	const required = pages.length - 1;
+	const remote = '.call-tile[data-local=false]';
+	const click = (page, id) => page.eval(`document.getElementById('call-${id}').click()`);
+	for (const [i, page] of pages.entries()) {
+		await page.waitFor(
+			`document.querySelectorAll('#member-list .member:not(.me)').length === ${required}`,
+			timeout,
+			'all encrypted member handshakes'
+		);
+		await page.eval(`(${syntheticDevices.toString()})(${300 + i * 50})`);
+		await click(page, 'toggle');
+		if (i === 0) {
+			await page.eval(`(() => {
+				const kind = document.getElementById('call-kind');
+				kind.value = 'voice';
+				kind.dispatchEvent(new Event('change'));
+			})()`);
+		} else {
+			await page.waitFor(
+				"document.getElementById('call-kind').disabled && document.getElementById('call-mode').disabled",
+				timeout,
+				'meeting type and connection locked for invitees'
+			);
+		}
+		assert.equal(await page.eval("document.getElementById('call-kind').value"), 'voice');
+		assert.equal(await page.eval("document.getElementById('call-mode').value"), 'direct');
+		assert.equal(await page.eval("document.getElementById('call-join').disabled"), true);
+		assert.equal(await page.eval('checkMedia.captured.length + checkMedia.peers.length'), 0);
+		await click(page, 'consent');
+		await click(page, 'join');
+		await page.waitFor(
+			"document.getElementById('call-panel').dataset.phase === 'active'",
+			timeout,
+			'joined voice'
+		);
+		assert.equal(
+			await page.eval(
+				"['camera','share','focus'].every(id => document.getElementById('call-'+id).hidden)"
+			),
+			true
+		);
+	}
+	const energy = await Promise.all(
+		pages.map(async (page) => {
+			await page.waitFor(
+				`document.querySelectorAll('${remote}[data-connected=true]').length === ${required} &&
+				[...document.querySelectorAll('${remote} audio')].filter(el => el.currentTime > 0.3).length === ${required}`,
+				timeout,
+				'all remote audio tracks playing'
+			);
+			const audioOnly = await page.eval(`checkMedia.captured.length === 1 &&
+			checkMedia.captured[0].kind === 'audio' &&
+			checkMedia.peers.every(pc => pc.getTransceivers().length === 1 &&
+				pc.getTransceivers()[0].sender.track.kind === 'audio' &&
+				pc.getTransceivers()[0].receiver.track.kind === 'audio' &&
+				!pc.localDescription.sdp.includes('m=video') && !pc.remoteDescription.sdp.includes('m=video'))`);
+			assert.equal(audioOnly, true, page.name + ' must not negotiate a video section');
+			// Chrome can advance the audio element's clock before the first
+			// non-silent decoded sample. Wait for actual energy on every route.
+			const deadline = Date.now() + timeout;
+			let inbound;
+			do {
+				inbound = await page.eval('checkMedia.audio()');
+				if (inbound.length === required && inbound.every((energy) => energy > 0)) break;
+				await new Promise((resolve) => setTimeout(resolve, 250));
+			} while (Date.now() < deadline);
+			assert.equal(inbound.length, required);
+			assert.ok(
+				inbound.every((e) => e > 0),
+				page.name + ' received a silent stream'
+			);
+			return inbound;
+		})
+	);
+	if (screenshot) await pages[0].screenshot(screenshot);
+	await click(pages[0], 'mute');
+	await Promise.all(
+		pages
+			.slice(1)
+			.map((page) =>
+				page.waitFor(
+					`[...document.querySelectorAll('${remote}')].some(el => el.innerText.includes('AliceE2E') && /muted/i.test(el.innerText))`,
+					timeout,
+					'speaker muted'
+				)
+			)
+	);
+	await click(pages[0], 'mute');
+	await Promise.all(pages.map((page) => click(page, 'leave')));
+	for (const page of pages) {
+		assert.equal(
+			await page.eval(`checkMedia.captured.every(t => t.readyState === 'ended') &&
+			checkMedia.peers.every(pc => pc.connectionState === 'closed')`),
+			true
+		);
+		await page.eval('checkMedia.restore()');
+	}
+	return { passed: true, participants: pages.length, receivedAudioEnergy: energy, audioOnly: true };
 }

@@ -21,10 +21,11 @@ export async function meshConfig(mode, accessCode, signal) {
 	return { iceServers, iceTransportPolicy: 'relay' };
 }
 
-// Reserve both media sections once. The smaller peer ID offers, only the other answers.
+// Reserve the selected media sections once. The smaller peer ID offers, only the other answers.
 // Changing camera or sharing a screen never requires another SDP negotiation.
 export function meshPeer({
 	config,
+	voiceOnly = false,
 	offerer,
 	localSession,
 	remoteSession,
@@ -43,11 +44,13 @@ export function meshPeer({
 		pc.close();
 		throw error;
 	}
-	const outgoing = { audio: newSecret(), video: newSecret() };
+	const kinds = voiceOnly ? ['audio'] : ['audio', 'video'];
+	const outgoing = { audio: newSecret() };
+	if (!voiceOnly) outgoing.video = newSecret();
 	function tag(sender, receiver, kind) {
 		return JSON.stringify(['NodeCrypt/mesh/1', sender, receiver, kind]);
 	}
-	for (const kind of ['audio', 'video']) {
+	for (const kind of kinds) {
 		worker.postMessage({
 			tag: tag(localSession, remoteSession, kind),
 			secret: kind === 'audio' ? outgoing.audio : outgoing.video,
@@ -111,7 +114,8 @@ export function meshPeer({
 	function protect(section) {
 		const kind = section.receiver.track.kind;
 		if (protectedSections.get(kind) === section) return;
-		if (protectedSections.has(kind)) throw new Error('Excess media section');
+		if (!kinds.includes(kind) || protectedSections.has(kind))
+			throw new Error('Unexpected media section');
 		section.setCodecPreferences(codecs(kind));
 		section.sender.transform = new RTCRtpScriptTransform(worker, {
 			tag: tag(localSession, remoteSession, kind),
@@ -150,7 +154,7 @@ export function meshPeer({
 		pending.length = 0;
 	}
 	async function publish() {
-		for (const kind of ['audio', 'video']) {
+		for (const kind of kinds) {
 			const section = offerer
 				? pc.addTransceiver(kind, { direction: 'sendrecv' })
 				: pc.getTransceivers().find((t) => t.receiver.track.kind === kind);
@@ -176,14 +180,16 @@ export function meshPeer({
 		) {
 			if (
 				typeof data.keys?.audio !== 'string' ||
-				typeof data.keys?.video !== 'string' ||
 				!KEY.test(data.keys.audio) ||
-				!KEY.test(data.keys.video) ||
-				data.keys.audio === data.keys.video
+				(voiceOnly
+					? data.keys.video !== undefined || /^m=(?!audio )/m.test(description.sdp)
+					: typeof data.keys.video !== 'string' ||
+						!KEY.test(data.keys.video) ||
+						data.keys.audio === data.keys.video)
 			)
 				return fail();
 			receivedDescription = true;
-			for (const kind of ['audio', 'video']) {
+			for (const kind of kinds) {
 				worker.postMessage({
 					tag: tag(remoteSession, localSession, kind),
 					secret: kind === 'audio' ? data.keys.audio : data.keys.video,
