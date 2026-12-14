@@ -1,0 +1,291 @@
+import { icon, label, setText, tr } from './meeting-view-ui.js';
+
+function makeTile() {
+	const tile = document.createElement('article');
+	tile.className = 'call-tile';
+	tile.innerHTML = `
+		<audio autoplay></audio>
+		<video playsinline autoplay muted disablepictureinpicture></video>
+		<div class="call-tile-actions">
+			<button type="button" class="call-pin">${icon('pin')}</button>
+			<button type="button" class="call-fullscreen">${icon('fullscreen')}</button>
+		</div>
+		<span class="call-initial" aria-hidden="true"></span>
+		<span class="call-raised" hidden>✋</span>
+		<span class="call-reaction" aria-live="polite"></span>
+		<div class="call-caption">
+			<span class="call-levels" aria-hidden="true">${icon('wave')}</span>
+			<bdi class="call-name"></bdi>
+			<span class="call-state"></span>
+			<button type="button" class="call-connection">${icon('wifi')}</button>
+		</div>`;
+	const video = tile.querySelector('video');
+	const audio = tile.querySelector('audio');
+	const fullscreen = tile.querySelector('.call-fullscreen');
+	video.disableRemotePlayback = audio.disableRemotePlayback = true;
+	fullscreen.onclick = () => {
+		if (video.requestFullscreen) video.requestFullscreen().catch(() => {});
+		else video.webkitEnterFullscreen?.();
+	};
+	return {
+		tile,
+		video,
+		audio,
+		fullscreen,
+		pin: tile.querySelector('.call-pin'),
+		name: tile.querySelector('.call-name'),
+		initial: tile.querySelector('.call-initial'),
+		status: tile.querySelector('.call-state'),
+		hand: tile.querySelector('.call-raised'),
+		reaction: tile.querySelector('.call-reaction'),
+		quality: tile.querySelector('.call-connection'),
+	};
+}
+
+export const presentation = `
+	<div id="call-presentation" class="call-presentation" hidden>
+		<div id="call-content">
+			<video autoplay playsinline muted disablepictureinpicture></video>
+			<audio autoplay></audio>
+		</div>
+		<div id="call-presentation-tools">
+			<span id="call-presenter"></span>
+			<button type="button" id="call-zoom-out" data-tip="zoomOut">−</button>
+			<button type="button" id="call-fit" data-tip="fit">100%</button>
+			<button type="button" id="call-zoom-in" data-tip="zoomIn">+</button>
+			<button type="button" id="call-fullscreen" data-tip="fullscreen">${icon('fullscreen')}</button>
+		</div>
+	</div>`;
+
+function qualityText(q) {
+	if (!q) return '';
+	const parts = [tr(q.quality)];
+	for (const [name, value, unit] of [
+		['latency', q.rtt, ' ms'],
+		['jitter', q.jitter, ' ms'],
+		['loss', q.loss, '%'],
+		['bitrate', q.bitrate, ' kbps'],
+	]) {
+		if (Number.isFinite(value)) parts.push(tr(name) + ' ' + Number(value.toFixed(1)) + unit);
+	}
+	return parts.join(' · ');
+}
+
+// A single element per audio source keeps speech uninterrupted across layout changes.
+export function createGallery(get, actions, onNetwork) {
+	const grid = get('grid');
+	const resume = get('play');
+	resume.hidden = true;
+	const tiles = new Map();
+	const blocked = new Set();
+	const share = get('presentation');
+	const content = get('content');
+	const sharedVideo = content.querySelector('video');
+	const sharedAudio = content.querySelector('audio');
+	sharedVideo.disableRemotePlayback = sharedAudio.disableRemotePlayback = true;
+	let output = '';
+	let zoom = 1;
+	let primary;
+	let lastSwitch = 0;
+	let presenter;
+	let galleryCount;
+	let layout;
+	let observer;
+
+	function zoomTo(factor) {
+		zoom = Math.min(4, Math.max(1, factor));
+		get('zoom-in').disabled = zoom === 4;
+		get('zoom-out').disabled = zoom === 1;
+		get('fit').textContent = Math.round(zoom * 100) + '%';
+		sharedVideo.style.width = sharedVideo.style.height = zoom * 100 + '%';
+		if (zoom === 1) content.scrollTop = content.scrollLeft = 0;
+	}
+	get('zoom-in').onclick = () => zoomTo(zoom + 0.5);
+	get('zoom-out').onclick = () => zoomTo(zoom - 0.5);
+	get('fit').onclick = () => zoomTo(1);
+	get('fullscreen').hidden = !share.requestFullscreen && !sharedVideo.webkitEnterFullscreen;
+	get('fullscreen').onclick = () => {
+		if (document.fullscreenElement === share) return document.exitFullscreen().catch(() => {});
+		if (share.requestFullscreen) return share.requestFullscreen().catch(() => {});
+		sharedVideo.webkitEnterFullscreen?.();
+	};
+	function updatePlayback(el, denied) {
+		if (denied) blocked.add(el);
+		else blocked.delete(el);
+		resume.hidden = blocked.size === 0;
+	}
+	async function play(el) {
+		const source = el.srcObject;
+		try {
+			if (el.tagName === 'AUDIO' && el.setSinkId && el.sinkId !== output) {
+				await el.setSinkId(output);
+				if (source !== el.srcObject) return;
+			}
+			await el.play();
+			if (source === el.srcObject) updatePlayback(el, false);
+		} catch (error) {
+			if (source === el.srcObject && error.name !== 'AbortError') updatePlayback(el, true);
+		}
+	}
+	resume.onclick = () => blocked.forEach(play);
+	function attach(el, track) {
+		if (el.srcObject?.getTracks()[0] === track) return;
+		updatePlayback(el, false);
+		el.srcObject = track ? new MediaStream([track]) : null;
+		if (track) play(el);
+	}
+	async function setOutput(id) {
+		if (!sharedAudio.setSinkId) return !id;
+		const outputs = [sharedAudio, ...Array.from(tiles.values(), (entry) => entry.audio)];
+		try {
+			await Promise.all(outputs.map((el) => el.setSinkId(id)));
+			output = id;
+			blocked.forEach(play);
+			return true;
+		} catch {
+			await Promise.allSettled(outputs.map((el) => el.setSinkId(output)));
+			return false;
+		}
+	}
+
+	function resize() {
+		if (layout === 'speaker') grid.style.setProperty('--speaker-height', grid.clientHeight + 'px');
+		if (layout !== 'grid' || !galleryCount) return;
+		const width = grid.clientWidth;
+		const height = grid.clientHeight;
+		if (!width || !height) return;
+		const voice = get('panel').dataset.voice === 'true';
+		const ratio = voice ? 1.4 : 1.65;
+		let best = -1;
+		let columns = 1;
+		for (let n = 1; n <= galleryCount; n++) {
+			const rows = Math.ceil(galleryCount / n);
+			const w = (width - (n - 1) * 10) / n;
+			const h = (height - (rows - 1) * 10) / rows;
+			const score = Math.min(w / ratio, h) * (1 - (n * rows - galleryCount) / galleryCount / 4);
+			if (score > best && (n === 1 || w >= 105)) {
+				best = score;
+				columns = n;
+			}
+		}
+		grid.style.setProperty('--columns', String(columns));
+		grid.style.setProperty('--rows', String(Math.ceil(galleryCount / columns)));
+	}
+	if (window.ResizeObserver) {
+		observer = new ResizeObserver(resize);
+		observer.observe(grid);
+	} else window.addEventListener('resize', resize);
+
+	function render(state, requested) {
+		const participants = state.phase === 'active' ? state.participants : [];
+		const next = participants.find((p) => p.screen);
+		const showScreen = next && requested === 'present';
+		if (next?.id !== presenter) zoomTo(1);
+		presenter = next?.id;
+		share.hidden = !showScreen;
+		attach(sharedVideo, showScreen ? next.screenStream?.getVideoTracks()[0] : undefined);
+		attach(sharedAudio, next && !next.local ? next.screenStream?.getAudioTracks()[0] : undefined);
+		setText(
+			get('presenter'),
+			next
+				? (next.local ? tr('me') : next.name) +
+						' · ' +
+						tr(next.local && state.screenPaused ? 'paused' : 'screen')
+				: ''
+		);
+		const mode = showScreen
+			? 'present'
+			: requested === 'speaker' && participants.length > 1
+				? 'speaker'
+				: 'grid';
+		const previous = layout;
+		layout = mode;
+		get('stage').dataset.layout = layout;
+		const selected = participants.find((p) => p.id === state.pinned);
+		const current = participants.find((p) => p.id === primary);
+		const activeSpeaker = participants.find((p) => !p.local && p.speaking && !p.muted);
+		const shown =
+			selected ||
+			(state.focus && participants.find((p) => !p.local && p.video)) ||
+			(Date.now() - lastSwitch > 2500 && activeSpeaker) ||
+			current ||
+			participants.find((p) => !p.local && p.video) ||
+			participants.find((p) => !p.local) ||
+			participants[0];
+		if (primary !== shown?.id) {
+			primary = shown?.id;
+			lastSwitch = Date.now();
+		}
+		for (const [id, entry] of tiles) {
+			if (participants.some((p) => p.id === id)) continue;
+			attach(entry.video);
+			attach(entry.audio);
+			entry.tile.remove();
+			tiles.delete(id);
+		}
+		for (const p of participants) {
+			if (!tiles.has(p.id)) {
+				const entry = makeTile();
+				tiles.set(p.id, entry);
+				grid.append(entry.tile);
+				entry.tile.style.setProperty(
+					'--hue',
+					String(Array.from(p.id).reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 360, 0))
+				);
+			}
+			const {
+				tile,
+				video,
+				audio,
+				name,
+				initial,
+				status,
+				fullscreen,
+				pin,
+				hand,
+				reaction,
+				quality,
+			} = tiles.get(p.id);
+			const picture = p.video ? p.stream?.getVideoTracks()[0] : undefined;
+			attach(audio, p.local ? undefined : p.stream?.getAudioTracks()[0]);
+			attach(video, picture);
+			video.hidden = !picture;
+			fullscreen.hidden = !picture || !(video.requestFullscreen || video.webkitEnterFullscreen);
+			label(fullscreen, tr('fullscreen'));
+			pin.setAttribute('aria-pressed', String(p.id === state.pinned));
+			label(pin, tr(p.id === state.pinned ? 'unpin' : 'pin'));
+			pin.hidden = participants.length === 1 || showScreen;
+			pin.onclick = () => actions.pin(p.id === state.pinned ? null : p.id);
+			tile.dataset.local = String(p.local);
+			tile.dataset.connected = String(p.connected);
+			tile.classList.toggle('is-video', Boolean(picture));
+			tile.classList.toggle('is-speaking', p.speaking && !p.muted);
+			tile.classList.toggle('is-primary', layout === 'speaker' && p.id === primary);
+			setText(name, p.local ? tr('me') : p.name);
+			setText(initial, Array.from(name.textContent)[0] || '?');
+			hand.hidden = !p.hand;
+			setText(reaction, p.reaction || '');
+			const info = [];
+			if (p.id === state.meeting?.owner) info.push(tr('host'));
+			if (p.failed) info.push(tr('routeFailed'));
+			else if (!p.connected && !p.local) info.push(tr('connecting'));
+			else if (p.listenOnly) info.push(tr('listener'));
+			else if (p.muted) info.push(tr('muted'));
+			else if (p.speaking) info.push(tr('speaking'));
+			if (p.screen) info.push(tr('screen'));
+			setText(status, info.join(' · '));
+			const details = qualityText(p.quality);
+			quality.hidden = !details;
+			if (details) {
+				quality.dataset.quality = p.quality.quality;
+				label(quality, details);
+				quality.onclick = () => onNetwork(name.textContent + ' · ' + details);
+			}
+		}
+		if (galleryCount !== participants.length || previous !== layout) {
+			galleryCount = participants.length;
+			resize();
+		}
+	}
+	return { render, setOutput };
+}
