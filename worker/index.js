@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { handleCallRequest } from './calls.js';
 import {
 	RELAY_PROTOCOL_VERSION,
 	RELAY_AES_KEY_BYTES,
@@ -45,7 +46,7 @@ const CONTENT_SECURITY_POLICY = [
 const SECURITY_HEADERS = {
 	'Content-Security-Policy': CONTENT_SECURITY_POLICY,
 	'Permissions-Policy':
-		'accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()',
+		'accelerometer=(), camera=(self), display-capture=(self), geolocation=(), gyroscope=(), magnetometer=(), microphone=(self), payment=(), usb=()',
 	'Referrer-Policy': 'no-referrer',
 	'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
 	'X-Content-Type-Options': 'nosniff',
@@ -104,6 +105,10 @@ export function resolveShardName(url) {
 export default {
 	async fetch(request, env, _ctx) {
 		const url = new URL(request.url);
+
+		if (url.pathname === '/api/calls' || url.pathname.startsWith('/api/calls/')) {
+			return withSecurityHeaders(await handleCallRequest(request, env, url));
+		}
 
 		// Handle WebSocket upgrade requests with per-room DO sharding
 		const upgradeHeader = request.headers.get('Upgrade');
