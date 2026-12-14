@@ -1,0 +1,153 @@
+// Compare a fresh copy of the public client with the main CI record.
+// Nothing from the room URL, chat state or local storage is an input.
+const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+export async function digest(bytes) {
+	return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+}
+export function knownBuild(build) {
+	return (
+		typeof build?.repository === 'string' &&
+		/^[a-zA-Z0-9-]{1,39}\/[a-zA-Z0-9_][a-zA-Z0-9._-]{0,99}$/.test(build.repository) &&
+		typeof build.commit === 'string' &&
+		/^[0-9a-f]{40}$/.test(build.commit)
+	);
+}
+export function checkProof(manifest, build) {
+	if (
+		!knownBuild(build) ||
+		manifest?.schema !== 1 ||
+		manifest.repository !== build.repository ||
+		manifest.commit !== build.commit ||
+		!Array.isArray(manifest.files) ||
+		!manifest.files.length ||
+		manifest.files.length > 256
+	)
+		return false;
+	let previous = '',
+		size = 0;
+	for (const file of manifest.files) {
+		if (
+			typeof file?.path !== 'string' ||
+			file.path <= previous ||
+			file.path.length > 256 ||
+			!/^[a-zA-Z0-9_./-]+$/.test(file.path) ||
+			file.path.split('/').some((p) => !p || p.startsWith('.')) ||
+			!/^[a-f0-9]{64}$/.test(file.sha256) ||
+			!Number.isSafeInteger(file.bytes) ||
+			file.bytes < 0
+		)
+			return false;
+		size += file.bytes;
+		previous = file.path;
+	}
+	return (
+		size <= 64 * 1024 * 1024 &&
+		manifest.files.some((f) => f.path === 'index.html') &&
+		manifest.files.some((f) => f.path.endsWith('.js')) &&
+		manifest.files.some((f) => f.path.endsWith('.css'))
+	);
+}
+
+const request = {
+	credentials: 'omit',
+	cache: 'no-store',
+	redirect: 'error',
+	referrerPolicy: 'no-referrer',
+};
+async function read(url, limit, signal) {
+	const res = await fetch(url, { ...request, signal });
+	if (!res.ok || !res.body) throw new Error('unavailable');
+	const reader = res.body.getReader(),
+		chunks = [];
+	let count = 0;
+	for (;;) {
+		const { value, done } = await reader.read();
+		if (done) break;
+		count += value.byteLength;
+		if (count > limit) {
+			await reader.cancel();
+			throw new Error('size');
+		}
+		chunks.push(value);
+	}
+	return new Blob(chunks).arrayBuffer();
+}
+function githubRecord(records, repository) {
+	if (!Array.isArray(records)) return null;
+	const item = records.find((r) => r?.context === 'VeilRoom / browser SHA-256');
+	const prefix = 'https://github.com/' + repository + '/actions/runs/';
+	if (
+		item?.state !== 'success' ||
+		item.creator?.login !== 'github-actions[bot]' ||
+		item.creator?.type !== 'Bot' ||
+		!/^sha256:[a-f0-9]{64}$/.test(item.description) ||
+		!item.target_url?.startsWith(prefix) ||
+		!/^\d+$/.test(item.target_url.slice(prefix.length))
+	)
+		return null;
+	return { expected: item.description.slice(7), run: item.target_url };
+}
+export async function verifyRelease(
+	build,
+	origin,
+	signal,
+	onProgress = () => {},
+	checkPage = () => true
+) {
+	if (!knownBuild(build)) return { state: 'unknown' };
+	const { repository, commit } = build;
+	const api = 'https://api.github.com/repos/' + repository + '/commits/';
+	const decode = (bytes) => new TextDecoder().decode(bytes);
+	let record;
+	try {
+		const statuses = await read(api + commit + '/statuses?per_page=100', 1024 * 1024, signal);
+		record = githubRecord(JSON.parse(decode(statuses)), repository);
+	} catch {
+		return { state: 'offline' };
+	}
+	if (!record) return { state: 'unpublished' };
+	let proof;
+	try {
+		const raw = await read(origin + '/build-proof.json', 128 * 1024, signal);
+		const fingerprint = await digest(raw);
+		if (fingerprint !== record.expected)
+			return { ...record, state: 'mismatch', file: 'build-proof.json' };
+		proof = JSON.parse(decode(raw));
+	} catch {
+		return { ...record, state: 'unavailable' };
+	}
+	if (!checkProof(proof, build)) return { ...record, state: 'invalid' };
+	const total = proof.files.length;
+	let done = 0;
+	for (const file of proof.files) {
+		onProgress(done, total);
+		const path = file.path;
+		try {
+			const bytes = await read(
+				origin + '/' + (path === 'index.html' ? '' : path),
+				file.bytes + 1024 * 1024,
+				signal
+			);
+			if (
+				bytes.byteLength !== file.bytes ||
+				(await digest(bytes)) !== file.sha256 ||
+				(path === 'index.html' && !checkPage(decode(bytes)))
+			) {
+				return { ...record, state: 'mismatch', file: path };
+			}
+		} catch {
+			return { ...record, state: 'unavailable', file: path };
+		}
+		done++;
+	}
+	onProgress(done, total);
+	// A newer commit and a modified bundle have different meanings.
+	let latest = null;
+	try {
+		const head = JSON.parse(decode(await read(api + 'main', 1024 * 1024, signal)));
+		if (/^[a-f0-9]{40}$/.test(head.sha)) latest = head.sha === commit;
+	} catch {
+		/* Keep the verified file result separate from main availability. */
+	}
+	return { ...record, state: 'match', total, latest };
+}
