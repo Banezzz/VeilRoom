@@ -4,7 +4,7 @@ Encrypted file transfer lets a user compress, split into 96 KB volumes, encrypt,
 
 ## Sub-features
 
-- `file-during-call` keeps encrypted chat attachments separate from WebRTC audio and video.
+- `file-during-call` keeps encrypted chat attachments separate from live microphone, camera, shared-screen and presentation audio tracks, captions and whiteboard events.
 - `file-modal-open`: Clicking the paperclip attach button or dragging a file over the window opens `.file-upload-modal`.
 - `file-queue-manage`: Users can add one or more files via `#file-upload-input` or drop zone, inspect names/total size, remove individual entries, clear all, or cancel (`Cancel`, close `×`, overlay click, or `Escape`).
 - `single-file-small`: Uploading a small file (~2 KB) sends `file_start`, a single `file_volume`, and `file_complete`, then unlocks Bob's download button.
@@ -14,7 +14,7 @@ Encrypted file transfer lets a user compress, split into 96 KB volumes, encrypt,
 
 ## How to get to it (user POV)
 
-- During an active call, collapse the gallery with `#call-toggle` and use the same attachment controls.
+- During a meeting, open the existing chat drawer with `#call-chat` or collapse the meeting with `#call-toggle`. Select the standard attachment control. Screen sharing uses `#call-share` and never opens a file transfer.
 - Click the attachment paperclip button (`.chat-attach-btn`) inside the chat composer.
 - Drag any file from the OS over the chat window (triggers `.chat-attach-btn` automatically to open `.file-upload-modal`).
 - Inside `.file-upload-modal`, click `.file-browse-btn` (backed by `<input type="file" id="file-upload-input" multiple>`) or drop files onto `#file-drop-zone`, then click `.file-upload-send-btn`.
@@ -34,7 +34,8 @@ Preconditions:
 - **Send and relay.** Click `.file-upload-send-btn`. Confirm Alice's `#chat-area` renders `.file-message` with matching `.file-name` (and NO visible download button for the sender) while Bob's `#chat-area` receives the `.file-message` card and unlocks `.file-download-btn` (`display !== 'none'` and `!disabled`).
 - **Decompress, download, and verify bytes on disk.** Click `.file-download-btn` on Bob's `.file-message` card. Wait for the downloaded file to finish writing to Bob's download directory (no `.crdownload` suffix), then compute its byte length and SHA-256 in Node and verify exact equality with the uploaded file.
 - **Check CSP and console cleanliness.** Confirm `0` `securitypolicyviolation` events (specifically verifying `fflate`'s async `deflate` / `inflate` `blob:` Web Workers are NOT blocked by CSP) and `0` uncaught exceptions.
-- **Optional concurrent transfer.** While a synthetic voice call is active, transfer the small file and verify its downloaded SHA-256. Confirm the call stays connected and no media recording or attachment appears when the call ends.
+- **Concurrent transfer.** In a synthetic video meeting, enable the camera and share a synthetic screen. Open `#call-chat`, transfer the small file and verify the downloaded SHA-256. Confirm that camera, shared video and audio continue while the download completes. Repeat with a private recipient and verify another caller has no attachment.
+- **Independent lifecycles.** Stop sharing during a multi-volume transfer. Confirm that the download still verifies and the camera remains available. End the meeting without leaving chat. Check attachment availability before clearing chat or exiting the room. Screen tracks, captions and whiteboard strokes should never appear in the download list.
 - **Proof.** Persist `report.json`, `alice.png`, and `bob.png` in `--evidence-dir`, confirming both file cards appear in Alice's and Bob's UI and exact SHA-256 hashes match on disk.
 
 ## Gotchas
