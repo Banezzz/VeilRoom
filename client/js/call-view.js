@@ -1,369 +1,576 @@
 import '../css/calls.css';
-import { t } from './util.i18n.js';
-import { callProfile } from './call-media.js';
-
-const icons = {
-	wave: 'M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4',
-	mic: 'M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v3',
-	camera:
-		'M5 5h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM16 10l5-3v10l-5-3',
-	share:
-		'M6 17H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2M12 21V9m-4 4 4-4 4 4',
-	focus: 'M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5M9 11a3 3 0 1 1 6 0 3 3 0 0 1-6 0M7 18q5-5 10 0',
-	leave: 'M2 13c2-7 18-7 20 0v3l-5 1-1-4a15 15 0 0 0-8 0l-1 4-5-1z',
-	expand: 'M7 10l5 5 5-5',
-	fullscreen: 'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5',
-};
-
-function icon(path) {
-	return `<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor"
-		stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-		<path d="${path}"/></svg>`;
-}
-
-function label(button, text) {
-	button.title = text;
-	button.setAttribute('aria-label', text);
-}
-
-function setText(element, value) {
-	if (element.textContent !== value) element.textContent = value;
-}
-
-function createTile() {
-	const tile = document.createElement('div');
-	tile.className = 'call-tile';
-	tile.innerHTML = `
-		<audio autoplay></audio>
-		<video playsinline autoplay muted disablepictureinpicture></video>
-		<button type="button" class="call-fullscreen">${icon(icons.fullscreen)}</button>
-		<span class="call-initial" aria-hidden="true"></span>
-		<div class="call-caption"><bdi class="call-name"></bdi><span class="call-state"></span></div>`;
-	const video = tile.querySelector('video');
-	const audio = tile.querySelector('audio');
-	const fullscreen = tile.querySelector('.call-fullscreen');
-	video.disableRemotePlayback = audio.disableRemotePlayback = true;
-	fullscreen.onclick = () => video.requestFullscreen?.().catch(() => {});
-	return {
-		tile,
-		video,
-		audio,
-		fullscreen,
-		name: tile.querySelector('.call-name'),
-		initial: tile.querySelector('.call-initial'),
-		status: tile.querySelector('.call-state'),
-	};
-}
-
-// Keep the audio element alive when camera tracks change or the grid is collapsed.
-function createGallery(grid, resume) {
-	const tiles = new Map();
-	const blocked = new Set();
-	function updatePlayback(el, denied) {
-		if (denied) blocked.add(el);
-		else blocked.delete(el);
-		resume.hidden = blocked.size === 0;
-	}
-
-	async function play(el) {
-		const source = el.srcObject;
-		try {
-			await el.play();
-			if (source === el.srcObject) updatePlayback(el, false);
-		} catch (error) {
-			if (source === el.srcObject && error.name === 'NotAllowedError') updatePlayback(el, true);
-		}
-	}
-	resume.onclick = () => blocked.forEach(play);
-
-	function attach(el, track) {
-		if (el.srcObject?.getTracks()[0] === track) return;
-		updatePlayback(el, false);
-		el.srcObject = track ? new MediaStream([track]) : null;
-		if (track) play(el);
-	}
-
-	return function renderGallery(participants) {
-		for (const [id, entry] of tiles) {
-			if (participants.some((p) => p.id === id)) continue;
-			attach(entry.video);
-			attach(entry.audio);
-			entry.tile.remove();
-			tiles.delete(id);
-		}
-		for (const p of participants) {
-			if (!tiles.has(p.id)) {
-				const entry = createTile();
-				tiles.set(p.id, entry);
-				grid.append(entry.tile);
-			}
-			const { tile, video, audio, name, initial, status, fullscreen } = tiles.get(p.id);
-			const picture = p.video ? p.stream?.getVideoTracks()[0] : undefined;
-			attach(audio, p.local ? undefined : p.stream?.getAudioTracks()[0]);
-			attach(video, picture);
-			video.hidden = !picture;
-			fullscreen.hidden = !picture || !video.requestFullscreen;
-			label(fullscreen, t('call.fullscreen'));
-			tile.dataset.local = String(p.local);
-			tile.dataset.connected = String(p.connected);
-			tile.classList.toggle('is-video', Boolean(picture));
-			tile.classList.toggle('is-screen', Boolean(p.screen && picture));
-			tile.classList.toggle('is-speaking', p.speaking && !p.muted);
-			setText(name, p.local ? t('call.me') : p.name);
-			setText(initial, Array.from(name.textContent)[0] || '?');
-			const info = [];
-			if (p.failed) info.push(t('call.routeFailed'));
-			else if (!p.connected && !p.local) info.push(t('status.connecting'));
-			else if (p.muted) info.push(t('call.muted'));
-			else if (p.speaking) info.push(t('call.speaking'));
-			if (p.screen && picture) info.push(t('call.screen'));
-			setText(status, info.join(' · '));
-		}
-	};
-}
+import { getCurrentLanguage } from './util.i18n.js';
+import { createDevices } from './meeting-view-devices.js';
+import { createGallery } from './meeting-view-gallery.js';
+import { createMembers } from './meeting-view-members.js';
+import { panelTemplate } from './meeting-view-template.js';
+import { icon, label, localize, setText, tr } from './meeting-view-ui.js';
 
 export function createCallView(actions) {
+	const container = document.getElementById('chat-container');
 	const panel = document.createElement('section');
 	panel.id = 'call-panel';
+	panel.className = 'call-ui';
 	panel.hidden = true;
-	// Only static markup and local icons. No peer-supplied data enters HTML.
-	panel.innerHTML = `
-		<div class="call-bar">
-			<button type="button" id="call-toggle" aria-controls="call-body" aria-expanded="false">
-				${icon(icons.wave)}<span id="call-summary" role="status"></span>${icon(icons.expand)}
-			</button>
-			<div id="call-controls">
-				<button type="button" id="call-mute">${icon(icons.mic)}</button>
-				<button type="button" id="call-camera">${icon(icons.camera)}</button>
-				<button type="button" id="call-share">${icon(icons.share)}</button>
-				<button type="button" id="call-focus">${icon(icons.focus)}</button>
-			</div>
-			<button type="button" id="call-leave">${icon(icons.leave)}<span></span></button>
-		</div>
-		<div id="call-error" role="alert"></div>
-		<button type="button" id="call-play" hidden></button>
-		<div id="call-body" hidden>
-			<div id="call-setup">
-				<div class="call-options">
-					<label class="call-field">
-						<span data-i18n="call.kind"></span>
-						<select id="call-kind">
-							<option value="standard"></option>
-							<option value="voice"></option>
-						</select>
-					</label>
-					<label class="call-field">
-						<span data-i18n="call.mode"></span>
-						<select id="call-mode">
-							<option value="relay" data-i18n="call.relay"></option>
-							<option value="sfu" data-i18n="call.sfu"></option>
-							<option value="direct" data-i18n="call.direct"></option>
-						</select>
-					</label>
-				</div>
-				<div id="call-info"></div>
-				<label class="call-check" id="call-warning">
-					<input type="checkbox" id="call-consent" autocomplete="off">
-					<span data-i18n="call.consent"></span>
-				</label>
-				<label class="call-field" id="call-code">
-					<span data-i18n="call.access"></span>
-					<input type="password" id="call-access" autocomplete="off" spellcheck="false"
-						aria-describedby="call-hint">
-					<small id="call-hint" data-i18n="call.hint"></small>
-				</label>
-				<div class="call-start">
-					<label class="call-check">
-						<input type="checkbox" id="call-video" autocomplete="off">
-						<span data-i18n="call.video"></span>
-					</label>
-					<button type="button" id="call-join"></button>
-				</div>
-			</div>
-			<div id="call-grid"></div>
-		</div>`;
-	document.getElementById('main-header').after(panel);
-	const get = (id) => panel.querySelector('#call-' + id);
+	panel.innerHTML = panelTemplate();
+	const header = document.getElementById('main-header');
+	header.after(panel);
+	const get = (id) => document.getElementById('call-' + id);
 	const toggle = get('toggle');
 	const body = get('body');
+	const code = get('access');
+	const consent = get('consent');
 	const mode = get('mode');
 	const kind = get('kind');
-	const consent = get('consent');
-	const code = get('access');
-	const camera = get('video');
 	const join = get('join');
-	const leave = get('leave');
-	const gallery = createGallery(get('grid'), get('play'));
+	const chatArea = document.getElementById('chat-area');
+	const chatClose = document.createElement('button');
+	chatClose.id = 'call-chat-close';
+	chatClose.type = 'button';
+	chatClose.hidden = true;
+	chatClose.innerHTML = icon('close');
+	panel.after(chatClose);
+
 	let current;
+	let noticeTimer;
+	let timer;
+	let side = '';
+	let unread = 0;
 	let setupKey;
+	let layout = 'grid';
+	let previousPresenter;
+	let previousPin;
+	let layoutBeforeShare;
+	let stage = false;
+	let lastVisible;
+	const active = () => current?.phase === 'active';
+	const gallery = createGallery(get, actions, notify);
+	const devices = createDevices(get, actions, gallery.setOutput);
+	const members = createMembers(
+		actions,
+		() => setSide(''),
+		() => {
+			if (stage) setSide('chat');
+			else if (side === 'people') setSide('');
+		}
+	);
+	const onclick = (id, handler) => {
+		get(id).onclick = handler;
+	};
+
+	function notify(message = '') {
+		clearTimeout(noticeTimer);
+		setText(get('notice'), message);
+		if (message) noticeTimer = setTimeout(() => notify(), 5000);
+	}
 
 	function clearInputs() {
-		consent.checked = false;
+		devices.clear();
 		code.value = '';
-		camera.checked = false;
+		consent.checked = get('video').checked = get('listen').checked = get('preblur').checked = false;
+		get('start-muted').checked = !!current?.meeting?.policy.muted;
 	}
 
-	function expand(open) {
-		toggle.setAttribute('aria-expanded', String(open));
-		body.hidden = !open;
-		if (!open) clearInputs();
+	function showDialog(id) {
+		const dialog = get(id + '-dialog');
+		if (!dialog.open) dialog.showModal();
+	}
+	function closeDialogs() {
+		for (const dialog of panel.querySelectorAll('dialog[open]')) dialog.close();
+	}
+	for (const close of panel.querySelectorAll('dialog [data-close]')) {
+		close.onclick = () => close.closest('dialog').close();
 	}
 
-	function updateForm() {
-		const direct = mode.value === 'direct';
-		const voiceOnly = kind.value === 'voice';
-		const supported = voiceOnly ? current.voiceSupported : current.supported;
-		const available = supported && (direct || Boolean(current.available[mode.value]));
-		const full = Boolean(current.mode && current.inviteCount >= current.limit);
-		for (const option of kind.options) {
-			const audio = option.value === 'voice';
-			const profile = callProfile(audio ? 'voice-' + mode.value : mode.value);
-			setText(option, t(audio ? 'call.voice' : 'call.standard').replace('{limit}', profile.limit));
+	function control(id, pressed, key, disabled = false) {
+		const el = get(id);
+		el.setAttribute('aria-pressed', String(pressed));
+		el.disabled = disabled;
+		label(el, tr(key));
+	}
+
+	function reportVisibility() {
+		const visible = active() && stage && !document.hidden;
+		if (active() && visible !== lastVisible) {
+			lastVisible = visible;
+			actions.visible(visible);
+		} else if (!active()) lastVisible = undefined;
+	}
+	document.addEventListener('visibilitychange', reportVisibility);
+	window.addEventListener('pagehide', clearInputs);
+
+	function updateUnread() {
+		get('unread').hidden = !unread;
+		setText(get('unread'), String(Math.min(99, unread)));
+	}
+	const messages = new MutationObserver((records) => {
+		if (!stage || side === 'chat') return;
+		for (const change of records) {
+			for (const node of change.addedNodes) {
+				if (node.matches?.('.bubble.other')) unread++;
+			}
 		}
-		camera.closest('label').hidden = voiceOnly;
-		get('warning').hidden = !direct || !available;
-		get('code').hidden = direct || !available;
+		updateUnread();
+	});
+	messages.observe(chatArea, { childList: true });
 
+	function setSide(target) {
+		side = target;
+		container.dataset.callSide = side;
+		chatClose.hidden = side !== 'chat';
+		control('people', side === 'people', 'people');
+		control('chat', side === 'chat', 'chat');
+		if (side === 'chat' || !stage) {
+			unread = 0;
+			updateUnread();
+			chatArea.scrollTop = chatArea.scrollHeight;
+		}
+		if (current) members.render(current, side);
+	}
+	chatClose.onclick = () => setSide('');
+	function expand(open) {
+		stage = !!(active() && open);
+		container.classList.toggle('meeting-view', stage);
+		panel.classList.toggle('is-compact', active() && !stage);
+		body.hidden = !open;
+		toggle.setAttribute('aria-expanded', String(open));
+		label(toggle, tr(active() ? (stage ? 'compact' : 'meeting') : 'room'));
+		if (!open) clearInputs();
+		if (!open || stage) setSide('');
+		reportVisibility();
+	}
+	toggle.onclick = () => {
+		expand(body.hidden);
+		if (current?.phase === 'idle') updateForm();
+	};
+	onclick('chat', () => {
+		if (!stage) expand(true);
+		setSide(side === 'chat' ? '' : 'chat');
+	});
+	onclick('people', () => {
+		if (active() && !stage) expand(true);
+		setSide(side === 'people' ? '' : 'people');
+	});
+	onclick('full', () => {
+		if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+		else container.requestFullscreen?.().catch(() => notify(tr('offline')));
+	});
+
+	function policyFromForm() {
+		return {
+			connection: mode.value,
+			voiceOnly: kind.value === 'voice',
+			chatOnly: kind.value === 'chat',
+			muted: get('default-muted').checked,
+			allowShare: get('allow-share').checked,
+			approval: get('approval').checked,
+		};
+	}
+	function updateForm() {
+		const mt = current.meeting;
+		const owner = current.isOwner;
+		const policy = mt?.policy;
+		const ongoing = !!mt?.meetingId;
+		const canEdit = owner && !ongoing && !!policy;
+		const form = policyFromForm();
+		const dirty = canEdit && Object.entries(form).some(([k, v]) => Reflect.get(policy, k) !== v);
+		get('policy').hidden = !canEdit;
+		mode.disabled = kind.disabled = !canEdit;
+		mode.closest('label').hidden = form.chatOnly;
+		get('policy-options').hidden = form.chatOnly;
+		get('allow-share').closest('label').hidden = form.voiceOnly;
+		get('policy-save').hidden = !dirty;
+		get('configure').disabled = !dirty || !current.connected;
+		const here = mt && (owner || mt.admitted.includes(current.selfId));
+		const waiting = mt?.waiting.includes(current.selfId);
+		const direct = current.mode === 'direct';
+		const needCode = owner && !direct && !mt?.authorized;
+		const supported = current.voiceOnly ? current.voiceSupported : current.supported;
+		const full = ongoing && mt.participants.length >= current.limit;
+		const canRequest = !here && !waiting && policy?.approval && !policy.chatOnly && !mt.locked;
+		const ready = here && !policy.chatOnly && !dirty && (ongoing || owner) && current.mode && !full;
+		const context = !mt
+			? 'connecting'
+			: policy.chatOnly
+				? 'chatOnly'
+				: full
+					? 'full'
+					: mt.locked && !here
+						? 'locked'
+						: waiting
+							? 'waiting'
+							: !owner && !ongoing
+								? 'waitHost'
+								: !here && !canRequest
+									? 'connecting'
+									: '';
+		const summary = context
+			? tr(context)
+			: dirty
+				? ''
+				: [
+						tr(current.voiceOnly ? 'voiceMeeting' : 'videoMeeting'),
+						current.mode && tr(current.mode),
+						current.limit && mt.participants.length + '/' + current.limit,
+					]
+						.filter(Boolean)
+						.join(' · ');
+		setText(get('policy-summary'), summary);
+		get('request').hidden = !canRequest;
+		get('request').disabled = !current.connected;
+		get('ready').hidden = !ready || !supported;
+		get('ready').classList.toggle('audio-ready', current.voiceOnly);
+		const available = current.mode && (direct || current.available[current.mode]);
 		setText(
 			get('info'),
-			!supported
-				? t('call.unsupported')
-				: available
-					? t('call.encryption') + ' ' + t('call.' + mode.value + 'Info')
-					: t('call.unavailable')
+			!ready
+				? ''
+				: !supported
+					? tr('unsupported')
+					: !available
+						? tr('unavailable')
+						: tr(current.mode + 'Info')
 		);
-		setText(join, full ? t('call.full') : current.mode ? t('call.join') : t('call.start'));
+		get('code').hidden = !ready || !needCode;
+		code.disabled = get('code').hidden;
+		if (code.disabled) code.value = '';
+		get('warning').hidden = !direct || !available;
+		get('video').closest('label').hidden = current.voiceOnly;
+		get('preblur').closest('label').hidden = current.voiceOnly || !current.blurSupported;
+		get('start-muted').disabled = get('listen').checked;
 		join.disabled =
-			full ||
+			!ready ||
+			!supported ||
 			!available ||
 			!current.connected ||
 			current.busy ||
-			(direct ? !consent.checked : !code.value.trim());
+			(direct && !consent.checked) ||
+			(needCode && !code.value.trim());
+		setText(join, tr(full ? 'full' : ongoing ? 'join' : 'start'));
 	}
 
-	mode.onchange = kind.onchange = () => {
-		clearInputs();
+	for (const control of get('policy').querySelectorAll('select,input')) {
+		control.onchange = () => {
+			clearInputs();
+			updateForm();
+		};
+	}
+	consent.onchange = code.oninput = updateForm;
+	get('listen').onchange = () => {
+		devices.render(current);
 		updateForm();
 	};
-	consent.onchange = code.oninput = updateForm;
+	onclick('configure', () => {
+		if (!current.isOwner || current.meeting?.meetingId) return;
+		actions.control('configure', { policy: policyFromForm() });
+	});
+	onclick('request', () => actions.control('request'));
 	join.onclick = () => {
-		const direct = mode.value === 'direct';
+		if (join.disabled) return;
 		const options = {
-			mode: mode.value,
-			voiceOnly: kind.value === 'voice',
-			accessCode: direct ? '' : code.value,
-			directConsent: direct && consent.checked,
-			video: camera.checked,
+			mode: current.mode,
+			voiceOnly: current.voiceOnly,
+			directConsent: current.mode === 'direct' && consent.checked,
+			listenOnly: get('listen').checked,
+			muted: get('start-muted').checked || get('listen').checked,
+			video: !current.voiceOnly && get('video').checked,
+			accessCode: !code.disabled && current.isOwner ? code.value.trim() : '',
+			micId: get('mic-id').value,
+			cameraId: get('camera-id').value,
+			blur: !current.voiceOnly && current.blurSupported && get('preblur').checked,
 		};
 		clearInputs();
 		updateForm();
 		actions.join(options);
 	};
-	toggle.onclick = () => {
-		expand(body.hidden);
-		if (current.phase === 'idle') updateForm();
-	};
-	panel.addEventListener('keydown', (event) => {
-		if (event.key === 'Escape' && !body.hidden) {
-			expand(false);
-			toggle.focus();
-		}
-	});
-	window.addEventListener('pagehide', clearInputs);
-	get('mute').onclick = () => actions.mute();
-	get('camera').onclick = () => actions.camera();
-	get('share').onclick = () => actions.share();
-	get('focus').onclick = () => actions.focus();
-	leave.onclick = () => actions.leave();
 
-	function control(id, pressed, key, disabled) {
-		const button = get(id);
-		button.setAttribute('aria-pressed', String(pressed));
-		button.disabled = disabled;
-		label(button, t('call.' + key));
+	function renderSetup() {
+		const mt = current.meeting;
+		const policy = mt?.policy;
+		const { relay, sfu } = current.available;
+		const key = JSON.stringify([
+			current.roomId,
+			current.isOwner,
+			policy,
+			mt?.meetingId,
+			mt?.authorized,
+			mt?.admitted.includes(current.selfId),
+			current.mode,
+			current.voiceOnly,
+			relay,
+			sfu,
+		]);
+		if (setupKey !== key) {
+			setupKey = key;
+			clearInputs();
+			for (const item of mode.options) {
+				item.hidden =
+					!['auto', 'direct'].includes(item.value) &&
+					!current.available[item.value] &&
+					policy?.connection !== item.value;
+			}
+			mode.value = current.isOwner ? policy?.connection || 'auto' : current.mode || 'auto';
+			kind.value = policy?.chatOnly ? 'chat' : current.voiceOnly ? 'voice' : 'standard';
+			get('default-muted').checked = !!policy?.muted;
+			get('allow-share').checked = !!policy?.allowShare;
+			get('approval').checked = !!policy?.approval;
+		}
+		updateForm();
+	}
+
+	function chooseLayout(value) {
+		if (!active()) return;
+		layout = value;
+		if (value !== 'speaker' && current.pinned) actions.pin(null);
+		if (current.mode === 'sfu' && !current.voiceOnly && current.focus !== (value !== 'grid'))
+			actions.focus();
+		renderLayout();
+	}
+	function renderLayout() {
+		const presenter = current.participants.find((p) => p.screen)?.id;
+		if (presenter !== previousPresenter) {
+			if (presenter) {
+				if (!previousPresenter) layoutBeforeShare = layout;
+				layout = 'present';
+			} else if (layout === 'present') layout = layoutBeforeShare || 'grid';
+			previousPresenter = presenter;
+		}
+		if (current.pinned && current.pinned !== previousPin) layout = 'speaker';
+		previousPin = current.pinned;
+		control('focus', layout === 'grid', 'grid');
+		control('speaker', layout === 'speaker', 'speaker');
+		control('present', layout === 'present', 'present');
+		get('present').hidden = !presenter;
+		gallery.render(current, layout);
+	}
+	onclick('focus', () => chooseLayout('grid'));
+	onclick('speaker', () => chooseLayout('speaker'));
+	onclick('present', () => chooseLayout('present'));
+
+	function openSettings() {
+		showDialog('devices');
+		devices.enumerate();
+	}
+	get('devices-dialog').addEventListener('close', devices.stopChecks);
+	onclick('setup-devices', openSettings);
+	onclick('devices', openSettings);
+	onclick('leave', () => actions.leave());
+	onclick('mute', () => actions.mute());
+	onclick('mute-accept', () => actions.respondMute(true));
+	onclick('mute-ignore', () => actions.respondMute(false));
+	onclick('camera', () => actions.camera());
+	onclick('blur', () => actions.blur());
+	get('quality').onchange = () => actions.quality(get('quality').value);
+	onclick('hand', () => actions.hand());
+	onclick('react', () => showDialog('reaction'));
+	get('reactions').onclick = (event) => {
+		const option = event.target.closest('button');
+		if (!option) return;
+		get('reaction-dialog').close();
+		actions.react(option.textContent);
+	};
+	onclick('board', () => actions.board());
+	onclick('captions', () => {
+		if (current.captions) actions.captions(get('lang').value);
+		else showDialog('caption');
+	});
+	onclick('caption-start', () => {
+		get('caption-dialog').close();
+		actions.captions(get('lang').value);
+	});
+
+	function share(replace = false) {
+		const stop = current.screen && !replace;
+		actions.share({
+			audio: !stop && get('share-audio').checked,
+			preset: get('preset').value,
+			replace,
+		});
+		get('share-audio').checked = false;
+	}
+	onclick('share', () => share());
+	onclick('stop-share', () => share());
+	onclick('share-options', () => showDialog('sharing'));
+	onclick('replace', () => showDialog('sharing'));
+	onclick('share-source', () => {
+		get('sharing-dialog').close();
+		share(current.screen);
+	});
+
+	const shortcuts = new Map([
+		['a', 'mute'],
+		['v', 'camera'],
+		['s', 'share'],
+		['h', 'hand'],
+		['c', 'chat'],
+	]);
+	onclick('pause', () => actions.sharePause());
+	document.addEventListener('keydown', (event) => {
+		if (event.defaultPrevented || event.repeat || document.querySelector('dialog[open]')) return;
+		if (event.key === 'Escape') {
+			if (side) setSide('');
+			else if (!body.hidden) {
+				expand(false);
+				toggle.focus();
+			}
+			return;
+		}
+		if (
+			!active() ||
+			!event.altKey ||
+			event.ctrlKey ||
+			event.metaKey ||
+			event.target.closest('input,textarea,select,[contenteditable]')
+		)
+			return;
+		const id = shortcuts.get(event.code.replace(/^Key/, '').toLowerCase());
+		if (!id || get(id).hidden || get(id).disabled) return;
+		event.preventDefault();
+		get(id).click();
+	});
+
+	function updateClock() {
+		const elapsed = Math.floor(Math.max(0, Date.now() - (current?.startedAt || Date.now())) / 1000);
+		const parts = [Math.floor(elapsed / 60) % 60, elapsed % 60];
+		if (elapsed >= 3600) parts.unshift(Math.floor(elapsed / 3600));
+		setText(get('time'), parts.map((n) => String(n).padStart(2, '0')).join(':'));
+	}
+
+	function renderActive() {
+		const mt = current.meeting;
+		const busy = current.busy;
+		const audioOnly = current.voiceOnly;
+		const blocked =
+			!current.screen &&
+			((!current.isOwner && !mt?.policy.allowShare) ||
+				(mt?.presenter && mt.presenter !== current.selfId));
+		control(
+			'mute',
+			current.muted,
+			current.listenOnly ? 'listener' : current.muted ? 'unmute' : 'mute',
+			current.listenOnly
+		);
+		control('camera', current.video, current.video ? 'cameraOff' : 'camera', busy);
+		control(
+			'share',
+			current.screen,
+			current.screen ? 'shareOff' : blocked ? 'shareLocked' : 'share',
+			busy || blocked
+		);
+		control('pause', current.screenPaused, current.screenPaused ? 'resume' : 'pause', busy);
+		setText(get('pause').querySelector('span'), tr(current.screenPaused ? 'resume' : 'pause'));
+		get('share-options').disabled = !!(busy || blocked);
+		get('stop-share').disabled = get('replace').disabled = !!busy;
+		get('share-bar').hidden = !current.screen;
+		setText(get('share-state'), tr(current.screenPaused ? 'paused' : 'screen'));
+		control('hand', current.hand, current.hand ? 'lower' : 'hand');
+		control('blur', current.blur, 'blur', busy);
+		control('board', current.board, 'board');
+		control('captions', current.captions, current.captions ? 'stopCaptions' : 'captions');
+		get('captions').hidden = !current.captionSupported || current.listenOnly;
+		get('camera').hidden = get('share').hidden = get('share-options').hidden = audioOnly;
+		get('blur').hidden = !current.blurSupported || audioOnly;
+		get('quality').value = current.qualityMode || 'auto';
+		get('mute-request').hidden = !current.muteRequested;
+		setText(get('transcript'), current.captionText || '');
+		updateClock();
+		renderLayout();
 	}
 
 	function render(state) {
-		const active = state.phase === 'active';
-		const idle = state.phase === 'idle';
-		if (!current || current.roomId !== state.roomId || !state.connected) expand(active);
-		else if (current.phase !== state.phase) expand(active || (idle && Boolean(state.error)));
+		const changed = current?.roomId !== state.roomId;
+		const transition = changed || current?.phase !== state.phase;
 		current = state;
-		panel.hidden = !state.roomId;
+		const idle = state.phase === 'idle';
+		const mt = state.meeting;
+		const pending = state.isOwner ? mt?.waiting.length || 0 : 0;
+		const live = active();
+		const count = mt?.participants.length || 0;
+		if (transition) {
+			closeDialogs();
+			clearInterval(timer);
+			notify();
+			clearInputs();
+			if (changed || idle) devices.reset();
+			previousPresenter = previousPin = null;
+			layout = state.focus ? 'speaker' : 'grid';
+			setupKey = null;
+			if (live) timer = setInterval(updateClock, 1000);
+			else {
+				if (document.fullscreenElement && container.contains(document.fullscreenElement))
+					document.exitFullscreen().catch(() => {});
+				gallery.render(state, 'grid');
+				get('share-audio').checked = false;
+				get('preset').value = 'text';
+				setText(get('transcript'), '');
+			}
+			expand(live || (idle && Boolean(state.error)));
+		}
+		if (!state.connected && idle && !body.hidden) expand(false);
+		panel.hidden = !state.roomId || (!!mt?.policy.chatOnly && !state.isOwner);
 		panel.dataset.phase = state.phase;
-		panel.dataset.voice = String(state.voiceOnly);
+		panel.dataset.voice = String(!!state.voiceOnly);
 		toggle.disabled = !state.connected || state.phase === 'joining';
 		get('setup').hidden = !idle;
-		get('grid').hidden = !active;
-		get('controls').hidden = !active;
-		leave.hidden = idle;
-		const summary = active
-			? state.participants.length < 2
-				? 'waiting'
-				: 'active'
+		get('stage').hidden =
+			get('heading').hidden =
+			get('controls').hidden =
+			get('layout').hidden =
+				!live;
+		get('active-settings').hidden = !live;
+		get('bottom').hidden = idle;
+		get('full').hidden = !live || !container.requestFullscreen;
+		get('people').hidden = !live && !pending;
+		get('requests').hidden = !pending;
+		setText(get('requests'), String(pending));
+		setText(get('count'), String(count));
+		get('reconnect').hidden = !state.reconnecting;
+		setText(get('room'), state.roomName || '');
+		const summary = live
+			? state.voiceOnly
+				? 'voiceActive'
+				: state.participants.length < 2
+					? 'waiting'
+					: 'active'
 			: !idle
 				? 'joining'
-				: state.mode
-					? 'invited'
-					: 'room';
+				: !mt
+					? 'connecting'
+					: mt.policy.chatOnly
+						? 'chatOnly'
+						: mt.meetingId
+							? 'invited'
+							: 'room';
 		setText(
 			get('summary'),
-			t('call.' + (state.voiceOnly && active ? 'voiceActive' : summary))
-				.replace('{count}', active ? state.participants.length : state.inviteCount)
+			tr(summary)
+				.replace('{count}', live ? state.participants.length : count)
 				.replace('{limit}', state.limit)
 		);
 		setText(get('error'), state.error || '');
-		const leaveLabel = t(active ? 'call.leave' : 'call.cancel');
-		label(leave, leaveLabel);
-		setText(leave.querySelector('span'), leaveLabel);
-
-		if (idle) {
-			const { relay, sfu } = state.available;
-			const key = JSON.stringify([state.roomId, state.mode, state.voiceOnly, relay, sfu]);
-			if (setupKey !== key) {
-				setupKey = key;
-				clearInputs();
-				kind.disabled = mode.disabled = Boolean(state.mode);
-				kind.value =
-					state.voiceOnly || (!state.mode && !state.supported && state.voiceSupported)
-						? 'voice'
-						: 'standard';
-				for (const option of mode.options) {
-					option.hidden =
-						option.value !== 'direct' &&
-						!state.available[option.value] &&
-						option.value !== state.mode;
-				}
-				mode.value = state.mode || (relay ? 'relay' : sfu ? 'sfu' : 'direct');
-			}
-			updateForm();
-		} else setupKey = null;
-		if (active) {
-			control('mute', state.muted, state.muted ? 'unmute' : 'mute', false);
-			control(
-				'camera',
-				state.video && !state.screen,
-				state.video && !state.screen ? 'cameraOff' : 'camera',
-				state.busy || state.screen
-			);
-			control('share', state.screen, state.screen ? 'shareOff' : 'share', state.busy);
-			control('focus', state.focus, state.focus ? 'focusOff' : 'focus', state.busy);
-			get('camera').hidden = state.voiceOnly;
-			get('focus').hidden = state.voiceOnly || state.mode !== 'sfu';
-			get('share').hidden = state.voiceOnly || !navigator.mediaDevices?.getDisplayMedia;
-		}
-		gallery(active ? state.participants : []);
+		const leaveLabel = tr(live ? 'leave' : 'cancel');
+		label(get('leave'), leaveLabel);
+		setText(get('leave').querySelector('span'), leaveLabel);
+		devices.render(state);
+		if (idle) renderSetup();
+		if (live) renderActive();
+		else get('mute-request').hidden = get('share-bar').hidden = true;
+		members.render(state, side);
 	}
 
-	function localize() {
-		panel.setAttribute('aria-label', t('call.room'));
-		setText(get('play'), t('call.play'));
-		for (const element of panel.querySelectorAll('[data-i18n]')) {
-			setText(element, t(element.dataset.i18n));
+	function localizePanel() {
+		localize(panel);
+		label(panel, tr('room'));
+		label(chatClose, tr('close'));
+		label(get('controls'), tr('controls'));
+		label(toggle, tr(active() ? (stage ? 'compact' : 'meeting') : 'room'));
+		get('lang').value = getCurrentLanguage() === 'zh' ? 'zh-CN' : 'en-US';
+		if (current) {
+			render(current);
+			members.render(current, side, true);
 		}
-		if (current) render(current);
 	}
-	window.addEventListener('languageChange', localize);
-	localize();
+	window.addEventListener('languageChange', localizePanel);
+	localizePanel();
 	return { render };
 }
