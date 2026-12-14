@@ -1,3 +1,4 @@
+import { bindBubble, bindPreview, detachChat } from './chat-expiry.js';
 // Import necessary modules
 // 导入必要的模块
 import {
@@ -38,6 +39,7 @@ const CHECK_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="13" heigh
 // Render the chat area
 // 渲染聊天区域
 export function renderChatArea() {
+	detachChat();
 	const chatArea = $id('chat-area');
 	if (!chatArea) return;
 	if (activeRoomIndex < 0 || !roomsData[activeRoomIndex]) {
@@ -46,19 +48,19 @@ export function renderChatArea() {
 	}
 	chatArea.innerHTML = '';
 	roomsData[activeRoomIndex].messages.forEach(m => {
-		if (m.type === 'me') addMsg(m.text, true, m.msgType || 'text', m.timestamp);
+		if (m.type === 'me') addMsg(m.text, true, m.msgType || 'text', m.timestamp, m);
 		else if (m.type === 'system') addSystemMsg(m.text, true, m.timestamp);
-		else addOtherMsg(m.text, m.userName, m.avatar, true, m.msgType || 'text', m.timestamp)
+		else addOtherMsg(m.text, m.userName, m.avatar, true, m.msgType || 'text', m.timestamp, m)
 	})
 }
 
 // Add a message to the chat area
 // 添加消息到聊天区域
-export function addMsg(text, isHistory = false, msgType = 'text', timestamp = null) {
+export function addMsg(text, isHistory = false, msgType = 'text', timestamp = null, record = null) {
 	let ts = isHistory ? timestamp : (timestamp || Date.now());
 	if (!ts) return;
 	if (!isHistory && activeRoomIndex >= 0) {
-		pushMessage(roomsData[activeRoomIndex], {
+		record = pushMessage(roomsData[activeRoomIndex], {
 			type: 'me',
 			text,
 			msgType,
@@ -123,12 +125,13 @@ export function addMsg(text, isHistory = false, msgType = 'text', timestamp = nu
 		class: className
 	}, `<span class="bubble-content">${contentHtml}</span><span class="bubble-meta">${time}</span><button class="bubble-copy-btn" title="${copyBtnLabel}" aria-label="${copyBtnLabel}">${COPY_ICON_SVG}</button>`);
 	chatArea.appendChild(div);
+	bindBubble(record, div);
 	chatArea.scrollTop = chatArea.scrollHeight
 }
 
 // Add a message from another user to the chat area
 // 添加来自其他用户的消息到聊天区域
-export function addOtherMsg(msg, userName = '', _avatar = '', isHistory = false, msgType = 'text', timestamp = null) {
+export function addOtherMsg(msg, userName = '', _avatar = '', isHistory = false, msgType = 'text', timestamp = null, record = null) {
 	if (!userName && activeRoomIndex >= 0) {
 		const rd = roomsData[activeRoomIndex];
 		// 优先使用文件消息自带的 userName 字段
@@ -211,6 +214,7 @@ export function addOtherMsg(msg, userName = '', _avatar = '', isHistory = false,
 		avatarEl.innerHTML = cleanSvg
 	}
 	chatArea.appendChild(bubbleWrap);
+	bindBubble(record, bubbleWrap);
 	chatArea.scrollTop = chatArea.scrollHeight
 }
 
@@ -333,23 +337,20 @@ export function setupImagePreview() {
 	on($id('chat-area'), 'click', function(e) {
 		const target = e.target;
 		if (target.tagName === 'IMG' && target.closest('.bubble-content')) {
-			showImageModal(target.src)
+			showImageModal(target.src, target)
 		}
 	})
 }
 
 // Show the image modal
 // 显示图片模态框
-export function showImageModal(src) {
+export function showImageModal(src, target) {
 	const modal = createElement('div', {
 		class: 'img-modal-bg'
-	}, `<div class="img-modal-blur"></div><div class="img-modal-content img-modal-content-overflow"><img src="${src}"class="img-modal-img"/><span class="img-modal-close">&times;</span></div>`);
+	}, `<div class="img-modal-blur"></div><div class="img-modal-content img-modal-content-overflow"><img class="img-modal-img"/><span class="img-modal-close">&times;</span></div>`);
 	document.body.appendChild(modal);
-	on($('.img-modal-close', modal), 'click', () => modal.remove());
-	on(modal, 'click', (e) => {
-		if (e.target === modal) modal.remove()
-	});
 	const img = $('img', modal);
+	img.src = src;
 	let scale = 1;
 	let isDragging = false;
 	let lastX = 0,
@@ -408,11 +409,15 @@ export function showImageModal(src) {
 		updateTransform()
 	});
 	const cleanup = () => {
+		detach?.();
+		img.removeAttribute('src');
+		modal.remove();
 		off(window, 'mousemove', onMouseMove);
 		off(window, 'mouseup', onMouseUp);
 		document.body.style.userSelect = ''
 	};
-	on(modal, 'remove', cleanup);
+	const detach = target && bindPreview(target, cleanup);
+	on(modal, 'click', (e) => { if (e.target === modal) cleanup(); });
 	on($('.img-modal-close', modal), 'click', cleanup);
 	updateTransform()
 }

@@ -1,0 +1,231 @@
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
+import {
+	activeRoomIndex,
+	clearOnMeetingLeave,
+	clearRoomHistory,
+	emergencyExit,
+	exitRoom,
+	getNewRoomData,
+	handleClientMessage,
+	pushMessage,
+	roomsData,
+	switchRoom,
+} from '../../client/js/room.js';
+import { addMsg, addOtherMsg, setupImagePreview } from '../../client/js/chat.js';
+import { dismissChatNotifications } from '../../client/js/chat-expiry.js';
+import { notifyMessage } from '../../client/js/util.settings.js';
+import { sendVolumes } from '../../client/js/util.file.js';
+
+function createRoom(expiry) {
+	const room = getNewRoomData();
+	const policy = { expiry };
+	const state = { meeting: { policy }, screen: false };
+	room.call = { state: () => state, leave: vi.fn(), depart: vi.fn() };
+	room.chat = { destruct: vi.fn() };
+	room.password = 'secret';
+	room.roomName = 'room-' + roomsData.length;
+	roomsData.push(room);
+	switchRoom(roomsData.indexOf(room));
+	return room;
+}
+function receive(room, type, data, sentAt = Date.now()) {
+	handleClientMessage(roomsData.indexOf(room), {
+		clientId: 'Bob',
+		username: 'Bob',
+		type,
+		data,
+		sentAt,
+	});
+}
+
+beforeEach(() => {
+	vi.useFakeTimers();
+	document.body.innerHTML = '<div id="chat-area"></div><div id="room-list"></div>';
+	window.fileTransfers = new Map();
+	window.addOtherMsg = addOtherMsg;
+});
+afterEach(() => {
+	while (activeRoomIndex >= 0) exitRoom(true);
+	delete window.addOtherMsg;
+	window.fileTransfers.clear();
+	localStorage.removeItem('settings');
+	document.body.replaceChildren();
+	document.documentElement.style.visibility = '';
+	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
+	vi.useRealTimers();
+});
+
+describe('ephemeral room payloads', () => {
+	it('uses the authenticated send timestamp, caps future timestamps and never renders expired traffic', () => {
+		const room = createRoom('sent300');
+		receive(room, 'text_private', 'almost expired', Date.now() - 299000);
+		receive(room, 'text', 'already expired', Date.now() - 310000);
+		receive(room, 'text', 'future clock', Date.now() + 3600000);
+		expect(document.body.textContent).not.toContain('already expired');
+		expect(room.messages).toHaveLength(2);
+		vi.advanceTimersByTime(1000);
+		expect(document.body.textContent).not.toContain('almost expired');
+		expect(room.messages.map((m) => m.text)).toEqual(['future clock']);
+		vi.advanceTimersByTime(299000);
+		expect(room.messages).toHaveLength(0);
+		expect(document.querySelector('.message-expiry')).toBeNull();
+	});
+
+	it('keeps unread messages in another room, begins on local visibility and continues after a switch', () => {
+		const source = createRoom('read60');
+		const other = createRoom('off');
+		receive(source, 'text', 'held');
+		vi.advanceTimersByTime(62000);
+		expect(source.messages).toHaveLength(1);
+		expect(source.unreadCount).toBe(1);
+		switchRoom(roomsData.indexOf(source));
+		const area = document.querySelector('#chat-area');
+		const bubble = area.firstElementChild;
+		const bounds = { top: 10, bottom: 50, left: 10, right: 250, height: 40 };
+		area.getBoundingClientRect = () => bounds;
+		bubble.getBoundingClientRect = () => bounds;
+		vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+		vi.spyOn(document, 'elementFromPoint').mockReturnValue(document.body);
+		vi.advanceTimersByTime(62000);
+		expect(source.messages).toHaveLength(1);
+		document.elementFromPoint.mockReturnValue(bubble);
+		vi.advanceTimersByTime(500);
+		switchRoom(roomsData.indexOf(other));
+		addMsg('kept');
+		vi.advanceTimersByTime(60000);
+		expect(source.messages).toHaveLength(0);
+		expect(other.messages.map((m) => m.text)).toEqual(['kept']);
+		expect(area.textContent).toContain('kept');
+		switchRoom(roomsData.indexOf(source));
+		expect(area.textContent).not.toContain('held');
+	});
+
+	it('closes an open private-image preview and cancels a pending send without touching unrelated files', async () => {
+		const room = createRoom('read10');
+		setupImagePreview();
+		receive(room, 'image_private', {
+			text: 'private photo',
+			images: ['data:image/png;base64,aA=='],
+		});
+		document.querySelector('.bubble-img').click();
+		expect(document.querySelector('.img-modal-img')).not.toBeNull();
+		vi.advanceTimersByTime(10000);
+		expect(document.querySelector('.img-modal-img')).toBeNull();
+		expect(room.messages).toHaveLength(0);
+
+		room.call.state().meeting.policy.expiry = 'sent300';
+		window.fileTransfers.set('upload', {
+			fileId: 'upload',
+			roomId: room.roomId,
+			status: 'sending',
+		});
+		window.fileTransfers.set('different', {
+			fileId: 'different',
+			roomId: 'another',
+			status: 'completed',
+		});
+		room.chat.connection = { bufferedAmount: 2 * 1024 * 1024 };
+		const send = vi.fn();
+		const pending = sendVolumes('upload', ['volume'], send);
+		pushMessage(
+			room,
+			{ type: 'me', msgType: 'file', text: { fileId: 'upload' } },
+			Date.now() - 299500
+		);
+		vi.advanceTimersByTime(500);
+		await expect(pending).resolves.toBe(false);
+		expect(send).not.toHaveBeenCalled();
+		expect([...window.fileTransfers.keys()]).toEqual(['different']);
+	});
+
+	it('discards expired background file volumes, badge and cached metadata before switching back', () => {
+		const source = createRoom('sent1800');
+		createRoom('off');
+		const fileId = 'sealed';
+		receive(
+			source,
+			'file_start_private',
+			{ type: 'file_start', fileId, fileName: 'sample.bin', totalVolumes: 1 },
+			Date.now() - 1799000
+		);
+		receive(source, 'file_volume_private', {
+			type: 'file_volume',
+			fileId,
+			volumeIndex: 0,
+			volumeData: 'abcdef',
+		});
+		receive(source, 'file_complete_private', { type: 'file_complete', fileId });
+		const transfer = window.fileTransfers.get(fileId);
+		expect(transfer.volumeData).toEqual(['abcdef']);
+		vi.advanceTimersByTime(1000);
+		expect(transfer.volumeData).toHaveLength(0);
+		expect(window.fileTransfers.has(fileId)).toBe(false);
+		expect(source.unreadCount).toBe(0);
+		expect(source.messages).toHaveLength(0);
+		switchRoom(0);
+		expect(document.querySelector('.file-message')).toBeNull();
+	});
+
+	it('clears on meeting leave even after losing room state, and preserves off-mode history on ordinary leave', () => {
+		const room = createRoom('off');
+		addMsg('untimed');
+		clearOnMeetingLeave(room);
+		expect(room.messages).toHaveLength(1);
+		clearRoomHistory(room);
+		room.call.state().meeting.policy.expiry = 'leave';
+		addMsg('sensitive');
+		room.call.state().meeting = null;
+		clearOnMeetingLeave(room);
+		expect(room.messages).toHaveLength(0);
+		expect(document.querySelector('.bubble')).toBeNull();
+	});
+
+	it('suppresses desktop previews when sharing any room and never broadcasts expiring messages to the OS', () => {
+		const close = vi.fn();
+		const notified = vi.fn();
+		class Notification {
+			static permission = 'granted';
+			constructor(...args) {
+				this.close = close;
+				notified(...args);
+			}
+		}
+		vi.stubGlobal('Notification', Notification);
+		localStorage.setItem('settings', JSON.stringify({ notify: true }));
+		const room = createRoom('off');
+		notifyMessage(room.roomName, 'text', 'ordinary', 'Alice');
+		expect(notified).toHaveBeenCalledOnce();
+		room.call.state().screen = true;
+		dismissChatNotifications();
+		expect(close).toHaveBeenCalledOnce();
+		notifyMessage('other room', 'text', 'while sharing', 'Alice');
+		room.call.state().screen = false;
+		room.call.state().meeting.policy.expiry = 'read10';
+		notifyMessage(room.roomName, 'text', 'ephemeral', 'Alice');
+		expect(notified).toHaveBeenCalledOnce();
+	});
+
+	it('panic closes all calls and sockets and removes drafts, login fields and pending expiry references', () => {
+		const a = createRoom('sent300'),
+			b = createRoom('read10');
+		const handles = [a, b].map((r) => ({ call: r.call, chat: r.chat }));
+		receive(a, 'text', 'hidden');
+		addMsg('visible');
+		document.body.insertAdjacentHTML(
+			'beforeend',
+			'<input id="password" value="secret"><div class="draft">draft</div>'
+		);
+		const replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {});
+		emergencyExit();
+		expect(replace).toHaveBeenCalledWith(window.location.origin + window.location.pathname);
+		for (const { call, chat } of handles) {
+			expect(call.depart).toHaveBeenCalledOnce();
+			expect(chat.destruct).toHaveBeenCalledOnce();
+		}
+		expect([a.password, b.password]).toEqual(['', '']);
+		expect(roomsData).toHaveLength(0);
+		expect(document.body.textContent).toBe('');
+		expect(document.querySelector('#password')).toBeNull();
+	});
+});

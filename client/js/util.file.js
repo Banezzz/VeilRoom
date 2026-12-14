@@ -57,6 +57,7 @@ function getTransferRoom(transfer) {
 // DOM element cache for file progress updates (reduces querySelectorAll calls)
 // DOM元素缓存用于文件进度更新（减少querySelectorAll调用）
 const fileElementCache = new Map();
+const preparing = new Set();
 
 // Register a file element in the cache for efficient updates
 // 在缓存中注册文件元素以便高效更新
@@ -336,7 +337,7 @@ function readFileAsArrayBuffer(file) {
 
 // Decompress volumes back to file
 // 将分卷解压回文件
-async function decompressVolumesToFile(volumes, fileName, originalHash = null) {
+async function decompressVolumesToFile(volumes, fileName, originalHash, available) {
 	try {
 		// Combine all volumes using base64 decoding
 		const combinedData = volumes.map(volume => {
@@ -373,6 +374,7 @@ async function decompressVolumesToFile(volumes, fileName, originalHash = null) {
 					}
 				}
 				
+				if (!available()) return resolve();
 				// Create blob and download
 				const blob = new Blob([decompressed]);
 				const url = URL.createObjectURL(blob);
@@ -395,7 +397,7 @@ async function decompressVolumesToFile(volumes, fileName, originalHash = null) {
 
 // Decompress archive volumes to multiple files
 // 将归档分卷解压为多个文件
-async function decompressArchiveToFiles(volumes, fileManifest, archiveHash = null) {
+async function decompressArchiveToFiles(volumes, fileManifest, archiveHash, available) {
 	try {
 		// Combine all volumes using base64 decoding
 		const combinedData = volumes.map(volume => {
@@ -455,6 +457,7 @@ async function decompressArchiveToFiles(volumes, fileManifest, archiveHash = nul
 					const fileData = decompressed.slice(dataOffset, dataOffset + fileSize);
 					dataOffset += fileSize;
 					
+					if (!available()) return resolve();
 					// Create and download file
 					const blob = new Blob([fileData]);
 					const url = URL.createObjectURL(blob);
@@ -546,6 +549,8 @@ async function handleFilesUpload(files, onSend, roomId = null) {
 
 	const fileId = generateFileId();
 	const transferRoomId = roomId !== null && roomId !== undefined ? roomId : getActiveRoomId();
+	const pending = { roomId: transferRoomId };
+	preparing.add(pending);
 
 	try {
 		// Progress tracking (stubs for future use)
@@ -563,6 +568,7 @@ async function handleFilesUpload(files, onSend, roomId = null) {
 			showProgress();
 
 			const { volumes, originalSize, compressedSize, originalHash } = await compressFileToVolumes(file);
+			if (!preparing.has(pending)) return;
 
 			updateProgress();
 
@@ -609,6 +615,7 @@ async function handleFilesUpload(files, onSend, roomId = null) {
 			showProgress();
 
 			const { volumes, originalSize, compressedSize, archiveHash, fileCount, fileManifest } = await compressFilesToArchive(files);
+			if (!preparing.has(pending)) return;
 
 			updateProgress();
 
@@ -658,10 +665,13 @@ async function handleFilesUpload(files, onSend, roomId = null) {
 		}
 
 	} catch (error) {
+		if (!preparing.has(pending)) return;
 		console.error('File compression error:', error);
 		if (window.addSystemMsg) {
 			window.addSystemMsg(`Failed to compress files: ${error.message}`);
 		}
+	} finally {
+		preparing.delete(pending);
 	}
 }
 
@@ -687,33 +697,34 @@ export function cancelFileTransfer(fileId) {
 	return true;
 }
 
-// Clean up file transfers belonging to a specific room by stable roomId
-// 按稳定的 roomId 清理特定房间的文件传输
+// Forget one transfer by both room and file ID, including a running sender.
+export function forgetFileTransfer(fileId, roomId) {
+	const transfers = getFileTransfers();
+	const transfer = transfers?.get(fileId);
+	if (!transfer || roomId === null || roomId === undefined) return false;
+	const owner = typeof roomId === 'string' ? transfer.roomId : transfer.roomIndex;
+	if (owner !== roomId) return false;
+	if (transfer._sendTimer) clearTimeout(transfer._sendTimer);
+	if (transfer.status === 'sending' || transfer.status === 'receiving') {
+		transfer.status = 'cancelled';
+	}
+	transfer._resolveSend?.(false);
+	transfer.receivedVolumes?.clear();
+	if (transfer.volumeData) transfer.volumeData.length = 0;
+	unregisterFileElement(fileId);
+	transfers.delete(fileId);
+	return true;
+}
+
 export function cleanupRoomFileTransfers(roomId) {
 	const transfers = getFileTransfers();
 	if (!transfers || roomId === undefined || roomId === null) return 0;
-
+	for (const pending of preparing) {
+		if (pending.roomId === roomId) preparing.delete(pending);
+	}
 	let removed = 0;
-	for (const [fileId, transfer] of Array.from(transfers.entries())) {
-		const matchesRoom = typeof roomId === 'string'
-			? transfer.roomId === roomId
-			: transfer.roomIndex === roomId;
-
-		if (matchesRoom) {
-			if (transfer._sendTimer) {
-				clearTimeout(transfer._sendTimer);
-				transfer._sendTimer = null;
-			}
-			if (transfer.status === 'sending' || transfer.status === 'receiving') {
-				transfer.status = 'cancelled';
-			}
-			if (typeof transfer._resolveSend === 'function') {
-				transfer._resolveSend(false);
-			}
-			unregisterFileElement(fileId);
-			transfers.delete(fileId);
-			removed++;
-		}
+	for (const fileId of transfers.keys()) {
+		if (forgetFileTransfer(fileId, roomId)) removed++;
 	}
 	return removed;
 }
@@ -1010,13 +1021,15 @@ export function updateFileProgress(fileId) {
 
 // Handle incoming file messages
 // 处理接收到的文件消息
-export function handleFileMessage(message, isPrivate = false, roomId = null, isActiveRoom = true) {
+export function handleFileMessage(message, isPrivate = false, roomId = null, isActiveRoom = true, record = null) {
 	if (!message || !message.type) return;
-	const { type } = message;
+	const { type, fileId } = message;
+	const existing = getFileTransfers()?.get(fileId);
+	if (existing && (type === 'file_start' || (roomId !== null && existing.roomId !== roomId))) return;
 
 	switch (type) {
 		case 'file_start':
-			handleFileStart(message, isPrivate, roomId, isActiveRoom);
+			handleFileStart(message, isPrivate, roomId, isActiveRoom, record);
 			break;
 		case 'file_volume':
 			handleFileVolume(message);
@@ -1029,7 +1042,7 @@ export function handleFileMessage(message, isPrivate = false, roomId = null, isA
 
 // Handle file start message
 // 处理文件开始消息
-function handleFileStart(message, isPrivate, roomId = null, isActiveRoom = true) {
+function handleFileStart(message, isPrivate, roomId = null, isActiveRoom = true, record = null) {
 	const transfers = getFileTransfers();
 	if (!transfers) return;
 
@@ -1098,7 +1111,7 @@ function handleFileStart(message, isPrivate, roomId = null, isActiveRoom = true)
 			};
 		}
 
-		window.addOtherMsg(displayData, userName, userName, false, isPrivate ? 'file_private' : 'file');
+		window.addOtherMsg(displayData, userName, userName, false, isPrivate ? 'file_private' : 'file', record?.timestamp, record);
 	}
 }
 
@@ -1110,7 +1123,7 @@ function handleFileVolume(message) {
 	const { fileId, volumeIndex, volumeData } = message;
 	const transfer = transfers.get(fileId);
 
-	if (!transfer || transfer.status === 'cancelled') return;
+	if (!transfer || transfer.status !== 'receiving') return;
 	if (!Number.isInteger(volumeIndex) || volumeIndex < 0 || volumeIndex >= transfer.totalVolumes) {
 		return;
 	}
@@ -1129,7 +1142,7 @@ function handleFileComplete(message) {
 	const { fileId } = message;
 	const transfer = transfers.get(fileId);
 
-	if (!transfer || transfer.status === 'cancelled') return;
+	if (!transfer || transfer.status !== 'receiving') return;
 
 	// 检查是否所有分卷都已接收
 	if (transfer.totalVolumes > 0 && transfer.receivedVolumes.size === transfer.totalVolumes) {
@@ -1145,18 +1158,20 @@ function handleFileComplete(message) {
 export async function downloadFile(fileId) {
 	const transfer = window.fileTransfers.get(fileId);
 	if (!transfer || transfer.status !== 'completed') return;
+	const available = () => window.fileTransfers.get(fileId) === transfer;
 	
 	try {
 		if (transfer.isArchive) {
 			// Download archive as multiple files
-			await decompressArchiveToFiles(transfer.volumeData, transfer.fileManifest, transfer.archiveHash);
+			await decompressArchiveToFiles(transfer.volumeData, transfer.fileManifest, transfer.archiveHash, available);
 			// 删除系统提示
 		} else {
 			// Download single file
-			await decompressVolumesToFile(transfer.volumeData, transfer.fileName, transfer.originalHash);
+			await decompressVolumesToFile(transfer.volumeData, transfer.fileName, transfer.originalHash, available);
 			// 删除系统提示
 		}
 	} catch (error) {
+		if (!available()) return;
 		console.error('Download error:', error);
 		window.addSystemMsg(`Failed to download: ${error.message}`);
 	}

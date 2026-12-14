@@ -1,3 +1,4 @@
+import { allowChatNotification, rememberNotification } from './chat-expiry.js';
 // Import DOM utility functions
 // 导入 DOM 工具函数
 import {
@@ -584,9 +585,7 @@ function showDesktopNotification(roomName, text, msgType, sender) {
 	} else {
 		body = truncateText(text)
 	}
-	new Notification(`#${roomName}`, {
-		body
-	})
+	rememberNotification(new Notification(`#${roomName}`, { body }));
 }
 
 /**
@@ -598,6 +597,7 @@ function showDesktopNotification(roomName, text, msgType, sender) {
  * @param {string} sender - Sender name
  */
 export function notifyMessage(roomName, msgType, text, sender) {
+	if (!allowChatNotification(roomName)) return;
 	const settings = loadSettings();
 	if (settings.notify) {
 		showDesktopNotification(roomName, text, msgType, sender)

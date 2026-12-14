@@ -227,6 +227,10 @@ window.addEventListener('DOMContentLoaded', () => {
 	// 设置图片粘贴功能
 	// Setup image paste functionality
 	const imagePasteHandler = setupImagePaste('.input-message-input');
+	window.addEventListener('nodecrypt:discard-draft', () => {
+		imagePasteHandler?.clearImages();
+		input?.replaceChildren();
+	});
 	
 	if (input) {
 		input.focus(); // 自动聚焦 / Auto focus
