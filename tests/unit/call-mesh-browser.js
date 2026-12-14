@@ -223,6 +223,30 @@ try {
 			);
 			await left.setVideo(camera(480));
 			await until(() => b.videoWidth === 480, 'camera switch');
+			// Inject only the RTT observation. ICE, encrypted RTP, codecs and playback stay real.
+			await right.setVideo(camera(320));
+			await until(() => a.videoWidth === 320 && b.videoWidth === 480, 'two cameras');
+			for (const pc of pcs) {
+				const getStats = pc.getStats.bind(pc);
+				pc.getStats = async () => {
+					const stats = new Map(await getStats());
+					for (const [id, item] of stats) {
+						if (item.type === 'candidate-pair')
+							stats.set(id, { ...item, currentRoundTripTime: 0.62 });
+					}
+					return stats;
+				};
+			}
+			await until(() => report?.rtt === 620 && report.quality === 'poor', 'high RTT detected');
+			await until(() => a.videoWidth === 160 && b.videoWidth === 240, 'both cameras scaled down');
+			const frames = (video) => video.getVideoPlaybackQuality().totalVideoFrames;
+			const first = [frames(a), frames(b)];
+			await until(
+				() => frames(a) >= first[0] + 5 && frames(b) >= first[1] + 5,
+				'remote video continues on both sides under sustained high RTT'
+			);
+			console.log('Both cameras continue at reduced resolution under high RTT');
+			await right.setVideo(null);
 			await right.setAudio(null);
 			await until(() => a.srcObject?.getTracks().length === 0, 'listen-only restored');
 			left.close();

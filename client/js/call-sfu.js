@@ -159,7 +159,6 @@ export async function createSFU({
 		subscriber,
 		focused = null;
 	let visible = true;
-	let limited = false;
 	let reconnecting = false;
 	let replacements = 0;
 	const monitor = networkMonitor({
@@ -170,10 +169,6 @@ export async function createSFU({
 			return links;
 		},
 		onQuality,
-		onLevel(level) {
-			limited = level === 2;
-			scheduleRefresh();
-		},
 	});
 	function close() {
 		if (signal.aborted) return;
@@ -418,9 +413,10 @@ export async function createSFU({
 		for (const [id, tracks] of peers) {
 			for (const [tag, entry] of tracks) {
 				if (isScreen(entry.role) && !canReceiveScreen(id)) continue;
+				// Network quality adjusts encoding, never the set of selected cameras.
 				if (
 					kindOf(entry.role) === 'audio' ||
-					(visible && (isScreen(entry.role) || (!limited && (!focused || focused === id))))
+					(visible && (isScreen(entry.role) || !focused || focused === id))
 				)
 					desired.set(tag, entry);
 			}

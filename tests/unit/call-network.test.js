@@ -64,8 +64,7 @@ it('allocates receiving bytes by participant and role across SSRC resets and res
 
 it('backs off on high loss, retains speech, and waits for stable recovery before raising bitrate', async () => {
 	vi.useFakeTimers();
-	const report = vi.fn(),
-		change = vi.fn();
+	const report = vi.fn();
 	const sender = {
 		track: {},
 		getParameters: () => ({ encodings: [{}] }),
@@ -77,7 +76,6 @@ it('backs off on high loss, retains speech, and waits for stable recovery before
 	const monitor = networkMonitor({
 		links: () => [{ pc, incoming, outgoing }],
 		onQuality: report,
-		onLevel: change,
 	});
 	let received = 0,
 		lost = 0;
@@ -115,7 +113,8 @@ it('backs off on high loss, retains speech, and waits for stable recovery before
 	expect(rate()).toBe(reduced);
 	await tick(0);
 	expect(rate()).toBeGreaterThan(reduced);
-	expect(change.mock.calls).toEqual([[2], [0]]);
+	expect(sender.setParameters.mock.calls.map(([params]) => params.encodings[0].maxFramerate))
+		.toEqual([5, 24]);
 	monitor.close();
 	await vi.advanceTimersByTimeAsync(10000);
 	expect(report).toHaveBeenCalledTimes(4);

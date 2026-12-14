@@ -66,7 +66,6 @@ export function meshPeer({
 	let visible = true;
 	let remoteDemand = 'all';
 	let remoteScreen = false;
-	let level = 0;
 	const pending = [];
 	let sentDescription = false;
 	let receivedDescription = false;
@@ -84,10 +83,6 @@ export function meshPeer({
 			return [{ pc, incoming: entries, outgoing: entries }];
 		},
 		onQuality: (_, report) => onQuality?.(report),
-		onLevel(value) {
-			level = value;
-			ask();
-		},
 	});
 
 	function tag(sender, receiver, role) {
@@ -128,7 +123,8 @@ export function meshPeer({
 		return chain;
 	}
 	function demand() {
-		return !visible ? 'audio' : level === 2 ? 'screen' : 'all';
+		// A slow route still needs a camera. Only visibility changes media demand.
+		return visible ? 'all' : 'audio';
 	}
 	function ask() {
 		if (!closed && sentDescription && !voiceOnly)
