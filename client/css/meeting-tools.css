@@ -258,3 +258,30 @@
 		gap: 3px;
 	}
 }
+
+#call-peer-details bdi {
+	overflow-wrap: anywhere;
+}
+#call-peer-details label {
+	display: flex;
+	gap: 10px;
+	align-items: center;
+	flex-wrap: wrap;
+}
+#call-peer-details input {
+	flex: 1;
+	min-width: 72px;
+	accent-color: var(--call-accent);
+}
+#call-peer-details output {
+	min-width: 4ch;
+}
+
+#call-panel .call-connection {
+	min-height: 26px;
+	min-width: 26px;
+	height: 26px;
+}
+#call-peer-details p {
+	overflow-wrap: anywhere;
+}

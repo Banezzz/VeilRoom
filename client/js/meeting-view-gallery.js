@@ -17,11 +17,11 @@ function makeTile() {
 		<span class="call-raised" hidden>✋</span>
 		<span class="call-reaction" aria-live="polite"></span>
 		<div class="call-caption">
+			<button type="button" class="call-connection">${icon('wifi')}</button>
 			<span class="call-levels" aria-hidden="true">${icon('wave')}</span>
 			<span class="call-mic-off" hidden>${icon('mic')}</span>
 			<bdi class="call-name"></bdi>
 			<span class="call-state"></span>
-			<button type="button" class="call-connection">${icon('wifi')}</button>
 		</div>`;
 	const video = tile.querySelector('video');
 	const audio = tile.querySelector('audio');
@@ -94,6 +94,44 @@ export function createGallery(get, actions, onNetwork) {
 	const resume = get('play');
 	resume.hidden = true;
 	const tiles = new Map();
+	const network = document.createElement('dialog');
+	network.id = 'call-peer-details';
+	network.innerHTML =
+		'<div class="call-dialog-title"><bdi></bdi><button type="button">×</button></div><p></p><label><span></span><input type="range" min="0" max="100" step="1"><output></output></label>';
+	get('panel').append(network);
+	const slider = network.querySelector('input');
+	const outputValue = network.querySelector('output');
+	const dismiss = network.querySelector('button');
+	dismiss.onclick = () => network.close();
+	let inspected;
+	function peerDetails(id, name, audio, details) {
+		if (inspected !== id) return;
+		const zh = getCurrentLanguage() === 'zh';
+		setText(network.querySelector('bdi'), name);
+		setText(network.querySelector('p'), details);
+		const caption = zh ? '本机播放音量' : 'Local playback volume';
+		network.setAttribute('aria-label', name + ' · ' + caption);
+		setText(network.querySelector('span'), caption);
+		label(dismiss, tr('close'));
+		slider.value = Math.round(audio.volume * 100);
+		setText(outputValue, slider.value + '%');
+		slider.oninput = () => {
+			audio.volume = Number(slider.value) / 100;
+			if (Math.abs(audio.volume * 100 - Number(slider.value)) > 0.5) {
+				slider.value = Math.round(audio.volume * 100);
+				onNetwork(
+					zh ? '当前设备请使用系统音量控制。' : 'Use the system volume controls on this device.'
+				);
+			}
+			setText(outputValue, slider.value + '%');
+		};
+	}
+	network.onclose = () => {
+		inspected = null;
+		slider.oninput = null;
+		network.querySelector('bdi').textContent = network.querySelector('p').textContent = '';
+		network.removeAttribute('aria-label');
+	};
 	const blocked = new Set();
 	const share = get('presentation');
 	const content = get('content');
@@ -298,6 +336,7 @@ export function createGallery(get, actions, onNetwork) {
 		setText(mini.querySelector('bdi'), title);
 		for (const [id, entry] of tiles) {
 			if (participants.some((p) => p.id === id)) continue;
+			if (inspected === id) network.close();
 			attach(entry.video);
 			attach(entry.audio);
 			entry.tile.remove();
@@ -363,7 +402,12 @@ export function createGallery(get, actions, onNetwork) {
 			if (details) {
 				quality.dataset.quality = p.quality.quality;
 				label(quality, details);
-				quality.onclick = () => onNetwork(name.textContent + ' · ' + details);
+				peerDetails(p.id, name.textContent, audio, details);
+				quality.onclick = () => {
+					inspected = p.id;
+					peerDetails(p.id, name.textContent, audio, details);
+					network.showModal();
+				};
 			}
 		}
 		if (galleryCount !== participants.length || previous !== layout) {
