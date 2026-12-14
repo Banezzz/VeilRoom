@@ -139,8 +139,8 @@ const labels = new Map(
 		paused: ['共享已暂停', 'Sharing paused'],
 		mask: ['选择来源后遮挡敏感区域', 'Redact sensitive areas before sharing'],
 		shareHint: [
-			'优先选择标签页或单个窗口，避免共享会议本身和私人通知。',
-			'Choose a tab or window to avoid sharing this meeting and private notifications.',
+			'建议只分享单个窗口。应用会隐藏新消息通知，请另行关闭系统通知。遮罩固定在画面位置，不会跟随滚动内容。',
+			'Prefer a single tab. Chat alerts are hidden. Silence system notifications separately. Redactions stay fixed when content scrolls.',
 		],
 		shareSource: ['选择要共享的内容', 'Choose what to share'],
 		shareLocked: [

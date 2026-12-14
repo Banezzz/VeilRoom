@@ -285,6 +285,23 @@ export function createRoomCall(room, render, available) {
 		s.totals?.observe(id, report.bytes);
 		const p = s.peers.get(id);
 		if (!p) return;
+		const degraded = report.quality === 'poor' || report.quality === 'reconnecting';
+		if (
+			degraded &&
+			report.quality !== p.quality?.quality &&
+			Date.now() - (s.lastWarning || 0) > 20000
+		) {
+			s.lastWarning = Date.now();
+			notice(
+				s,
+				report.quality === 'reconnecting'
+					? text(
+							'连接中断，正在重连。对方可能暂时听不到你。',
+							'Reconnecting. Other people may not hear you.'
+						)
+					: text('网络不稳定，正在优先保障语音。', 'Unstable connection. Prioritizing audio.')
+			);
+		}
 		p.quality = report;
 		render();
 	}

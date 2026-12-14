@@ -7,8 +7,9 @@ const defaults = { mute: 'a', camera: 'v', share: 's', hand: 'h', chat: 'c', pri
 const key = 'nodecrypt.shortcuts.v1';
 function valid(values) {
 	return (
-		Object.keys(defaults).every((name) => /^[a-z]$/.test(values?.[name])) &&
-		new Set(Object.keys(defaults).map((name) => values[name])).size === Object.keys(defaults).length
+		Object.keys(defaults).every((name) => /^[a-z]$/.test(values && Reflect.get(values, name))) &&
+		new Set(Object.keys(defaults).map((name) => Reflect.get(values, name))).size ===
+			Object.keys(defaults).length
 	);
 }
 function load() {
@@ -23,7 +24,7 @@ function load() {
 let keys = load();
 export function shortcutFor(code) {
 	const letter = code.replace(/^Key/, '').toLowerCase();
-	return Object.keys(defaults).find((name) => keys[name] === letter);
+	return Object.keys(defaults).find((name) => Reflect.get(keys, name) === letter);
 }
 let current;
 let dialog;
@@ -130,13 +131,13 @@ export function showPrivacy() {
 		const select = document.createElement('select');
 		select.name = id;
 		for (const ch of 'abcdefghijklmnopqrstuvwxyz') select.add(new Option(ch.toUpperCase(), ch));
-		select.value = keys[id];
+		select.value = Reflect.get(keys, id);
 		controls.set(id, select);
 		label.append(select);
 		form.querySelector('.key-grid').append(label);
 	});
 	view.querySelector('.reset').onclick = () => {
-		for (const [name, select] of controls) select.value = defaults[name];
+		for (const [name, select] of controls) select.value = Reflect.get(defaults, name);
 	};
 	form.onsubmit = (e) => {
 		e.preventDefault();

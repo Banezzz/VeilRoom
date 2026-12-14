@@ -28,7 +28,7 @@ const messages = {
 };
 
 export function messageFor(code) {
-	const entry = Object.hasOwn(messages, code) ? messages[code] : messages.policy;
+	const entry = Object.hasOwn(messages, code) ? Reflect.get(messages, code) : messages.policy;
 	return entry[getCurrentLanguage() === 'zh' ? 0 : 1];
 }
 

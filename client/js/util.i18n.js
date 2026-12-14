@@ -451,16 +451,16 @@ const LANGUAGES = {
 
 			// Safety Number verification
 			'security.pq_badge': 'PQ',
-			'security.verify_safety_number': '验证安全码',
-			'security.verify_peer_label': '验证 {name} 的安全码',
-			'security.safety_number_title': '安全码验证',
+			'security.verify_safety_number': '验证身份验证码',
+			'security.verify_peer_label': '验证 {name} 的身份验证码',
+			'security.safety_number_title': '身份验证码验证',
 			'security.safety_number_peer': '对端成员',
 			'security.cipher_suite_label': '密码套件',
 			'security.default_cipher_suite': 'X25519 + ML-KEM-768 · AES-256-GCM',
 			'security.safety_number_desc': '请通过其他可信渠道（语音通话、当面或独立通信工具）与 {name} 逐组核对以下 8 组安全码。完全一致即可确认当前后量子混合加密会话未遭受主动中间人（MITM）攻击。',
 			'security.copy_fingerprint': '复制指纹',
-			'security.fingerprint_copied': '安全码已复制到剪贴板！',
-			'security.copy_fingerprint_failed': '复制失败，安全码：',
+			'security.fingerprint_copied': '身份验证码已复制到剪贴板！',
+			'security.copy_fingerprint_failed': '复制失败，身份验证码：',
 			'security.close': '关闭',
 
 			// Room calls

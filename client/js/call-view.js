@@ -189,7 +189,7 @@ export function createCallView(actions) {
 
 	function policyFromForm() {
 		return {
-			connection: mode.value,
+			connection: current.meeting?.directOnly ? current.meeting.policy.connection : mode.value,
 			voiceOnly: kind.value === 'voice',
 			chatOnly: kind.value === 'chat',
 			muted: get('default-muted').checked,
@@ -208,7 +208,8 @@ export function createCallView(actions) {
 		const form = policyFromForm();
 		const dirty = canEdit && Object.entries(form).some(([k, v]) => Reflect.get(policy, k) !== v);
 		get('policy').hidden = !canEdit;
-		mode.disabled = kind.disabled = !canEdit;
+		kind.disabled = !canEdit;
+		mode.disabled = !canEdit || !!mt?.directOnly;
 		mode.closest('label').hidden = form.chatOnly;
 		get('policy-options').hidden = form.chatOnly;
 		get('allow-share').closest('label').hidden = get('multi-share').closest('label').hidden =
@@ -344,6 +345,7 @@ export function createCallView(actions) {
 			policy,
 			mt?.meetingId,
 			mt?.authorized,
+			mt?.directOnly,
 			mt?.locked,
 			mt?.admitted.includes(current.selfId),
 			current.mode,
@@ -360,7 +362,11 @@ export function createCallView(actions) {
 					!current.available[item.value] &&
 					policy?.connection !== item.value;
 			}
-			mode.value = current.isOwner ? policy?.connection || 'auto' : current.mode || 'auto';
+			mode.value = mt?.directOnly
+				? 'direct'
+				: current.isOwner
+					? policy?.connection || 'auto'
+					: current.mode || 'auto';
 			kind.value = policy?.chatOnly ? 'chat' : current.voiceOnly ? 'voice' : 'standard';
 			get('default-muted').checked = !!policy?.muted;
 			get('allow-share').checked = !!policy?.allowShare;
