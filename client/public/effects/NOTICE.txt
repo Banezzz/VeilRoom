@@ -1,0 +1,6 @@
+MediaPipe Tasks Vision and the Selfie Segmenter landscape model
+Copyright Google LLC. Distributed under Apache License 2.0 (see LICENSE.txt).
+https://github.com/google-ai-edge/mediapipe
+https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter_landscape/float16/1/selfie_segmenter_landscape.tflite
+Model SHA-256 490e9ea734313e0de10fa0cd9e3c6133e36ea4db2b7a49bde9ef019f72796b8e
+The bundled runtime files are copied from the version pinned in package-lock.json.
