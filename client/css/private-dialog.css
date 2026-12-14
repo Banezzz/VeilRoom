@@ -104,3 +104,42 @@
 .private-dialog .warning {
 	color: #c44a32;
 }
+.privacy-center dl {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	font-size: 13px;
+	gap: 8px 10px;
+}
+.privacy-center dt {
+	color: var(--text-secondary);
+}
+.privacy-center dd {
+	text-align: right;
+	font-weight: 600;
+	margin: 0;
+}
+.privacy-center details {
+	border-block: 1px solid var(--border-primary);
+	padding: 12px 0;
+}
+.privacy-center summary {
+	cursor: pointer;
+}
+.privacy-center .key-grid {
+	display: grid;
+	gap: 8px;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.privacy-center #panic-exit {
+	margin-top: 14px;
+	border-color: #dc443e;
+	color: #e55743;
+	width: 100%;
+	font-weight: 600;
+}
+#call-secure[role='button'] {
+	cursor: pointer;
+}
+#call-secure[role='button']:focus-visible {
+	outline: 2px solid var(--accent-600);
+}

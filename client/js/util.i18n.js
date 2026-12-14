@@ -91,6 +91,7 @@ const LANGUAGES = {
 			
 			// Actions and menu
 			'action.share': 'Invite people',
+			'action.privacy':'Privacy & security',
 			'action.clear_chat': 'Clear Chat & Cache',
 			'action.exit': 'Exit',
 			'action.emoji': 'Emoji',
@@ -342,6 +343,7 @@ const LANGUAGES = {
 			
 			// Actions and menu
 			'action.share': '邀请成员',
+			'action.privacy':'隐私与安全',
 			'action.clear_chat': '清空聊天与缓存',
 			'action.exit': '退出',
 			'action.emoji': '表情',

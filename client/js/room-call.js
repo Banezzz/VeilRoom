@@ -1,3 +1,6 @@
+import { createCollaboration } from './meeting-tools-session.js';
+import { clearOnMeetingLeave, dismissChatNotifications } from './chat-expiry.js';
+import { showInvitations } from './invitations.js';
 import { createLocalAudio } from './local-audio.js';
 import { supportsMedia } from './call-media.js';
 import { getCurrentLanguage } from './util.i18n.js';
@@ -38,6 +41,12 @@ export function createRoomCall(room, render, available) {
 	const supported = supportsMedia();
 	const voiceSupported = supportsMedia(true);
 	const invites = new Map();
+	const fingerprints = new Map();
+	let securityNotice = null;
+	function securityEvent(message) {
+		securityNotice = {message, at:Date.now()};
+	}
+	const presentingNow=(id)=>controller.state?.presenters?.includes(id) || controller.state?.presenter===id;
 	let session = null;
 	let error = '';
 	const self = () => room.chat?.clientId;
@@ -53,7 +62,7 @@ export function createRoomCall(room, render, available) {
 		const participants =
 			s?.phase === 'active'
 				? [s.local, ...s.peers.values()].map((p) => {
-						const presenting = p.screen && meeting?.presenter === p.id;
+						const presenting = p.screen && presentingNow(p.id);
 						return {
 							id: p.id,
 							local: p === s.local,
@@ -85,6 +94,12 @@ export function createRoomCall(room, render, available) {
 			selfId: self(),
 			meeting,
 			isOwner: owner(),
+			invitation: room.invitation,
+			collab: s?.collab,
+			securityNotice,
+			protectedPeers: room.userList.filter(u=>room.chat?.isPeerSecured?.(u.clientId)).length,
+			mask:!!s?.mask,
+			inputLive: s?.stream?.getAudioTracks()?.some(track=>track.enabled && track.readyState==='live')||false,
 			users: room.userList.map((u) => ({
 				id: u.clientId,
 				name: u.username || u.userName || u.name,
@@ -170,6 +185,16 @@ export function createRoomCall(room, render, available) {
 		});
 	}
 	function announce(id) {
+		const user=room.userMap?.[id];
+		if(user?.username && user.safetyNumber && room.chat?.isPeerSecured?.(id)){
+			const before=fingerprints.get(user.username);
+			if(before && before!==user.safetyNumber){
+				securityEvent(text('同昵称成员的身份验证码已变化，请重新核对。','A familiar name has a different verification code. Verify it again.'));
+				render();
+			}
+			if(fingerprints.size>=80)fingerprints.delete(fingerprints.keys().next().value);
+			fingerprints.set(user.username,user.safetyNumber);
+		}
 		controller.admitPeers();
 		const s = session;
 		if (s?.phase !== 'active' || s.reconnecting) return;
@@ -204,6 +229,9 @@ export function createRoomCall(room, render, available) {
 			clearTimeout(s.captionTimer);
 			stopCaption(s);
 			s.board?.destroy();
+			s.collab?.destroy();
+			s.mask?.close();
+			if(s.seated) clearOnMeetingLeave(room);
 			s.effect?.close();
 			s.camera?.stop();
 			stop(s.screenStream);
@@ -236,7 +264,7 @@ export function createRoomCall(room, render, available) {
 		return Promise.all(transports(s).map((t) => t[method](...args)));
 	}
 	function visible(s) {
-		return !document.hidden && s.visible;
+		return !!s.pip || (!document.hidden && s.visible);
 	}
 	function syncVisibility(s) {
 		if (!s) return;
@@ -256,7 +284,7 @@ export function createRoomCall(room, render, available) {
 		if (previous?.meetingId !== next?.meetingId) invites.clear();
 		if (s?.seated && (s.meetingId !== next?.meetingId || !next.participants.includes(self()))) {
 			leave(
-				event === 'kick' || event === 'expired'
+				event === 'kick' || event === 'expired' || event === 'budget'
 					? messageFor(event)
 					: text('本次会议已结束。', 'Meeting ended.'),
 				false
@@ -269,8 +297,9 @@ export function createRoomCall(room, render, available) {
 			for (const id of s.peers.keys()) if (!next.participants.includes(id)) drop(id);
 			for (const id of next.participants)
 				if (!previous?.participants.includes(id) && id !== self()) announce(id);
-			if (previous?.presenter !== next.presenter) {
-				if (next.presenter !== self() && s.local.screen) stopShare(s, false);
+			s.collab?.sync();
+			if (previous?.presenters?.join() !== next.presenters?.join()) {
+				if (!presentingNow(self()) && s.local.screen) stopShare(s, false);
 				for (const t of transports(s)) t.refreshSubscriptions?.();
 			}
 			if (previous?.owner !== next.owner) s.board?.close();
@@ -322,6 +351,7 @@ export function createRoomCall(room, render, available) {
 		s.meter.forget(id);
 		s.totals?.forget(id);
 		p.link?.close();
+		if(s.sfu)securityEvent(text('成员离会，正在轮换媒体密钥。','A participant left. Rotating media keys.'));
 		if (s.sfu) Promise.resolve(s.sfu.remove(id)).catch(() => fail(s, networkError()));
 		select(s);
 		render();
@@ -368,6 +398,7 @@ export function createRoomCall(room, render, available) {
 			p.link = null;
 			render();
 		};
+		if(s.sfu)securityEvent(text('成员加入，正在轮换媒体密钥。','A participant joined. Rotating media keys.'));
 		if (s.sfu) Promise.resolve(s.sfu.add(id)).catch(failed);
 		else {
 			p.link = meshPeer({
@@ -394,7 +425,7 @@ export function createRoomCall(room, render, available) {
 						render();
 					}
 				},
-				canReceiveScreen: () => controller.state?.presenter === id,
+				canReceiveScreen: () => presentingNow(id),
 				onScreen: (stream) => {
 					if (current()) {
 						p.screenStream = stream;
@@ -477,6 +508,7 @@ export function createRoomCall(room, render, available) {
 			Promise.resolve(s.sfu.receive(id, data)).catch(() => fail(s, networkError()));
 		if (type === 'reaction') reaction(peer, data);
 		if (type === 'caption' && !peer.muted) caption(s, peer.name, data);
+		if(type==='collab')s.collab?.receive(id,data);
 		if (type === 'board') s.board?.receive(data, controller.state?.owner === id);
 	}
 	function notice(s, message) {
@@ -569,7 +601,7 @@ export function createRoomCall(room, render, available) {
 					render();
 				}
 			},
-			canReceiveScreen: (id) => controller.state?.presenter === id,
+			canReceiveScreen: (id) => presentingNow(id),
 			onScreen(id, stream) {
 				const p = s.peers.get(id);
 				if (p && current()) {
@@ -635,7 +667,7 @@ export function createRoomCall(room, render, available) {
 			profile.voiceOnly !== voiceOnly
 		)
 			return leave(messageFor('stale'));
-		if (!owner() && !m.meetingId) return leave(messageFor('not_started'));
+
 		if (!m.admitted.includes(self())) return leave(messageFor('approval'));
 		if (m.locked && !owner()) return leave(messageFor('locked'));
 		if (m.participants.length >= profile.limit) return leave(messageFor('full'));
@@ -752,6 +784,13 @@ export function createRoomCall(room, render, available) {
 			if (mode === 'sfu') await startSFU(s);
 			if (aborted()) return;
 			s.phase = 'active';
+			s.collab=createCollaboration({
+				send:(data,target)=>target ? signal(s,target,'collab',data) : notify(s,'collab',data),
+				selfId:s.local.id,hostId:()=>controller.state?.owner,
+				participants:()=>controller.state?.participants||[],
+				presenter:()=>controller.state?.presenter,
+				presenters:()=>controller.state?.presenters||[],render
+			});
 			s.startedAt = Date.now();
 			s.board = meetingBoard({
 				send: (data) => notify(s, 'board', data),
@@ -910,6 +949,8 @@ export function createRoomCall(room, render, available) {
 		s.screenStream = new MediaStream();
 		s.local.screenStream = null;
 		s.local.screen = false;
+		s.mask?.close();s.mask=null;
+		s.collab?.clearScreen();
 		s.screenPaused = false;
 		stop(old);
 		if (release) controller.command('unshare', { meetingId: s.meetingId }).catch(() => {});
@@ -926,7 +967,7 @@ export function createRoomCall(room, render, available) {
 		if (!s || s.busy || s.profile.voiceOnly) return;
 		if (s.local.screen && !replace) return stopShare(s, true);
 		if (!owner() && !m.policy.allowShare) return;
-		if (m.presenter && m.presenter !== self()) {
+		if(!presentingNow(self()) && (m.presenters?.length||0)>=(m.policy.multiShare?2:1)) {
 			error = messageFor('presenter');
 			render();
 			return;
@@ -941,6 +982,7 @@ export function createRoomCall(room, render, available) {
 				fps = motion ? 30 : preset === 'text' ? 8 : 15;
 			// Capture must start inside the user's gesture. Nothing is published
 			// until the authoritative presenter lease has been granted.
+			dismissChatNotifications();
 			media = await navigator.mediaDevices.getDisplayMedia({
 				video: {
 					width: { ideal: motion ? 1280 : 1920 },
@@ -957,12 +999,13 @@ export function createRoomCall(room, render, available) {
 			await controller.command('share', { meetingId: s.meetingId });
 			granted = true;
 			if (session !== s) return stop(media);
-			if (track.readyState !== 'live' || controller.state.presenter !== self())
+			if (track.readyState !== 'live' || !presentingNow(self()))
 				throw new Error('presenter');
 			const old = s.screenStream;
 			s.screenStream = media;
 			s.local.screenStream = media;
 			s.local.screen = true;
+			s.collab?.newScreen();
 			s.screenPaused = false;
 			stop(old);
 			track.onended = () => {
@@ -1037,6 +1080,8 @@ export function createRoomCall(room, render, available) {
 		render();
 	}
 	const actions = {
+		invite:()=>showInvitations(room),
+		pip(value){if(session){session.pip=!!value;syncVisibility(session);}},
 		join,
 		control,
 		mute,
@@ -1083,6 +1128,7 @@ export function createRoomCall(room, render, available) {
 			const s = active();
 			if (!s?.local.screen) return;
 			s.screenPaused = !s.screenPaused;
+			s.collab?.newScreen();
 			for (const track of s.screenStream.getTracks()) track.enabled = !s.screenPaused;
 			render();
 		},
@@ -1133,6 +1179,7 @@ export function createRoomCall(room, render, available) {
 	return {
 		actions,
 		state,
+		invite: (op,options)=>controller.command(op,options),
 		update: controller.update,
 		reset,
 		depart,

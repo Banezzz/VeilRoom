@@ -64,7 +64,7 @@ export function setupRoomCalls() {
 	if (callView) return;
 	const active = () => roomsData[activeRoomIndex]?.call?.actions;
 	const methods = ['join', 'leave', 'camera', 'share', 'sharePause', 'mute', 'focus', 'control',
-		'hand', 'react', 'pin', 'quality', 'visible', 'device', 'blur', 'board', 'captions', 'respondMute'];
+		'invite', 'audioSettings', 'videoSettings', 'pip', 'hand', 'react', 'pin', 'quality', 'visible', 'device', 'blur', 'board', 'captions', 'respondMute'];
 	callView = createCallView(Object.fromEntries(methods.map((key) =>
 		[key, (...args) => active()?.[key](...args)]
 	)));

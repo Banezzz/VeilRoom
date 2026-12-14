@@ -110,13 +110,7 @@ const settings = `
 			</label>
 			${button('blur', null, 'blur', true)}
 		</div>
-		<small class="call-shortcuts"><span data-call-label="shortcut"></span>
-			<kbd>Alt + A</kbd> <span data-call-label="microphone"></span>
-			<kbd>Alt + V</kbd> <span data-call-label="cameraDevice"></span>
-			<kbd>Alt + S</kbd> <span data-call-label="share"></span>
-			<kbd>Alt + H</kbd> <span data-call-label="hand"></span>
-			<kbd>Alt + C</kbd> <span data-call-label="chat"></span>
-		</small>
+		<div class="call-actions">${button('privacy', 'shield', 'privacyCenter', true)}${button('invite', null, 'invitePeople', true)}</div>
 	</div>`;
 const shareOptions = `
 	<label class="call-field">

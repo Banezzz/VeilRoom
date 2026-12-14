@@ -116,6 +116,8 @@ const labels = new Map(
 		reactions: ['表情回应', 'Reactions'],
 		board: ['加密白板', 'Encrypted whiteboard'],
 		move: ['切换共享内容', 'Change source'],
+		privacyCenter: ['隐私与快捷键', 'Privacy & shortcuts'],
+		invitePeople: ['邀请成员', 'Invite people'],
 		expiry: ['消息保留', 'Message lifetime'],
 		expiryHint: [
 			'仅影响新消息。阅后从本机看到时起算，无法收回已保存的副本。',

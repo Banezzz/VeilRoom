@@ -1,3 +1,5 @@
+import { privacyHotkey, shortcutFor, showPrivacy, updatePrivacy } from './privacy-center.js';
+import { createMeetingTools } from './meeting-tools.js';
 import '../css/calls.css';
 import { getCurrentLanguage } from './util.i18n.js';
 import { createDevices } from './meeting-view-devices.js';
@@ -33,7 +35,7 @@ export function createCallView(actions) {
 
 	let current;
 	const preflight = new WeakSet();
-	let noticeTimer;
+	let noticeTimer, lastNotice;
 	let timer;
 	let side = '';
 	let unread = 0;
@@ -45,6 +47,7 @@ export function createCallView(actions) {
 	let stage = false;
 	let lastVisible;
 	const active = () => current?.phase === 'active';
+	const tools = createMeetingTools(get, actions, notify);
 	const gallery = createGallery(
 		get,
 		{
@@ -409,7 +412,18 @@ export function createCallView(actions) {
 	onclick('mute-accept', () => actions.respondMute(true));
 	onclick('mute-ignore', () => actions.respondMute(false));
 	onclick('camera', () => actions.camera());
-	onclick('blur', () => actions.blur());
+	onclick('blur', () => {
+		if (
+			!current.blur ||
+			!current.video ||
+			window.confirm(
+				getCurrentLanguage() === 'zh'
+					? '关闭虚化后，参会者将看到真实背景。继续吗？'
+					: 'Show your unblurred background to participants?'
+			)
+		)
+			actions.blur();
+	});
 	get('quality').onchange = () => actions.quality(get('quality').value);
 	onclick('hand', () => actions.hand());
 	onclick('react', () => showDialog('reaction'));
@@ -449,13 +463,24 @@ export function createCallView(actions) {
 		share(!!current.screen, audio);
 	});
 
-	const shortcuts = new Map([
-		['a', 'mute'],
-		['v', 'camera'],
-		['s', 'share'],
-		['h', 'hand'],
-		['c', 'chat'],
-	]);
+	get('secure').setAttribute('role', 'button');
+	get('secure').tabIndex = 0;
+	get('secure').onclick = showPrivacy;
+	get('secure').onkeydown = (e) => {
+		if (e.key === 'Enter' || e.key === ' ') {
+			e.preventDefault();
+			showPrivacy();
+		}
+	};
+	get('privacy').onclick = () => {
+		get('devices-dialog').close();
+		showPrivacy();
+	};
+	get('invite').onclick = () => {
+		get('devices-dialog').close();
+		actions.invite();
+	};
+	document.addEventListener('keydown', privacyHotkey, true);
 	onclick('pause', () => actions.sharePause());
 	document.addEventListener('keydown', (event) => {
 		if (event.defaultPrevented || event.repeat || document.querySelector('dialog[open]')) return;
@@ -475,7 +500,7 @@ export function createCallView(actions) {
 			event.target.closest('input,textarea,select,[contenteditable]')
 		)
 			return;
-		const id = shortcuts.get(event.code.replace(/^Key/, '').toLowerCase());
+		const id = shortcutFor(event.code);
 		if (!id || get(id).hidden || get(id).disabled) return;
 		event.preventDefault();
 		get(id).click();
@@ -621,6 +646,12 @@ export function createCallView(actions) {
 		if (live) renderActive();
 		else get('mute-request').hidden = get('share-bar').hidden = true;
 		members.render(state, side);
+		tools.render(state);
+		updatePrivacy(state);
+		if (state.securityNotice && state.securityNotice !== lastNotice) {
+			lastNotice = state.securityNotice;
+			if (Date.now() - lastNotice.at < 3500) notify(lastNotice.message);
+		}
 	}
 
 	function localizePanel() {
