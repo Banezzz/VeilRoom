@@ -23,7 +23,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit
 
 # Copy source code, shared PQ crypto module, and configuration files
-COPY vite.config.js ./
+COPY vite.config.js LICENSE ./
 COPY shared/ ./shared/
 COPY client/ ./client/
 
