@@ -36,6 +36,14 @@ const empty = () => ({
 	loss: 0,
 	bitrate: 0,
 	fps: 0,
+	width: 0,
+	height: 0,
+	screenFps: 0,
+	screenWidth: 0,
+	screenHeight: 0,
+	uplink: 0,
+	availableKbps: 0,
+	uplinkLoss: 0,
 	bytes: { audio: 0, camera: 0, screen: 0 },
 });
 
@@ -96,7 +104,17 @@ export function trafficMeter() {
 			aggregate.received += Math.max(0, received - (fresh ? 0 : prior.received));
 			aggregate.lost += Math.max(0, lost - (fresh ? 0 : prior.lost));
 			report.jitter = Math.max(report.jitter, Math.round(1000 * (stat.jitter || 0)));
-			report.fps = Math.max(report.fps, stat.framesPerSecond || 0);
+			// A presentation may be a high-resolution, low-frame-rate document.
+			// Never label it with the camera's dimensions or frame rate.
+			if (role === 'camera') {
+				report.fps = stat.framesPerSecond || 0;
+				report.width = stat.frameWidth || 0;
+				report.height = stat.frameHeight || 0;
+			} else if (role === 'screen') {
+				report.screenFps = stat.framesPerSecond || 0;
+				report.screenWidth = stat.frameWidth || 0;
+				report.screenHeight = stat.frameHeight || 0;
+			}
 			samples.set(stat.id, { bytes, received, lost, at });
 		}
 		const results = new Map();
@@ -111,7 +129,7 @@ export function trafficMeter() {
 			results.set(id, report);
 		}
 		for (const report of results.values()) level = Math.max(level, severity(report));
-		return { level, results };
+		return { level, results, uplinkLoss };
 	}
 	return {
 		sample,
@@ -142,6 +160,52 @@ export function encoding(role, quality = 'auto', level = 0, mesh = false) {
 	};
 }
 
+// Aggregate only RTP counters. Never forward addresses, candidate details,
+// device names, track IDs, or complete RTCStatsReport objects to the view.
+function measureSend(stats, previous) {
+	const current = new Map();
+	let kbps = 0,
+		available = 0,
+		limited = false;
+	const active = [...stats.values()].find(
+		(v) => v.type === 'transport' && v.selectedCandidatePairId
+	);
+	for (const v of stats.values()) {
+		if (
+			v.type === 'candidate-pair' &&
+			(active ? active.selectedCandidatePairId === v.id : v.nominated && v.state === 'succeeded')
+		) {
+			available = Math.round((v.availableOutgoingBitrate || 0) / 1000);
+		}
+		if (v.type !== 'outbound-rtp') continue;
+		const { id, timestamp, bytesSent } = v;
+		const prior = previous?.get(id);
+		if (prior && timestamp > prior.timestamp && bytesSent >= prior.bytesSent)
+			kbps += ((bytesSent - prior.bytesSent) * 8) / (timestamp - prior.timestamp);
+		if (v.kind === 'video' && v.qualityLimitationReason === 'bandwidth') limited = true;
+		current.set(id, { timestamp, bytesSent });
+	}
+	return { current, uplink: Math.round(kbps), available, limited };
+}
+
+// When the browser explicitly reports bandwidth pressure, reserve voice first.
+// Leave room for packet headers and prioritize the shared screen over camera.
+function capVideo(settings, role, available, outgoing) {
+	if (!available || kindOf(role) !== 'video') return;
+	const live = outgoing.filter((v) => v.transceiver.sender.track && !v.transceiver.stopped);
+	const otherVideo = live.some((v) => kindOf(v.role) === 'video' && v.role !== role);
+	const fraction = !otherVideo ? 1 : role === 'screen' ? 0.72 : 0.28;
+	const audio = live.reduce(
+		(sum, v) => sum + (v.role === 'mic' ? 40000 : v.role === 'system' ? 64000 : 0),
+		0
+	);
+	const remaining = Math.max(50000, Math.floor(available * 800) - audio);
+	settings.maxBitrate = Math.max(
+		18000,
+		Math.min(settings.maxBitrate, Math.floor(remaining * fraction))
+	);
+}
+
 // One sample per peer connection, not per participant or track. Adapt quickly
 // under congestion, but require three good samples before raising video quality.
 export function networkMonitor({ links, onQuality, onLevel, mesh = false }) {
@@ -151,6 +215,8 @@ export function networkMonitor({ links, onQuality, onLevel, mesh = false }) {
 	let improving = 0;
 	let closed = false;
 	let reading = false;
+	let budget = 0;
+	const sent = new WeakMap();
 
 	// getParameters carries a one-use transaction ID. A new write must wait for
 	// the previous one on this sender, including after a visibility change.
@@ -165,7 +231,9 @@ export function networkMonitor({ links, onQuality, onLevel, mesh = false }) {
 						if (closed || !sender.track || transceiver.stopped) return;
 						const params = sender.getParameters();
 						if (!params.encodings?.length) return;
-						Object.assign(params.encodings[0], encoding(role, quality, level, mesh));
+						const settings = encoding(role, quality, level, mesh);
+						capVideo(settings, role, budget, outgoing);
+						Object.assign(params.encodings[0], settings);
 						if (role === 'screen') {
 							params.degradationPreference =
 								sender.track.contentHint === 'motion'
@@ -189,25 +257,54 @@ export function networkMonitor({ links, onQuality, onLevel, mesh = false }) {
 		reading = true;
 		try {
 			let worst = 0;
+			let sendLevel = 0;
 			let active = false;
-			for (const { pc, incoming = [] } of links()) {
+			let uplink = 0,
+				availableKbps = 0,
+				uplinkLoss = 0,
+				nextBudget = 0;
+			const reports = new Map();
+			for (const { pc, incoming = [], outgoing = [] } of links()) {
 				if (pc.connectionState !== 'connected') continue;
 				const stats = await pc.getStats();
 				if (closed || pc.connectionState !== 'connected') return;
 				active = true;
-				const { level: score, results } = meter.sample(stats, incoming);
+				const { level: score, results, uplinkLoss: loss } = meter.sample(stats, incoming);
 				worst = Math.max(worst, score);
-				for (const [id, report] of results) onQuality?.(id, report);
+				if (outgoing.length) {
+					if (!incoming.length) sendLevel = Math.max(sendLevel, score);
+					const measured = measureSend(stats, sent.get(pc));
+					sent.set(pc, measured.current);
+					uplink += measured.uplink;
+					availableKbps += measured.available;
+					uplinkLoss = Math.max(uplinkLoss, loss);
+					if (measured.limited && measured.available) {
+						nextBudget = measured.available;
+						if (nextBudget < 250) sendLevel = 2;
+						else if (nextBudget < 800) sendLevel = Math.max(1, sendLevel);
+						worst = Math.max(worst, sendLevel);
+					}
+				}
+				for (const [id, report] of results) reports.set(id, report);
 			}
 			if (!active) return;
+			for (const [id, report] of reports) {
+				report.uplink = uplink;
+				report.availableKbps = availableKbps;
+				report.uplinkLoss = Math.round(uplinkLoss * 10) / 10;
+				report.quality = ratings.at(Math.max(ratings.indexOf(report.quality), sendLevel));
+				onQuality?.(id, report);
+			}
 			if (worst < level) {
 				if (++improving < 3) return;
 			}
 			improving = 0;
-			if (worst !== level) {
+			const changed = worst !== level;
+			if (changed || Math.abs(nextBudget - budget) > 0.15 * budget) {
+				budget = nextBudget;
 				level = worst;
 				apply();
-				onLevel?.(level);
+				if (changed) onLevel?.(level);
 			}
 		} catch {
 			// Missing diagnostics must not terminate an encrypted call.
