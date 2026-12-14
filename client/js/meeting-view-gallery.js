@@ -15,6 +15,7 @@ function makeTile() {
 		<span class="call-reaction" aria-live="polite"></span>
 		<div class="call-caption">
 			<span class="call-levels" aria-hidden="true">${icon('wave')}</span>
+			<span class="call-mic-off" hidden>${icon('mic')}</span>
 			<bdi class="call-name"></bdi>
 			<span class="call-state"></span>
 			<button type="button" class="call-connection">${icon('wifi')}</button>
@@ -37,6 +38,7 @@ function makeTile() {
 		initial: tile.querySelector('.call-initial'),
 		status: tile.querySelector('.call-state'),
 		hand: tile.querySelector('.call-raised'),
+		micOff: tile.querySelector('.call-mic-off'),
 		reaction: tile.querySelector('.call-reaction'),
 		quality: tile.querySelector('.call-connection'),
 	};
@@ -261,6 +263,7 @@ export function createGallery(get, actions, onNetwork) {
 				fullscreen,
 				pin,
 				hand,
+				micOff,
 				reaction,
 				quality,
 			} = tiles.get(p.id);
@@ -281,6 +284,8 @@ export function createGallery(get, actions, onNetwork) {
 			tile.classList.toggle('is-primary', layout === 'speaker' && p.id === primary);
 			setText(name, p.local ? tr('me') : p.name);
 			setText(initial, Array.from(name.textContent)[0] || '?');
+			micOff.hidden = !p.muted && !p.listenOnly;
+			label(micOff, tr(p.listenOnly ? 'listener' : 'muted'));
 			hand.hidden = !p.hand;
 			setText(reaction, p.reaction || '');
 			const info = [];

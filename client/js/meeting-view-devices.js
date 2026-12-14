@@ -26,7 +26,7 @@ export const previewWindow = `<div id="call-preview">
 
 // Camera previews, microphone checks and speaker tests never join a PeerConnection.
 // Dispose of late grants too: browser permission dialogs cannot be aborted.
-export function createDevices(get, actions, setOutput) {
+export function createDevices(get, actions, setOutput, notify) {
 	const mic = get('mic-id');
 	const camera = get('camera-id');
 	const speaker = get('speaker-id');
@@ -112,7 +112,8 @@ export function createDevices(get, actions, setOutput) {
 			if (ticket !== videoRequest) return;
 			get('video').checked = false;
 			stopPreview();
-			setText(message, tr('deviceError'));
+			if (get('devices-dialog').open) setText(message, tr('deviceError'));
+			else notify(tr('deviceError'));
 		}
 	}
 

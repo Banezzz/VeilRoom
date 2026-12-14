@@ -582,6 +582,24 @@
 #chat-container.meeting-view #main-header {
 	grid-row: 1;
 	padding-right: 50px;
+	white-space: nowrap;
+}
+#chat-container.meeting-view #main-header .main-header-members {
+	display: none;
+}
+#chat-container.meeting-view #main-header .main-header-center {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+}
+#chat-container.meeting-view #main-header .group-title {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	margin-left: 0;
+}
+#chat-container.meeting-view #main-header :is(.connection-status-badge, .main-header-actions) {
+	flex-shrink: 0;
 }
 #chat-container.meeting-view #main-header :is(.mobile-info-btn, .mobile-menu-btn) {
 	display: none !important;
@@ -755,6 +773,23 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	color: #e1e3ec;
+}
+.call-mic-off {
+	position: relative;
+	display: grid;
+	place-items: center;
+}
+.call-mic-off svg {
+	height: 15px;
+	width: 15px;
+}
+.call-mic-off::after {
+	content: '';
+	position: absolute;
+	height: 2px;
+	width: 16px;
+	background: currentColor;
+	transform: rotate(45deg);
 }
 .call-levels {
 	color: #73e4ad;
@@ -1057,8 +1092,12 @@
 		padding: 2px 5px;
 		font-size: 11px;
 	}
-	.call-state {
+	.call-tile[data-connected='true'] .call-state {
 		display: none;
+	}
+	.call-tile[data-connected='false'] .call-state:not(:empty) {
+		display: block;
+		color: #ffdca3;
 	}
 	.call-tile,
 	#call-presentation {

@@ -54,7 +54,7 @@ export function createCallView(actions) {
 		},
 		notify
 	);
-	const devices = createDevices(get, actions, gallery.setOutput);
+	const devices = createDevices(get, actions, gallery.setOutput, notify);
 	const members = createMembers(
 		actions,
 		() => setSide(''),
@@ -413,22 +413,24 @@ export function createCallView(actions) {
 		actions.captions(get('lang').value);
 	});
 
-	function share(replace = false) {
-		const stop = current.screen && !replace;
-		actions.share({
-			audio: !stop && get('share-audio').checked,
-			preset: get('preset').value,
-			replace,
-		});
+	function share(replace = false, audio = false) {
+		actions.share({ audio, preset: get('preset').value, replace });
+	}
+	// Only a confirmed source selection may include system audio.
+	// A cancelled dialog must not affect the next one-click screen share.
+	function sharingOptions() {
 		get('share-audio').checked = false;
+		showDialog('sharing');
 	}
 	onclick('share', () => share());
 	onclick('stop-share', () => share());
-	onclick('share-options', () => showDialog('sharing'));
-	onclick('replace', () => showDialog('sharing'));
+	onclick('share-options', sharingOptions);
+	onclick('replace', sharingOptions);
 	onclick('share-source', () => {
+		const audio = get('share-audio').checked;
+		get('share-audio').checked = false;
 		get('sharing-dialog').close();
-		share(current.screen);
+		share(!!current.screen, audio);
 	});
 
 	const shortcuts = new Map([
