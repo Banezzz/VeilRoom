@@ -152,23 +152,36 @@ export function networkMonitor({ links, onQuality, onLevel, mesh = false }) {
 	let closed = false;
 	let reading = false;
 
+	// getParameters carries a one-use transaction ID. A new write must wait for
+	// the previous one on this sender, including after a visibility change.
+	const changes = new WeakMap();
 	function apply() {
+		const jobs = [];
 		for (const { outgoing = [] } of links()) {
 			for (const { transceiver, role } of outgoing) {
 				const { sender } = transceiver;
-				if (!sender.track || transceiver.stopped) continue;
-				const params = sender.getParameters();
-				if (!params.encodings?.length) continue;
-				Object.assign(params.encodings[0], encoding(role, quality, level, mesh));
-				if (role === 'screen') {
-					params.degradationPreference =
-						sender.track.contentHint === 'motion' ? 'maintain-framerate' : 'maintain-resolution';
-				}
-				// A sender may disappear during renegotiation. Codec-level caps
-				// remain in effect if this browser rejects live changes.
-				sender.setParameters(params).catch(() => {});
+				const job = (changes.get(sender) || Promise.resolve())
+					.then(async () => {
+						if (closed || !sender.track || transceiver.stopped) return;
+						const params = sender.getParameters();
+						if (!params.encodings?.length) return;
+						Object.assign(params.encodings[0], encoding(role, quality, level, mesh));
+						if (role === 'screen') {
+							params.degradationPreference =
+								sender.track.contentHint === 'motion'
+									? 'maintain-framerate'
+									: 'maintain-resolution';
+						}
+						await sender.setParameters(params);
+					})
+					.catch(() => {
+						// Some platforms reject live changes. Keep the negotiated cap.
+					});
+				changes.set(sender, job);
+				jobs.push(job);
 			}
 		}
+		return Promise.all(jobs);
 	}
 
 	async function poll() {
@@ -208,7 +221,7 @@ export function networkMonitor({ links, onQuality, onLevel, mesh = false }) {
 		setQuality(value) {
 			if (value !== 'auto' && !ceilings.has(value)) return;
 			quality = value;
-			apply();
+			return apply();
 		},
 		initial: (role) => encoding(role, quality, level, mesh),
 		reconnecting: (id) => onQuality?.(id, meter.reconnecting(id)),

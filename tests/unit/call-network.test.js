@@ -120,3 +120,28 @@ it('backs off on high loss, retains speech, and waits for stable recovery before
 	await vi.advanceTimersByTimeAsync(10000);
 	expect(report).toHaveBeenCalledTimes(4);
 });
+
+it('keeps the most recent device quality when browser parameter writes finish asynchronously', async () => {
+	const applied = [];
+	let running = false;
+	const sender = {
+		track: {},
+		getParameters: () => ({ encodings: [{}] }),
+		async setParameters(params) {
+			if (running) throw new Error('Another bitrate update is pending');
+			running = true;
+			await Promise.resolve();
+			applied.push(params.encodings[0].maxBitrate);
+			running = false;
+		},
+	};
+	const links = () => [{ outgoing: [{ transceiver: { sender }, role: 'camera' }] }];
+	const monitor = networkMonitor({ links, mesh: true });
+	try {
+		monitor.setQuality('low');
+		await monitor.setQuality('high');
+		expect(applied.at(-1)).toBe(900000);
+	} finally {
+		monitor.close();
+	}
+});
