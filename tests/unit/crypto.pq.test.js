@@ -910,6 +910,7 @@ describe('NodeCrypt Full Post-Quantum (E2EE v2 + Relay PQ v3) protocol & reconne
 
 		const aliceEvents = { secured: [], lists: [], messages: [], decryptFailed: [] };
 		const bobEvents = { secured: [], lists: [], messages: [], decryptFailed: [] };
+		const onCallSignal = vi.fn();
 
 		const alice = new NodeCrypt(
 			{ debug: false },
@@ -926,6 +927,7 @@ describe('NodeCrypt Full Post-Quantum (E2EE v2 + Relay PQ v3) protocol & reconne
 				onClientSecured: (u) => bobEvents.secured.push(u),
 				onClientList: (list, selfId) => bobEvents.lists.push({ list, selfId }),
 				onClientMessage: (m) => bobEvents.messages.push(m),
+				onCallSignal,
 				onClientDecryptFailed: (e) => bobEvents.decryptFailed.push(e)
 			}
 		);
@@ -979,6 +981,9 @@ describe('NodeCrypt Full Post-Quantum (E2EE v2 + Relay PQ v3) protocol & reconne
 		expect(aliceEvents.lists.at(-1).selfId).toBe(alice.clientId);
 		expect(bobEvents.lists.at(-1).selfId).toBe(bob.clientId);
 
+		const signal = { type: 'hello', mode: 'relay', session: crypto.randomUUID() };
+		expect(alice.sendCallSignal('unknown', signal)).toBe(false);
+		expect(alice.sendCallSignal(bob.clientId, signal)).toBe(true);
 		expect(alice.sendChannelMessage('text', 'hello bob from alice')).toBe(true);
 		expect(bob.sendPrivateMessage(alice.clientId, 'text_private', 'secret reply from bob')).toBe(true);
 		for (let i = 0; i < 6; i++) {
@@ -986,6 +991,7 @@ describe('NodeCrypt Full Post-Quantum (E2EE v2 + Relay PQ v3) protocol & reconne
 			await bobBridge.drain();
 		}
 
+		expect(onCallSignal).toHaveBeenCalledExactlyOnceWith(alice.clientId, signal);
 		expect(bobEvents.messages).toEqual([
 			{ clientId: alice.clientId, username: 'Alice', type: 'text', data: 'hello bob from alice' }
 		]);

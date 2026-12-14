@@ -70,6 +70,7 @@ class NodeCrypt {
 			onClientSecured: callbacks.onClientSecured || null,
 			onClientList: callbacks.onClientList || null,
 			onClientMessage: callbacks.onClientMessage || null,
+			onCallSignal: callbacks.onCallSignal || null,
 			onReconnectFailed: callbacks.onReconnectFailed || null,
 			onClientDecryptFailed: callbacks.onClientDecryptFailed || null
 		};
@@ -294,6 +295,7 @@ class NodeCrypt {
 		this.callbacks.onClientSecured = null;
 		this.callbacks.onClientList = null;
 		this.callbacks.onClientMessage = null;
+		this.callbacks.onCallSignal = null;
 		this.callbacks.onReconnectFailed = null;
 		this.callbacks.onClientDecryptFailed = null;
 		this.closeNotified = true;
@@ -684,7 +686,7 @@ class NodeCrypt {
 			expectedRecipientId: this.clientId,
 			lastRecvSeq: peer.lastRecvSeq
 		});
-		this.logEvent('onMessage-client-decrypted', decrypted ? decrypted.payload : null);
+		// Never log decrypted application payloads, including media keys and ICE addresses.
 
 		if (!decrypted || !this.isObject(decrypted.payload) || !this.isString(decrypted.payload.a)) {
 			if (!peer.username && !peer.decryptFailedNotified) {
@@ -728,6 +730,12 @@ class NodeCrypt {
 		}
 
 		if (!peer.username) {
+			return;
+		}
+
+		// A distinct action keeps signaling out of history and invisible to legacy clients.
+		if (clientDecrypted.a === 'rtc1' && this.isObject(clientDecrypted.d)) {
+			this.callbacks.onCallSignal?.(peerId, clientDecrypted.d);
 			return;
 		}
 
@@ -876,6 +884,10 @@ class NodeCrypt {
 	}
 
 	// Send an encrypted private message to a single secured peer
+	sendCallSignal(peerId, data) {
+		return this.isPeerSecured(peerId) && this._sendPeerPayload(peerId, { a: 'rtc1', d: data });
+	}
+
 	sendPrivateMessage(targetClientId, type, data) {
 		if (!this.isPeerSecured(targetClientId)) {
 			return false;
