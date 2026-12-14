@@ -1,7 +1,7 @@
 // 导入 NodeCrypt 模块（加密功能模块）
 // Import the NodeCrypt module (used for encryption)
-import { bindVerification } from './release-dialog.js';
 import './NodeCrypt.js';
+import { bindVerification } from './release-dialog.js';
 
 // 导入全局错误处理（自动注册全局监听器）
 // Import global error handling (auto-registers global listeners)
