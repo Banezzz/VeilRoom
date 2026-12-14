@@ -109,6 +109,12 @@ VeilRoom strictly separates peer-to-peer content encryption from relay signaling
 - Manual chunk splitting: `crypto-libs` (`@noble/*` only)
 - Source maps disabled for privacy
 
+### Deployment verification
+
+`scripts/build-proof.mjs` embeds the exact clean build identity and adds SRI before hashing the sorted public client assets. Exclude the operator bundle and the manifest itself. Keep build paths and timestamps out of output. Configure Workers Builds with the correct public `VEILROOM_REPOSITORY`. The main-only status job publishes the verified manifest digest with no checkout. Never give pull request builds write credentials. Preserve the HTML no-transform directive.
+
+`client/js/release-dialog.js` and `release-proof.js` must contact GitHub only on explicit request. Never send location fragments, query strings or credentials. Do not describe a client match as proof of server behavior. Check a trusted build with `node scripts/verify-deployment.mjs https://privacy.curvlabs.xyz` from an independent clean checkout.
+
 ## Cloudflare Workers Specifics
 
 - Entry: `worker/index.js`
@@ -151,7 +157,7 @@ npm run verify:e2e -- --evidence-dir /tmp/verify-veilroom-proof
 npm run verify:e2e -- --voice --calls
 ```
 
-GitHub Actions CI (`.github/workflows/ci.yml`, Node 22 via `.nvmrc`) runs on `pull_request` and `push` to `main`: `npm ci`, `npm run verify:contract`, `npm run lint`, `npx eslint shared tests/unit/crypto.pq.test.js tests/unit/fileTransfer.test.js tests/unit/room.test.js tests/unit/worker.test.js`, `npm test`, `npm run build`, and `cd server && npm ci && node --check server.js`.
+GitHub Actions CI (`.github/workflows/ci.yml` and `.github/workflows/main.yml`, Node 22 via `.nvmrc`) runs on `pull_request` and `push` to `main`: `npm ci`, `npm run verify:contract`, `npm run lint`, `npx eslint shared tests/unit/crypto.pq.test.js tests/unit/fileTransfer.test.js tests/unit/room.test.js tests/unit/worker.test.js`, `npm test`, `npm run build`, and `cd server && npm ci && node --check server.js`.
 
 For full real-browser verification procedures and user-POV journeys (including `--url <deployed-url>`, `--ignore-cf-jsd`, and `--doctor-only`), use the project-local skill in `.agents/skills/verify-veilroom/SKILL.md` and its feature map in `.agents/skills/verify-veilroom/features/README.md`.
 
@@ -173,7 +179,7 @@ For full real-browser verification procedures and user-POV journeys (including `
 | Local effects and microphone consent | `tests/unit/local-audio.test.js`, `tests/unit/local-privacy.test.js`, optional `tests/unit/local-effects-browser.js` |
 | Frame authenticity, replay rejection, wrong-key rejection and participant key rotation | `tests/unit/call-sfu-frames.test.js`, `npm run verify:e2e -- --calls`, optional local `tests/unit/call-sfu-browser.js` |
 | Ten-person encrypted audio-only meeting | `npm run verify:e2e -- --voice` |
-| Automated PR / `main` verification pipeline (contract gates, lint, unit tests, Vite build, standalone server syntax check) | `.github/workflows/ci.yml` |
+| Automated PR / `main` verification pipeline (contract gates, lint, unit tests, Vite build, standalone server syntax check) | `.github/workflows/ci.yml` and `.github/workflows/main.yml` |
 
 ## Development Notes
 

@@ -4,7 +4,7 @@
 
 VeilRoom 是可自托管的端到端加密聊天室和会议应用。打开浏览器就能用昵称加入房间，收发消息、图片和文件，或发起语音、视频和屏幕共享。无需注册，服务器不保存聊天记录，新成员只能看到加入后的内容。聊天和会议共用混合后量子密钥协商（X25519 + ML-KEM-768），浏览器用 AES-256-GCM 加密消息和音视频帧。
 
-[房间通话](#房间通话) · [限时邀请](#邀请与消息保留) · [隐私与兼容性](#加密隐私与兼容性) · [部署](#部署方式) · [升级](#已有部署升级) · [用量管理](#费用与用量) · [开发与验证](#本地开发与验证)
+[核验版本](#verify-build) · [房间通话](#房间通话) · [限时邀请](#邀请与消息保留) · [隐私与兼容性](#加密隐私与兼容性) · [部署](#部署方式) · [升级](#已有部署升级) · [用量管理](#费用与用量) · [开发与验证](#本地开发与验证)
 
 ## 第一次使用
 
@@ -90,7 +90,7 @@ sequenceDiagram
 | 浏览器原生加密 | Web Cryptography API（分享链接、音视频帧的 `AES-GCM` 与 CSPRNG） |
 | 前端与压缩安全 | 原生 ES6+、Vite、`fflate`（异步 Blob Worker）、`DOMPurify`、`@dicebear/core` |
 | 服务端运行时 | Cloudflare Workers + 分片 Durable Objects（WebSocket Hibernation + auto-ping）或 Node.js 22 ESM + `ws@^8`（`server/server.js`） |
-| 持续集成 | GitHub Actions（`.github/workflows/ci.yml`，Node 22 `.nvmrc`） |
+| 持续集成 | GitHub Actions（`.github/workflows/ci.yml`、`.github/workflows/main.yml`，Node 22 `.nvmrc`） |
 
 ## 房间通话
 
@@ -258,6 +258,29 @@ git fetch origin
 - **原站点**　沿用已有 Worker 名称（仓库默认值为 `nodecrypt`）、`CHAT_ROOM` 绑定、迁移历史、域名和 Secrets。更名无需重建资源或清空浏览器存储。使用 Workers Builds 时，检查关联仓库和生产分支是否正确。
 - **兼容性**　`client/js/NodeCrypt.js`、密码学协议中的旧标识和已有浏览器存储键保持不变，避免改变密钥派生、邀请解密或用户偏好。更新脚本中引用的仓库地址和[验证指南路径](.agents/skills/verify-veilroom/SKILL.md)。
 - **验收**　构建并按原方式部署。Worker 的 `/api/health` 应返回 `{"ok":true}`。用两个独立浏览器窗口入房、互发消息并测试所选通话模式。启用监测时，确认本站 `/stats` 的账期和保护线。重新加载页面前先结束通话，页面中的消息和主持恢复凭证不会随刷新保留。
+
+<a id="verify-build"></a>
+
+## 核验线上版本
+
+1. 在登录页底部点 **核验版本**。已入房的成员可打开 **隐私与安全 → 核验版本**，默认快捷键为 `Alt + P`。先检查仓库是否为 `Banezzz/VeilRoom`，点击 **查看该提交** 可以直接审阅对应源码。此时提交号仍是页面自己的声明。
+2. 点 **与 GitHub 比对**。浏览器会向 GitHub 公开 API 查询该提交的构建摘要和当前主线，从本站重新下载约 13 MB 的前端文件。GitHub 能看到 IP、站点来源和公开的仓库与提交号。验证请求不带 Cookie、页面路径、邀请片段或房间数据。仅打开核验框不会查询 GitHub。
+3. **前端文件一致** 表示此次取得的清单与 GitHub Actions 发布的 SHA-256 相符，并逐个核对了文件长度、SHA-256 和本页脚本与样式引用。当前主线是否相同会单独显示。可打开 **构建记录** 对照摘要。版本不同可能是已打开的旧页面或部署尚未完成。未找到记录、网络错误和限流都不能确认为一致。出现不一致时先暂停敏感分享，结束会议后再刷新复核。
+
+**独立复核。** 被篡改的网页也可能伪造核验结果。重要会议可从另一台可信设备直接进入 GitHub，审阅代码后使用 Node 22 和干净检出，独立构建并比对公网文件。下面默认核对最新主线。复核旧版时，将 `git switch` 中的 `main` 替换为独立确认的完整提交号。只传站点源地址，切勿粘贴邀请链接。
+
+```bash
+git clone https://github.com/Banezzz/VeilRoom.git
+cd VeilRoom
+git switch --detach main
+npm ci
+npm run build
+node scripts/verify-deployment.mjs https://privacy.curvlabs.xyz
+```
+
+核验包括聊天和会议页面、脚本、样式、媒体处理组件、模型及清单所列的其他静态文件。入口脚本、预加载和样式表还使用浏览器 SRI 校验。核验依赖可信的仓库、构建环境和 GitHub 记录。它无法证明之前已在内存中运行的所有代码、第三方脚本、对特定访客的差异响应、站长面板、服务器运行逻辑或日志留存行为。会前仍应通过独立渠道与对方核对身份验证码。
+
+**自托管。** [主线工作流](.github/workflows/main.yml) 复用 [CI](.github/workflows/ci.yml)，通过后单独以 `statuses: write` 发布 `VeilRoom / browser SHA-256` 状态。公开仓库需启用 Actions 和相应权限。Workers Builds 的生产和预览构建变量 `VEILROOM_REPOSITORY` 应设为自己的 `owner/repo`，保持和 GitHub 一致。构建时使用 `WORKERS_CI_COMMIT_SHA`。不要改写构建产物或注入脚本。预览分支、无来源的构建和独立 Docker 镜像可能没有可核验的主线记录。
 
 ## 本地开发与验证
 
