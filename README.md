@@ -1,18 +1,22 @@
-# NodeCrypt
+# VeilRoom
 
-🌐 **[English README](README_EN.md)**
+[English](README_EN.md) · [打开 VeilRoom](https://privacy.curvlabs.xyz/) · [作者 banezzz](https://github.com/Banezzz)
 
-NodeCrypt (`v2.1.0`) 提供匿名、无聊天历史的加密房间，支持文字、私聊、图片、文件和房主主持的音视频会议。浏览器用混合后量子握手保护端到端内容。中继管理房间和会议的必要控制信息，无法读取聊天内容、媒体密钥或音视频明文。
+VeilRoom 是可自托管的端到端加密聊天室和会议应用。打开浏览器就能用昵称加入房间，收发消息、图片和文件，或发起语音、视频和屏幕共享。无需注册，服务器不保存聊天记录，新成员只能看到加入后的内容。聊天和会议共用混合后量子密钥协商（X25519 + ML-KEM-768），浏览器用 AES-256-GCM 加密消息和音视频帧。
 
-## 核心特性
+[房间通话](#房间通话) · [限时邀请](#邀请与消息保留) · [隐私与兼容性](#加密隐私与兼容性) · [部署](#部署方式) · [升级](#已有部署升级) · [用量管理](#费用与用量) · [开发与验证](#本地开发与验证)
 
-- **[房间通话](#房间通话)** 每个房间同时只有一个会议。房主决定通信方式和权限，其他人沿用相同设置。支持独立屏幕共享、设备预检、仅收听、实时白板、端侧字幕和本地背景模糊。
-- **全栈后量子加密（v2.1.0）**：
-  - **点对点 E2EE 层（v2）**：采用 `X25519 + ML-KEM-768 (FIPS 203)` 混合密钥协商、`PBKDF2-SHA256`（210,000 次迭代）房间密码派生、`HKDF-SHA256` 转录绑定双向密钥调度、`AES-256-GCM` AEAD 防重放计数器加密，以及 **128-bit Safety Number**（8 组 4 位十六进制指纹）带外 MITM 核验。
-  - **中继信令层（v3）**：全面淘汰传统 `RSA-2048 / ECDH P-384 / AES-256-CBC`（移除 `aes-js` 与 `js-sha256`），由共享模块 `shared/relay-crypto.js` 提供 `ML-DSA-65 (FIPS 204)` 服务端身份签名 + `X25519 + ML-KEM-768 (FIPS 203)` 混合密钥协商 + `HKDF-SHA256` + `AES-256-GCM` 认证加密。
-- **按房间分片 Durable Objects 与 WebSocket Hibernation**：Cloudflare Worker 按 `?r=<32-hex>` 路由至独立 `ChatRoom` Durable Object 分片实例，消除单实例瓶颈；启用 Cloudflare WebSocket Hibernation API（`acceptWebSocket` / `serializeAttachment` / `webSocketMessage` / `webSocketClose` / `webSocketError`）与自动心跳（auto-ping），减少空闲连接的运行时长费用。
-- **自动化 CI** [GitHub Actions](.github/workflows/ci.yml) 在 PR 和 `main` push 时运行契约检查、ESLint、Vitest、Vite 构建及独立服务端检查。
-- **无聊天历史** 服务端不保存聊天内容。新成员无法查看过去的消息。Durable Object 存储中继身份密钥和轮换状态。
+## 第一次使用
+
+1. 打开[在线站点](https://privacy.curvlabs.xyz/)，输入昵称，点击「随机生成安全房间」。生成的密码会显示在页面上，分享屏幕前请将它隐藏。
+2. 打开「新建房间设置」，选择仅聊天、纯语音或音视频。需要演示屏幕时选「聊天与音视频会议」。每个房间同时只开一场会议，所有人沿用房主的连接方式和准入策略。
+3. 进入房间，从菜单生成限时邀请。通过可信渠道发送链接或二维码。若邀请不含密码，请另外告诉对方房间密码。
+4. 对方进入后，点击成员旁的盾牌，通过独立渠道核对双方的 8 组 Safety Number。房主和已准入成员都能发起会议。仅进入聊天室不会开启摄像头或麦克风。
+
+**自行部署**时，默认可用加密聊天和 P2P 直连。需要隐藏参会者之间的 IP 或支持 5～16 人视频时，请先阅读[连接方式对照表](#房间通话)和[托管配置](#可选的-cloudflare-realtime-配置)。在线站点与自建实例各自管理房间和额度。
+
+## 聊天功能
+
 - **多房间与 1 对 1 私聊**：单会话可同时加入多个加密房间并显示未读角标；点击成员列表中的成员可切换加密 1 对 1 私聊，点击成员盾牌图标可打开 Safety Number 核验弹窗且不误触私聊。
 - **端到端加密文件传输**：支持单文件与多文件归档上传，使用 `fflate` 异步 Web Worker 压缩并按 **96 KB 分卷**切分（确保加密帧严格低于 **512 KB** WebSocket 帧上限），下载端解压并执行 **SHA-256** 校验，内置 **50 MB** 单次传输大小限制与发送背压控制。
 - **自适应图片粘贴**：支持直接粘贴图片（8 MB 输入限制），按中继帧预算（180 KB Data URL 目标）自适应缩放编码（WebP / JPEG），端到端加密发送并支持灯箱预览。
@@ -23,7 +27,7 @@ NodeCrypt (`v2.1.0`) 提供匿名、无聊天历史的加密房间，支持文�
 
 ## 安全架构（v2.1.0）
 
-NodeCrypt 将端到端内容加密与客户端到中继的信令加密分开。两层混合密钥协商都使用 `@noble/*`。
+VeilRoom 将端到端内容加密与客户端到中继的信令加密分开。两层混合密钥协商都使用 `@noble/*`。
 
 ### 1. 端到端加密层（Peer-to-Peer PQ-E2EE，`client/js/crypto.pq.js`）
 
@@ -40,7 +44,7 @@ NodeCrypt 将端到端内容加密与客户端到中继的信令加密分开。�
 
 - 在生产环境 `TLS 1.3`（WSS）之上，由中继服务器提供 `ML-DSA-65`（FIPS 204）后量子身份签名 + 客户端-服务器 `X25519 + ML-KEM-768`（FIPS 203）混合密钥协商 + `HKDF-SHA256` 密钥派生 + `AES-256-GCM` 认证加密信令通道。
 - Cloudflare Worker 按 `?r=<32-hex>` 路由至独立的 `ChatRoom` Durable Object 分片，并通过 WebSocket Hibernation（`acceptWebSocket` / `serializeAttachment` / `webSocketMessage` / `webSocketClose` / `webSocketError`）与 auto-ping 降低长连接开销。
-- 中继按房间哈希和匿名成员 ID 转发端到端密文，处理房主、会议类型、准入、共享者和短期授权等控制信息。它不需要明文用户名、房间密码或媒体密钥。
+- 中继按房间哈希和成员 ID 转发端到端密文，处理房主、会议类型、准入、共享者和短期授权等控制信息。它不需要明文用户名、房间密码或媒体密钥。
 
 ### 加密握手与消息流程
 
@@ -120,7 +124,7 @@ sequenceDiagram
 ### 会议中的常用操作
 
 - **视图与聊天**　使用宫格、主讲或演示布局，固定画面、缩放或全屏。聊天侧栏支持消息、图片、文件和私聊。会议工具可在浏览器支持时打开系统画中画，其他环境可收起会议。可单独调整其他参与者的本地播放音量。
-- **屏幕共享**　默认仅一人展示，房主可允许两人同时共享并切换查看。每次开始或切换共享都需确认。可选文字、幻灯片、动态画面预设，独立保留摄像头。共享声音需主动勾选且由浏览器和共享源支持。可在本机发送前遮住敏感区域，遮罩失效时停止发送受影响画面。标注和激光笔只用来协作，不能用于保密。应用在共享期间抑制自身聊天通知，其他应用通知仍需自行处理。
+- **屏幕共享**　默认仅一人展示，房主可允许两人同时共享并切换查看。每次开始或切换共享都需确认。可选文字、幻灯片、动态画面预设，独立保留摄像头。共享声音需主动勾选且由浏览器和共享源支持。可在本机发送前遮住敏感区域，遮罩失效时停止发送受影响画面。遮罩固定在画面位置，滚动文档或移动窗口后需重新检查。标注和激光笔只用来协作，不能用于保密。应用在共享期间抑制自身聊天通知，其他应用通知仍需自行处理。
 - **互动**　可以举手、发送表情、同步白板，以及在共享画面上使用激光笔、画笔、箭头和椭圆。白板不回放早先笔迹。会议中有 3～16 人且房主在场时，房主可创建 2～6 个选项的匿名投票。全员投票或弃权后公布合计。成员或主持人变化、超时 3 分钟会取消投票。成对加密掩码保护选择，但串通或全票一致时仍可能推断个人选择。
 - **设备与画质**　可在浏览器支持时切换输入、输出设备和摄像头。网络详情显示连接质量、延迟、抖动、丢包、码率以及可用的画面尺寸与帧率。支持自动、低、标准或高画质，带宽紧张时优先语音。挂断、离线、切房、离开页面或信令中断会停止采集。
 - **本机音频**　可选本地 RNNoise 降噪。静音讲话提醒默认关闭，明确开启后静音时麦克风仍会在本机检测声音，发送音轨保持关闭。关闭提醒会撤销检测。没有输入或设备断开时请检查设备面板。
@@ -132,7 +136,7 @@ sequenceDiagram
 
 所有模式均通过聊天的 X25519 + ML-KEM-768 混合握手建立认证通道，为每条发送轨道分发独立的随机 256 位密钥。浏览器在 WebRTC 传输加密之外使用 AES-256-GCM 逐帧加密，认证轨道上下文和必要的明文编解码头，检查帧计数以拒绝重放。SFU 成员变化时发布者轮换发送密钥。敏感会议请使用强房间密码并通过独立渠道核对 Safety Number。
 
-NodeCrypt 不录制通话，不持久化媒体、通话密钥、字幕、白板、标注、投票或用户输入的管理密码。用户主动下载的文件和复制的文本可能保留在设备上。本地偏好（包括快捷键）可写入浏览器存储。服务凭据由站长配置。休眠期间，Durable Object 的 WebSocket 附件保留中继会话、房主恢复凭证摘要和限时邀请的服务器端密钥材料等必要信息，不保存完整邀请或房间密码。操作系统换页、浏览器诊断和参与者自行录制超出网页控制范围。
+VeilRoom 不录制通话，不持久化媒体、通话密钥、字幕、白板、标注、投票或用户输入的管理密码。用户主动下载的文件和复制的文本可能保留在设备上。浏览器存储可保留本地偏好、快捷键和中继签名公钥。服务凭据由站长配置。Durable Object 持久化中继身份密钥及轮换状态，另可保存站长设置的额度上限。休眠期间，Durable Object 的 WebSocket 附件保留中继会话、房主恢复凭证摘要和限时邀请的服务器端密钥材料等必要信息，不保存完整邀请或房间密码。操作系统换页、浏览器诊断和参与者自行录制超出网页控制范围。
 
 请使用 HTTPS（本机 localhost 除外）和新版 Chrome、Edge、Firefox 或 Safari。通话需要 [WebRTC 编码帧变换](https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransform)及相应编解码器（音频 Opus、视频 VP8）。缺少必要能力时仍可聊天，通话不会降级加密。共享屏幕还需浏览器支持 `getDisplayMedia`。
 
@@ -153,9 +157,11 @@ NodeCrypt 不录制通话，不持久化媒体、通话密钥、字幕、白板�
 
 P2P 不占用 Realtime 媒体出站额度。按 [Cloudflare Realtime 定价](https://developers.cloudflare.com/realtime/sfu/platform/pricing/)，TURN 与 SFU 按账户共享每月首 1,000 GB 出站流量，超出部分每 GB 0.05 美元。Workers 和 Durable Objects 分开计量。
 
-**站长面板** 位于主站 [`/stats`](https://privacy.curvlabs.xyz/stats)，聊天和参会界面没有入口。只在自己的受信任站点输入独立站长管理密码，可查看本期流量、每日趋势、预计费用和可用会议时长。人数、码率与订阅画面数都会影响时长估算。可手动或每 60 秒刷新，浏览器提醒需授权并保持页面打开。面板使用内存中的管理密码，退出后清除。
+**站长面板** 位于各自部署域名下的 `/stats`，聊天和参会界面没有入口。请先核对域名，再输入该部署的独立站长管理密码。登录后可查看本期流量、每日趋势、预计费用和可用会议时长。人数、码率与订阅画面数都会影响时长估算。可手动或每 60 秒刷新，浏览器提醒需授权并保持页面打开。面板使用内存中的管理密码，退出后清除。
 
-启用监测需配置下表前三项，管理密码和 Analytics Token 使用 Worker Secrets。Docker 和纯静态部署用 `npm run build:docker` 构建，不包含面板。
+**如何估算时长**　先选 P2P、TURN 或 SFU，输入 2～16 人、每场时长和场次。对照表覆盖纯语音、单人开镜、全员开镜、主讲人、单屏、双屏和全员开镜加共享。按实际情况调整语音、视频、共享码率与额外开销。以 10 人纯语音为例，全员互听有 90 路接收流。面板按接收端流量估算整场会议的小时数，分别显示距总保护线和距免费上限的余量。提前设置的视频线可能先限制视频。
+
+启用监测需配置下表前三项，管理密码和 Analytics Token 使用 Worker Secrets。仅设置账期或保护线也会触发监测，缺少必需项时将无法新建托管连接。Docker 和独立 Node.js 部署用 `npm run build:docker` 构建，不包含面板。
 
 | 配置 | 设置方法 |
 | --- | --- |
@@ -168,9 +174,9 @@ P2P 不占用 Realtime 媒体出站额度。按 [Cloudflare Realtime 定价](htt
 | `CALL_DEFAULT_QUALITY` | 默认画质，支持 `auto`、`low`、`standard`、`high`。 |
 | `CALL_STATS_HOST` | 旧部署兼容项，旧域名返回 HTTP 410。新部署无需配置。 |
 
-**额度保护**　本站视频和总保护线初始均为 950 GB。站长可在面板选择严格 800 GB、均衡 900 GB、充分 950 GB，或设置不高于部署上限的整数。服务器只持久化这一个站级限额数值，不记录个人用量。设置更低的视频线可预留语音额度。
+**额度保护**　本站视频和总保护线初始均为 950 GB。站长可在面板选择严格 800 GB、均衡 900 GB、充分 950 GB，或设置不高于部署上限的整数。额度管理只持久化这一个站级限额数值，不记录个人用量。设置更低的视频线可预留语音额度。
 
-启用监测后，每次签发 TURN 凭据或创建 SFU 会话前均须通过用量检查。查询失败时拒绝新签发。达到总保护线时，本站停止提供托管通话，活动房间约每分钟检查一次并在确认达到上限后结束托管会议。重新直连需再次明确同意 IP 提示。已签发的凭据、在途流量和其他站点仍可能消耗额度。完全不配置监测时没有自动额度保护。
+启用监测后，每次签发 TURN 凭据、创建 SFU 会话或新增 SFU 轨道前均须通过用量检查。查询失败时拒绝新签发。达到总保护线时，本站停止提供托管通话，活动房间约每分钟检查一次并在确认达到上限后结束托管会议。重新直连需再次明确同意 IP 提示。已签发的凭据、在途流量和其他站点仍可能消耗额度。完全不配置监测时没有自动额度保护。
 
 [GraphQL](https://developers.cloudflare.com/realtime/turn/analytics/) 数据可能[采样](https://developers.cloudflare.com/analytics/graphql-api/sampling/)、延迟或包含重叠路径。单个 Worker 实例可缓存最多 30 秒，结算以账单为准。最近五个分钟区间按语音、摄像头和屏幕拆分的匿名接收采样只保留在内存，可能因实例回收丢失，不参与计费。保护线不能保证零费用。如要避免 Realtime 超额费用，请仅使用直连。
 
@@ -178,13 +184,24 @@ P2P 不占用 Realtime 媒体出站额度。按 [Cloudflare Realtime 定价](htt
 
 ### 方式一：Cloudflare Workers（推荐）
 
-需要 Node.js 22+ 与 Cloudflare 账号：
+使用仓库 `.nvmrc` 指定的 Node.js 22 和 Cloudflare 账号。先拉取仓库并构建。
 
 ```bash
-git clone https://github.com/Banezzz/NodeCrypt.git
-cd NodeCrypt
+git clone https://github.com/Banezzz/VeilRoom.git
+cd VeilRoom
 npm ci
 npm run build
+```
+
+首次部署前，检查 `wrangler.toml` 的 `name`。新站可以选用未占用的名称，例如 `veilroom`，避免覆盖同账号下已有的 Worker。已上线的实例请参照[升级说明](#已有部署升级)。执行安装在项目中的 Wrangler 检查登录状态，首次使用时可运行 `npx wrangler login`。
+
+```bash
+npx wrangler whoami
+```
+
+确认账号正确后再部署。
+
+```bash
 npm run deploy
 ```
 
@@ -192,7 +209,7 @@ npm run deploy
 
 也可以通过 **Cloudflare Workers Builds（GitHub 集成）** 自动部署：
 
-1. Fork 或直接连接 `Banezzz/NodeCrypt` 仓库到 Cloudflare Workers 控制台（Import from GitHub）。
+1. Fork [Banezzz/VeilRoom](https://github.com/Banezzz/VeilRoom)，在 Cloudflare Workers 控制台连接自己的仓库。项目名与 `wrangler.toml` 的 `name` 保持一致。
 2. 设置构建命令为 `npm run build`，部署命令为 `npm run deploy`。
 3. 绑定自定义域名并开启 HTTPS（Cloudflare 默认提供 TLS 1.3）。
 
@@ -201,13 +218,17 @@ npm run deploy
 **Docker 构建与运行（基于 `node:22-alpine` 构建与 `alpine:3.21` 极简运行时，内置 `shared/` 模块）：**
 
 ```bash
-git clone https://github.com/Banezzz/NodeCrypt.git
-cd NodeCrypt
-docker build -t nodecrypt .
-docker run -d --name nodecrypt -p 8080:80 nodecrypt
+git clone https://github.com/Banezzz/VeilRoom.git
+cd VeilRoom
+docker build -t veilroom .
+docker run -d --name veilroom -p 8080:80 veilroom
 ```
 
-**独立 Node.js 中继服务器（Node.js 22+ ESM）：**
+使用浏览器打开 [http://localhost:8080](http://localhost:8080)。以上镜像由本机从源码构建。也可在 GitHub Actions 手动运行 [Docker 构建验证](.github/workflows/docker-image.yml)，检查镜像中的页面和许可证。该工作流不会发布镜像。
+
+**独立 Node.js 中继服务器（Node.js 22 ESM）**
+
+在仓库根目录运行。
 
 ```bash
 npm ci
@@ -219,9 +240,28 @@ cd server && npm ci && node server.js
 
 > 注意：非 `localhost` 环境下，浏览器 Web Cryptography API 必须在 **HTTPS / WSS** 安全上下文中运行，自托管部署请务必配置有效 TLS 证书。
 
+### 已有部署升级
+
+**VeilRoom** 已迁移到独立仓库，沿用原有 Git 提交历史和版本标签。旧仓库保留迁移前的 PR 和发布记录。在线站点继续使用 [privacy.curvlabs.xyz](https://privacy.curvlabs.xyz/)。仅当 `origin` 原来指向此项目的官方仓库时，才需更新下面的地址。自有 Fork 保持自己的 `origin`，如有指向本仓库的 `upstream`，则更新该远端。
+
+```bash
+git remote -v
+```
+
+确认要更新的是官方仓库的 HTTPS 地址后，运行以下命令。
+
+```bash
+git remote set-url origin https://github.com/Banezzz/VeilRoom.git
+git fetch origin
+```
+
+- **原站点**　沿用已有 Worker 名称（仓库默认值为 `nodecrypt`）、`CHAT_ROOM` 绑定、迁移历史、域名和 Secrets。更名无需重建资源或清空浏览器存储。使用 Workers Builds 时，检查关联仓库和生产分支是否正确。
+- **兼容性**　`client/js/NodeCrypt.js`、密码学协议中的旧标识和已有浏览器存储键保持不变，避免改变密钥派生、邀请解密或用户偏好。更新脚本中引用的仓库地址和[验证指南路径](.agents/skills/verify-veilroom/SKILL.md)。
+- **验收**　构建并按原方式部署。Worker 的 `/api/health` 应返回 `{"ok":true}`。用两个独立浏览器窗口入房、互发消息并测试所选通话模式。启用监测时，确认本站 `/stats` 的账期和保护线。重新加载页面前先结束通话，页面中的消息和主持恢复凭证不会随刷新保留。
+
 ## 本地开发与验证
 
-在 Node.js 22+ 环境中安装依赖。启动开发服务前先构建静态资源。
+在 Node.js 22 环境中安装依赖。启动开发服务前先构建静态资源。
 
 ```bash
 npm ci
@@ -243,9 +283,9 @@ npm test
 | 三方音视频、屏幕共享和错误密钥拒收 | `npm run verify:e2e -- --calls` |
 | 10 人纯语音会议 | `npm run verify:e2e -- --voice` |
 
-可用 `npm run verify:e2e -- --voice --calls` 合并运行语音和视频检查。详见[浏览器验证指南](.agents/skills/verify-nodecrypt/SKILL.md)，包括本地证据目录、线上 CSP 检查与 SFU 本地验证。
+可用 `npm run verify:e2e -- --voice --calls` 合并运行语音和视频检查。详见[浏览器验证指南](.agents/skills/verify-veilroom/SKILL.md)，包括本地证据目录、线上 CSP 检查与 SFU 本地验证。
 
-仓库内置 GitHub Actions 工作流 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)（基于 `.nvmrc` 的 Node 22），在 `main` 分支的 `pull_request` 与 `push` 时自动执行 `npm run verify:contract`、`npm run lint`、`shared/` 与单元测试 lint、`npm test`、`npm run build` 及 `server/server.js` 语法检查。
+仓库内置 [GitHub Actions 工作流](.github/workflows/ci.yml)（基于 `.nvmrc` 的 Node 22），在 `main` 分支的 `pull_request` 与 `push` 时自动执行 `npm run verify:contract`、`npm run lint`、`shared/` 与单元测试 lint、`npm test`、`npm run build` 及独立 Node.js 中继的语法和隔离启动检查。
 
 可选的本地音视频测试可在构建后运行 `node tests/unit/local-effects-browser.js`，使用与 `tests/unit/call-sfu-browser.js` 相同的测试依赖和合成媒体。请勿在证据中保留真实媒体、邀请或凭据。
 
@@ -255,8 +295,6 @@ npm test
 - **核对 128-bit Safety Number**：对高敏感对话，点击成员列表中的盾牌图标并通过其他独立通道核对双方 8 组 Safety Number，防范主动中间人攻击。
 - **使用现代浏览器与 HTTPS**：确保原生 Web Cryptography API 与严格传输安全策略生效。
 
-## 致谢、协议与免责声明
+## 项目与许可
 
-- 本仓库维护于 [`Banezzz/NodeCrypt`](https://github.com/Banezzz/NodeCrypt)，最初 Fork 自 [`@shuaiplus/NodeCrypt`](https://github.com/shuaiplus/NodeCrypt)。
-- 开源协议：**ISC License**。
-- 免责声明：本项目仅供学习、隐私通信与安全技术研究使用，请严格遵守所在国家与地区的法律法规。
+VeilRoom 由 [banezzz](https://github.com/Banezzz) 维护，源码见 [Banezzz/VeilRoom](https://github.com/Banezzz/VeilRoom)。本项目采用 [ISC 许可证](LICENSE)。分发时请保留原版权和许可声明。随附模型与音视频组件见[第三方声明](client/public/effects/NOTICE.txt)。

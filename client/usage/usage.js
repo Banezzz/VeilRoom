@@ -434,7 +434,7 @@ function renderTotals() {
 		Notification.permission === 'granted'
 	) {
 		try {
-			new Notification('NodeCrypt', { body: alert, tag: 'nodecrypt-usage' });
+			new Notification('VeilRoom', { body: alert, tag: 'nodecrypt-usage' });
 		} catch {
 			notify = false;
 			denied = true;

@@ -1,6 +1,6 @@
-# NodeCrypt Feature Map (User-POV Verification Index)
+# VeilRoom Feature Map (User-POV Verification Index)
 
-This directory maps NodeCrypt's user-facing journeys so any coding agent can verify real application behavior after code changes without relying on mocks or build-only checks.
+This directory maps VeilRoom's user-facing journeys so any coding agent can verify real application behavior after code changes without relying on mocks or build-only checks.
 
 ## Execution Rules
 
@@ -15,7 +15,7 @@ Every feature document in this directory opens with an `H1` title and a brief us
 
 1. `Sub-features` — short IDs enumerating each user-observable capability.
 2. `How to get to it (user POV)` — every real user-reachable entry point.
-3. `Driving it with verify-nodecrypt` — opens with `Preconditions:`, followed by labeled action/command/outcome bullets.
+3. `Driving it with verify-veilroom` — opens with `Preconditions:`, followed by labeled action/command/outcome bullets.
 4. `Gotchas` — real behavioral boundaries and traps that can cause false positives or state pollution.
 
 ## Feature Index

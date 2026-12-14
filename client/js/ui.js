@@ -2,8 +2,8 @@ import {enableInstall} from './install-app.js';
 import {showPrivacy} from './privacy-center.js';
 import { receiveInvitation, showInvitations } from './invitations.js';
 import { installRoomPolicy, roomPolicy } from './meeting-policy.js';
-// UI logic for NodeCrypt web client
-// NodeCrypt 网页客户端的 UI 逻辑
+// UI logic for VeilRoom web client
+// VeilRoom 网页客户端的 UI 逻辑
 
 import {
 	createAvatarSVG
@@ -1185,7 +1185,7 @@ export function showSecurityInfoModal() {
 		<div class="security-info-card">
 			<button type="button" class="security-info-close" aria-label="${escapeHTML(t('security.close', 'Close'))}">&times;</button>
 			<h3 id="security-modal-title">🛡️ ${escapeHTML(t('security.framework_title', 'Security Architecture'))}</h3>
-			<p>${escapeHTML(t('security.framework_intro', 'NodeCrypt uses full-stack Post-Quantum Hybrid cryptography, separating peer-to-peer E2EE from the zero-knowledge relay signaling layer:'))}</p>
+			<p>${escapeHTML(t('security.framework_intro', 'VeilRoom protects messages and media end to end. A separate encrypted channel carries relay signaling.'))}</p>
 			<div class="security-architecture-layers">
 				<div class="security-layer-card">
 					<div class="security-layer-header">
@@ -1199,16 +1199,16 @@ export function showSecurityInfoModal() {
 						<span class="security-layer-tag security-layer-tag-relay">${escapeHTML(t('security.relay_layer_badge', 'RELAY'))}</span>
 						<strong>${escapeHTML(t('security.relay_layer_title', 'Relay Signaling Layer (Post-Quantum Hybrid)'))}</strong>
 					</div>
-					<small>${escapeHTML(t('security.relay_layer_desc', 'TLS 1.3 + ML-DSA-65 (FIPS 204) + X25519 + ML-KEM-768 + AES-256-GCM over per-room sharded Durable Objects (with WebSocket Hibernation), carrying only routing metadata and E2EE ciphertexts; the server remains zero-knowledge.'))}</small>
+					<small>${escapeHTML(t('security.relay_layer_desc', 'ML-DSA-65 (FIPS 204), X25519 + ML-KEM-768 and AES-256-GCM protect signaling. Cloudflare deployments use per-room Durable Objects with WebSocket Hibernation.'))}</small>
 				</div>
 			</div>
 			<div class="security-highlights">
 				<div class="security-highlight">
-					<span>🔒 ${escapeHTML(t('security.zero_knowledge', 'Zero Knowledge'))}</span>
-					<small>${escapeHTML(t('security.zero_knowledge_desc', 'Server only relays routing metadata and E2EE ciphertexts — never plaintext or peer session keys'))}</small>
+					<span>🔒 ${escapeHTML(t('security.zero_knowledge', 'What the relay sees'))}</span>
+					<small>${escapeHTML(t('security.zero_knowledge_desc', 'The relay processes routing and meeting controls. It cannot read chat messages or decrypt media.'))}</small>
 				</div>
 				<div class="security-highlight">
-					<span>💾 ${escapeHTML(t('security.no_storage', 'No Storage'))}</span>
+					<span>💾 ${escapeHTML(t('security.no_storage', 'No chat archive'))}</span>
 					<small>${escapeHTML(t('security.no_storage_desc', 'Messages exist only in memory, rooms disappear when empty'))}</small>
 				</div>
 				<div class="security-highlight">

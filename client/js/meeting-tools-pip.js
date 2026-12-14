@@ -104,7 +104,7 @@ export function meetingPip(get, actions, notify) {
 	}
 	function build(popup) {
 		const doc = popup.document;
-		doc.title = 'NodeCrypt';
+		doc.title = 'VeilRoom';
 		doc.documentElement.lang = document.documentElement.lang;
 		for (const sheet of document.querySelectorAll('link[rel=stylesheet],style')) {
 			const item = sheet.cloneNode(true);
