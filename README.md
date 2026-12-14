@@ -86,6 +86,32 @@ sequenceDiagram
 | 服务端运行时 | Cloudflare Workers + 分片 Durable Objects（WebSocket Hibernation + auto-ping）或 Node.js 22 ESM + `ws@^8`（`server/server.js`） |
 | 持续集成 | GitHub Actions（`.github/workflows/ci.yml`，Node 22 `.nvmrc`） |
 
+## 房间通话
+
+进入同一房间后，展开「房间通话」并主动发起或加入。默认只开语音，可以静音、开关摄像头、共享屏幕或收起通话面板继续聊天。共享会替换摄像头，停止共享后需手动重开摄像头。切换房间、退出、断开信令或页面离开时停止采集。通话对该房间中主动加入的成员开放，包括后来加入的人。敏感通话请使用强房间密码，并通过其他可信渠道核对 Safety Number。
+
+| 模式 | 人数上限 | 网络与成本 |
+| --- | ---: | --- |
+| 直连 P2P | 4 | Workers、Docker 和静态前端均可用，无需 Realtime 密钥。每次加入都要明确同意向房友暴露公网 IP。使用 Cloudflare 免费 STUN，受限网络可能连不上。 |
+| TURN | 4 | 双方强制中继，避免向房友公开真实 IP。中继可见 IP 和连接时间。失败时不自动切换到直连。 |
+| SFU | 16 | 加密媒体由 Cloudflare 转发。默认只接收一路主讲视频及所有人语音，可切换至全员画面。SFU 可见连接及轨道元数据。 |
+
+**加密与存储**　每种模式都在 WebRTC 之上逐帧加密。浏览器用独立的 256 位随机密钥保护每条发送轨道，通过聊天的 X25519 + ML-KEM-768 混合握手建立的认证通道分发。AES-256-GCM 绑定轨道上下文和必要的明文 Opus/VP8 包头，并校验帧计数以拒绝重放。SFU 成员变化时轮换发送密钥。应用不录制通话，不把媒体、通话密钥或访问码写入文件、聊天历史、浏览器持久存储或服务器数据库。系统换页、浏览器诊断和参与者自行录制不受网页控制。
+
+通话要求 HTTPS（本机 localhost 除外）、[WebRTC 编码帧变换](https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransform)、Opus 和 VP8。请使用新版 Chrome、Edge、Firefox 或 Safari。缺少必要能力时仅保留聊天，不降级加密。屏幕共享还需要浏览器支持 `getDisplayMedia`。
+
+### 可选的 Cloudflare Realtime 配置
+
+默认不启用 TURN 或 SFU。Worker 部署者可在 Cloudflare 的 Worker Secrets 中配置下列值。长效服务凭据仅留在 Worker。切勿提交到仓库或写入静态前端。
+
+- `CALL_ACCESS_CODE` 是站点独立通话访问码。用 `openssl rand -hex 32` 生成，私下发给受信任的参与者。访问码发给本站验证，禁止复用房间密码。
+- TURN 需要 `TURN_KEY_ID` 和 `TURN_KEY_API_TOKEN`，详见 [TURN 凭据](https://developers.cloudflare.com/realtime/turn/generate-credentials/)。
+- SFU 需要 `SFU_APP_ID` 和 `SFU_APP_SECRET`，详见 [SFU 连接流程](https://developers.cloudflare.com/realtime/sfu/get-started/connection-patterns/)。
+
+配置后可从 `/api/calls` 检查可用模式。TURN 和 SFU 每次限 55 分钟，凭证或会话控制令牌有效期一小时。服务端限制突发请求，另可按 `wrangler.toml` 示例配置区域限流。限流无法保证月费为零。[Realtime 按量计费](https://developers.cloudflare.com/realtime/sfu/platform/pricing/)，TURN 与 SFU 合计每月前 1,000 GB 出站流量免费，超出按 $0.05/GB 计费。需要彻底避免 Realtime 超额费用时，保留默认配置。Workers 和 Durable Objects 仍按各自额度计算。
+
+用默认配置执行 `npm run build` 和 `npm run verify:e2e -- --calls` 可本地验证三方通话及错误密钥拒收。测试使用合成音视频源。
+
 ## 部署方式
 
 ### 方式一：Cloudflare Workers（推荐）
