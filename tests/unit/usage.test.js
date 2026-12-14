@@ -151,6 +151,25 @@ describe('isolated operator dashboard and account budget', () => {
 		expect(api).toHaveBeenCalledOnce();
 	});
 
+	it('moves the provider cutoff when the snapshot expires within the same day', async () => {
+		const env = { ...config };
+		const snapshots = new Map();
+		// A provider can serve the same cached snapshot for identical date-only filters.
+		api.mockImplementation(async (_, options) => {
+			const query = JSON.parse(options.body).query;
+			if (!snapshots.has(query)) snapshots.set(query, snapshots.size ? 910e9 : 10);
+			return result({ ...empty, sfu: [row('2026-03-01', snapshots.get(query))] });
+		});
+		expect((await (await request(env)).json()).blocked).toBe(false);
+		vi.advanceTimersByTime(60000);
+		const updated = await (await request(env)).json();
+		expect(updated.account.sfuBytes).toBe(910e9);
+		expect(updated.blocked).toBe(true);
+		expect(JSON.parse(api.mock.lastCall[1].body).query).toContain(
+			'datetime_lt:"2026-03-01T00:01:10Z"'
+		);
+	});
+
 	it('refreshes at midnight even inside the cache window', async () => {
 		const env = { ...config };
 		vi.setSystemTime(new Date('2026-12-31T23:59:59Z'));

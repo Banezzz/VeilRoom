@@ -5,6 +5,7 @@ const DAY = 86_400_000;
 const includedGB = 1000;
 const pricePerGB = 0.05;
 const cache = new WeakMap();
+const timestamp = (ms) => new Date(ms).toISOString().slice(0, 19) + 'Z';
 const date = (ms) => new Date(ms).toISOString().slice(0, 10);
 const id = (value) => typeof value === 'string' && /^[0-9a-f]{32}$/i.test(value);
 
@@ -36,7 +37,9 @@ function reportQuery(env, from, to) {
 		throw new Error('Invalid Analytics identifier');
 	}
 	// These are validated hex identifiers and ISO dates, never browser input.
-	const range = 'date_geq:"' + from + '",date_leq:"' + to + '"';
+	// Date-only filters are invariant for 24 hours and can return stale provider
+	// snapshots. Move the cutoff with each refresh, retaining daily aggregation.
+	const range = 'datetime_geq:"' + timestamp(from) + '",datetime_lt:"' + timestamp(to) + '"';
 	const group = (name, dataset, extra = '') =>
 		name +
 		':' +
@@ -87,7 +90,7 @@ async function read(env, now, start, end) {
 		throw new Error('Invalid usage threshold');
 	}
 	const stopGB = Number(rawLimit);
-	const query = reportQuery(env, date(start), date(now));
+	const query = reportQuery(env, start, now);
 	const response = await fetch('https://api.cloudflare.com/client/v4/graphql', {
 		method: 'POST',
 		redirect: 'manual',
@@ -121,7 +124,7 @@ async function read(env, now, start, end) {
 	return {
 		start: date(start),
 		end: date(end),
-		asOf: new Date(now).toISOString(),
+		asOf: timestamp(now),
 		includedGB,
 		pricePerGB,
 		stopGB,

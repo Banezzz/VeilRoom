@@ -113,6 +113,7 @@ Serve the operator dashboard only at the root of `CALL_STATS_HOST` (a dedicated 
 
 | Provider behavior | Executable check |
 | --- | --- |
+| Move the end of the analytics query with every refreshed snapshot, including within a single UTC day. | `tests/unit/usage.test.js` via `npm test` |
 | Empty POSTs can contain zero-byte streams. Reject actual bytes on the operator endpoint. | `tests/unit/usage.test.js` via `npm test` |
 | A new SFU offer can regroup an existing encrypted receiver. Keep its transform and reject unknown tracks. | `tests/unit/call-sfu-browser.js` with a local RTP forwarder |
 
