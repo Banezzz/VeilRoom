@@ -2,14 +2,14 @@
 
 [简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author banezzz](https://github.com/Banezzz)
 
-VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a room with a nickname, exchange messages, images and files, or start a voice call, video meeting or screen share. No account is required. The server keeps no chat history, so newcomers see only new messages.
+VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a room with a nickname, exchange messages, images and files, or start a voice call, video meeting or screen share. No account is required. The server keeps no chat history, so newcomers see only new messages. Chat and meetings share a hybrid post-quantum key exchange (X25519 + ML-KEM-768). Browsers encrypt messages and media frames with AES-256-GCM.
 
 [Room calls](#room-calls) · [Invitations](#invitations-and-message-lifetime) · [Privacy and compatibility](#encryption-privacy-and-compatibility) · [Deployment](#deployment) · [Upgrading](#upgrading-an-existing-deployment) · [Usage](#cost-and-usage) · [Development](#local-development--verification)
 
 ## First room
 
 1. Open the [hosted instance](https://privacy.curvlabs.xyz/), enter a nickname and click **Generate Random Room**. Hide the generated password before sharing your screen.
-2. Choose chat only, audio only, or audio and video. Select audio and video for screen sharing. The host chooses the connection and admission policy for everyone.
+2. Open **New room settings** and choose chat, voice or video. Select **Chat and video calls** for screen sharing. Each room has one meeting at a time. The host sets the connection and admission policy for everyone.
 3. In the room menu, create a timed invitation. Send the link or QR code through a trusted channel. Share the room password separately if the invitation omits it.
 4. When someone joins, click their shield and compare all eight groups of the Safety Number over an independent channel. The host and admitted members can start a meeting. Entering chat alone does not activate the camera or microphone.
 
@@ -193,10 +193,15 @@ npm ci
 npm run build
 ```
 
-Check `name` in `wrangler.toml` before the first deployment. For a new installation, choose an unused name such as `veilroom` to avoid overwriting an existing Worker. See the [upgrade notes](#upgrading-an-existing-deployment) for existing installations. Verify the Wrangler account before deploying.
+Check `name` in `wrangler.toml` before the first deployment. For a new installation, choose an unused name such as `veilroom` to avoid overwriting an existing Worker. See the [upgrade notes](#upgrading-an-existing-deployment) for existing installations. Check your Wrangler account. For first use, sign in with `npx wrangler login`.
 
 ```bash
 npx wrangler whoami
+```
+
+Deploy once you have verified the account.
+
+```bash
 npm run deploy
 ```
 
@@ -221,7 +226,9 @@ docker run -d --name veilroom -p 8080:80 veilroom
 
 Open [http://localhost:8080](http://localhost:8080). These commands build the image locally from source.
 
-**Standalone Node.js relay server (Node.js 22 ESM)** Run from the repository root.
+**Standalone Node.js relay server (Node.js 22 ESM)**
+
+Run from the repository root.
 
 ```bash
 npm ci
@@ -239,6 +246,11 @@ The project and repository have been renamed **VeilRoom**. The hosted instance r
 
 ```bash
 git remote -v
+```
+
+For an HTTPS checkout of the canonical repository, run the following commands.
+
+```bash
 git remote set-url origin https://github.com/Banezzz/VeilRoom.git
 git fetch origin
 ```
@@ -273,7 +285,7 @@ npm test
 
 The [browser verification guide](.agents/skills/verify-veilroom/SKILL.md) covers evidence directories, live CSP auditing and local SFU verification.
 
-GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), using Node 22 via `.nvmrc`) runs on every `pull_request` and `push` to `main`: `npm run verify:contract`, `npm run lint`, ESLint on `shared/` and unit tests, `npm test`, `npm run build`, and `cd server && npm ci && node --check server.js`.
+GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), using Node 22 via `.nvmrc`) runs on every `pull_request` and `push` to `main`: `npm run verify:contract`, `npm run lint`, ESLint on `shared/` and unit tests, `npm test`, `npm run build`, and syntax and isolated startup checks for the standalone Node.js relay.
 
 Use `npm run verify:e2e -- --voice --calls` to combine audio and video checks in a single local run.
 
