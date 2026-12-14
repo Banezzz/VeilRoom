@@ -1199,7 +1199,7 @@ export function showSecurityInfoModal() {
 						<span class="security-layer-tag security-layer-tag-relay">${escapeHTML(t('security.relay_layer_badge', 'RELAY'))}</span>
 						<strong>${escapeHTML(t('security.relay_layer_title', 'Relay Signaling Layer (Post-Quantum Hybrid)'))}</strong>
 					</div>
-					<small>${escapeHTML(t('security.relay_layer_desc', 'ML-DSA-65, X25519, ML-KEM-768 and AES-256-GCM protect signaling between your browser and the relay.'))}</small>
+					<small>${escapeHTML(t('security.relay_layer_desc', 'ML-DSA-65 (FIPS 204), X25519 + ML-KEM-768 and AES-256-GCM protect signaling. Cloudflare deployments use per-room Durable Objects with WebSocket Hibernation.'))}</small>
 				</div>
 			</div>
 			<div class="security-highlights">
