@@ -41,7 +41,9 @@ async function withinLimit(env, bucket) {
 	const minute = Math.floor(Date.now() / 60000);
 	if (bursts.get(bucket)?.minute !== minute) bursts.set(bucket, { minute, count: 0 });
 	const current = bursts.get(bucket);
-	if (++current.count > (bucket === 'control' ? 600 : 20)) return false;
+	// Each SFU member creates a publisher and a subscriber.
+	const limit = bucket === 'control' ? 600 : bucket === 'session' ? 40 : 20;
+	if (++current.count > limit) return false;
 	if (bucket !== 'control' && env.CALL_LIMITER) {
 		return (await env.CALL_LIMITER.limit({ key: bucket })).success === true;
 	}

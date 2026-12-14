@@ -26,4 +26,4 @@ new_sqlite_classes = ["ChatRoom"]
 # [[ratelimits]]
 # name = "CALL_LIMITER"
 # namespace_id = "1001"
-# simple = { limit = 20, period = 60 }
+# simple = { limit = 40, period = 60 }

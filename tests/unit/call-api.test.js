@@ -205,6 +205,14 @@ describe('Realtime gateway', () => {
 		}
 	});
 
+	it('admits 16 simultaneous SFU publishers and subscribers within a guarded window', async () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date('2035-03-01T00:00:00Z'));
+		provider.mockImplementation(async () => Response.json({ sessionId: id }));
+		for (let i = 0; i < 40; i++) expect((await call(sessions + 'new')).status).toBe(200);
+		expect((await call(sessions + 'new')).status).toBe(429);
+	});
+
 	it('bounds credential bursts without an external limiter and allows a fresh window', async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date('2035-01-01T00:00:00Z'));
