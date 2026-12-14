@@ -1,0 +1,103 @@
+.share-mask {
+	box-sizing: border-box;
+	width: min(980px, 95vw);
+	max-height: 94dvh;
+	margin: auto;
+	padding: 22px;
+	overflow: auto;
+	color: var(--text-primary, #162639);
+	background: var(--bg-elevated, #fff);
+	border: 1px solid var(--border-primary, #cad1d8);
+	border-radius: 18px;
+	box-shadow: 0 20px 60px #11182742;
+	font: 14px/1.5 var(--font-sans, system-ui, sans-serif);
+	text-align: left;
+}
+.share-mask::backdrop {
+	background: #050a12ba;
+}
+.share-mask header span {
+	color: var(--accent-600, #be470b);
+	font-weight: 600;
+}
+.share-mask h2 {
+	font-size: 21px;
+	margin: 3px 0;
+}
+.share-mask p {
+	margin: 0 0 14px;
+	color: var(--text-secondary, #455362);
+}
+.share-mask-stage {
+	display: grid;
+	place-items: center;
+	overflow: hidden;
+	background: #161b24;
+	border-radius: 10px;
+}
+.share-mask canvas {
+	display: block;
+	touch-action: none;
+	cursor: crosshair;
+	max-height: 53dvh;
+	max-width: 100%;
+	width: auto;
+	height: auto;
+}
+.share-mask canvas:focus-visible {
+	outline: 3px solid #ff8433;
+	outline-offset: -3px;
+}
+.share-mask .share-mask-edit,
+.share-mask footer {
+	display: flex;
+	gap: 10px;
+	align-items: center;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+	margin-top: 14px;
+}
+.share-mask footer {
+	padding-top: 14px;
+	border-top: 1px solid var(--border-primary, #d1d9e1);
+}
+.share-mask output {
+	margin-right: auto;
+	color: var(--text-secondary, #455362);
+}
+.share-mask button {
+	min-height: 38px;
+	padding: 8px 15px;
+	font: inherit;
+	color: inherit;
+	background: transparent;
+	border: 1px solid var(--border-primary, #d1d9e1);
+	border-radius: 9px;
+	cursor: pointer;
+}
+.share-mask button:disabled {
+	opacity: 0.48;
+	cursor: not-allowed;
+}
+.share-mask #share-mask-apply {
+	background: var(--accent-600, #bd4508);
+	color: white;
+	border-color: transparent;
+	font-weight: 600;
+}
+@media (max-width: 520px) {
+	.share-mask {
+		padding: 14px;
+		font-size: 13px;
+	}
+	.share-mask button {
+		padding-inline: 10px;
+	}
+	.share-mask canvas {
+		max-height: 44dvh;
+	}
+	.share-mask .share-mask-edit,
+	.share-mask footer {
+		gap: 6px;
+	}
+}
