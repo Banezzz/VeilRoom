@@ -404,7 +404,11 @@ describe('ChatRoom & Worker WebSocket security, sharding, and PQ v3 signaling', 
 		expect(res.headers.get('x-content-type-options')).toBe('nosniff');
 		expect(res.headers.get('referrer-policy')).toBe('no-referrer');
 		expect(res.headers.get('strict-transport-security')).toContain('max-age=31536000');
-		expect(res.headers.get('permissions-policy')).toContain('camera=()');
+		const policy = res.headers.get('permissions-policy');
+		expect(policy).toContain('camera=(self)');
+		expect(policy).toContain('microphone=(self)');
+		expect(policy).toContain('display-capture=(self)');
+		expect(policy).toContain('geolocation=()');
 		const csp = res.headers.get('content-security-policy') || '';
 		expect(csp).toContain("frame-ancestors 'none'");
 		expect(csp).toContain("script-src 'self'");
