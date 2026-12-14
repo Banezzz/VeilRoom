@@ -762,6 +762,7 @@ class NodeCrypt {
 						clientId: peerId,
 						username: peer.username,
 						type: clientDecrypted.t,
+						...(Number.isSafeInteger(clientDecrypted.sentAt) ? { sentAt: clientDecrypted.sentAt } : {}),
 						data: clientDecrypted.d
 					});
 				} catch (error) {
@@ -910,6 +911,7 @@ class NodeCrypt {
 		}
 		return this._sendPeerPayload(targetClientId, {
 			a: 'm',
+			sentAt: Date.now(),
 			t: type,
 			d: data
 		});
@@ -1080,6 +1082,7 @@ class NodeCrypt {
 		}
 		try {
 			const prepared = [];
+			const sentAt = Date.now();
 			for (const peerId of Object.keys(this.channel)) {
 				if (!this.isPeerSecured(peerId)) {
 					continue;
@@ -1089,6 +1092,7 @@ class NodeCrypt {
 				const encryptedClient = encryptPeerMessage(
 					{
 						a: 'm',
+						sentAt,
 						t: type,
 						d: data
 					},

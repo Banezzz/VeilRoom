@@ -993,10 +993,10 @@ describe('NodeCrypt Full Post-Quantum (E2EE v2 + Relay PQ v3) protocol & reconne
 
 		expect(onCallSignal).toHaveBeenCalledExactlyOnceWith(alice.clientId, signal);
 		expect(bobEvents.messages).toEqual([
-			{ clientId: alice.clientId, username: 'Alice', type: 'text', data: 'hello bob from alice' }
+			{ clientId: alice.clientId, username: 'Alice', type: 'text', data: 'hello bob from alice', sentAt: expect.any(Number) }
 		]);
 		expect(aliceEvents.messages).toEqual([
-			{ clientId: bob.clientId, username: 'Bob', type: 'text_private', data: 'secret reply from bob' }
+			{ clientId: bob.clientId, username: 'Bob', type: 'text_private', data: 'secret reply from bob', sentAt: expect.any(Number) }
 		]);
 
 		alice.destruct();
@@ -1071,7 +1071,7 @@ describe('NodeCrypt Full Post-Quantum (E2EE v2 + Relay PQ v3) protocol & reconne
 			data: bob.toClient({ a: 'c', c: alice.client.clientId, p: privRelay.p })
 		});
 		expect(bobMessages).toEqual([
-			{ clientId: alice.client.clientId, username: 'Alice', type: 'text_private', data: 'after-ooo' }
+			{ clientId: alice.client.clientId, username: 'Alice', type: 'text_private', data: 'after-ooo', sentAt: expect.any(Number) }
 		]);
 	});
 
@@ -1323,7 +1323,7 @@ describe('NodeCrypt Full Post-Quantum (E2EE v2 + Relay PQ v3) protocol & reconne
 			for (const b of bridges) await b.drain();
 		}
 		expect(bob.events.messages).toEqual([
-			{ clientId: alice.client.clientId, username: 'Alice', type: 'text_private', data: 'eyes-only-bob' }
+			{ clientId: alice.client.clientId, username: 'Alice', type: 'text_private', data: 'eyes-only-bob', sentAt: expect.any(Number) }
 		]);
 		expect(carol.events.messages).toHaveLength(0);
 
@@ -1352,7 +1352,8 @@ describe('NodeCrypt Full Post-Quantum (E2EE v2 + Relay PQ v3) protocol & reconne
 			clientId: alice.client.clientId,
 			username: 'Alice',
 			type: 'text',
-			data: 'still secure after carol left'
+			data: 'still secure after carol left',
+			sentAt: expect.any(Number)
 		});
 
 		alice.client.destruct();
