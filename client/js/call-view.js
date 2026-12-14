@@ -15,7 +15,7 @@ export function createCallView(actions) {
 	panel.innerHTML = panelTemplate();
 	const header = document.getElementById('main-header');
 	header.after(panel);
-	const get = (id) => document.getElementById('call-' + id);
+	const get = (id) => (id === 'panel' ? panel : panel.querySelector('#call-' + id));
 	const toggle = get('toggle');
 	const body = get('body');
 	const code = get('access');
@@ -44,7 +44,16 @@ export function createCallView(actions) {
 	let stage = false;
 	let lastVisible;
 	const active = () => current?.phase === 'active';
-	const gallery = createGallery(get, actions, notify);
+	const gallery = createGallery(
+		get,
+		{
+			pin(id) {
+				actions.pin(id);
+				if (id) chooseLayout('speaker');
+			},
+		},
+		notify
+	);
 	const devices = createDevices(get, actions, gallery.setOutput);
 	const members = createMembers(
 		actions,
@@ -89,14 +98,29 @@ export function createCallView(actions) {
 		label(el, tr(key));
 	}
 
+	const narrow = window.matchMedia('(max-width: 768px)');
+	if (window.ResizeObserver) {
+		const barSize = new ResizeObserver(() =>
+			container.style.setProperty('--meeting-controls', get('bottom').offsetHeight + 'px')
+		);
+		barSize.observe(get('bottom'));
+	}
 	function reportVisibility() {
-		const visible = active() && stage && !document.hidden;
+		const visible = active() && stage && !document.hidden && !(side === 'chat' && narrow.matches);
 		if (active() && visible !== lastVisible) {
 			lastVisible = visible;
 			actions.visible(visible);
 		} else if (!active()) lastVisible = undefined;
 	}
-	document.addEventListener('visibilitychange', reportVisibility);
+	narrow.addEventListener?.('change', reportVisibility);
+	document.addEventListener('visibilitychange', () => {
+		if (document.hidden && !active()) {
+			closeDialogs();
+			clearInputs();
+			if (current?.phase === 'idle') updateForm();
+		}
+		reportVisibility();
+	});
 	window.addEventListener('pagehide', clearInputs);
 
 	function updateUnread() {
@@ -126,6 +150,7 @@ export function createCallView(actions) {
 			chatArea.scrollTop = chatArea.scrollHeight;
 		}
 		if (current) members.render(current, side);
+		reportVisibility();
 	}
 	chatClose.onclick = () => setSide('');
 	function expand(open) {
@@ -137,12 +162,14 @@ export function createCallView(actions) {
 		label(toggle, tr(active() ? (stage ? 'compact' : 'meeting') : 'room'));
 		if (!open) clearInputs();
 		if (!open || stage) setSide('');
+		if (active()) renderLayout();
 		reportVisibility();
 	}
 	toggle.onclick = () => {
 		expand(body.hidden);
 		if (current?.phase === 'idle') updateForm();
 	};
+	onclick('mini', () => expand(true));
 	onclick('chat', () => {
 		if (!stage) expand(true);
 		setSide(side === 'chat' ? '' : 'chat');
@@ -188,14 +215,16 @@ export function createCallView(actions) {
 		const supported = current.voiceOnly ? current.voiceSupported : current.supported;
 		const full = ongoing && mt.participants.length >= current.limit;
 		const canRequest = !here && !waiting && policy?.approval && !policy.chatOnly && !mt.locked;
-		const ready = here && !policy.chatOnly && !dirty && (ongoing || owner) && current.mode && !full;
+		const locked = !owner && !!mt?.locked;
+		const ready =
+			here && !locked && !policy.chatOnly && !dirty && (ongoing || owner) && current.mode && !full;
 		const context = !mt
 			? 'connecting'
 			: policy.chatOnly
 				? 'chatOnly'
 				: full
 					? 'full'
-					: mt.locked && !here
+					: locked
 						? 'locked'
 						: waiting
 							? 'waiting'
@@ -219,6 +248,10 @@ export function createCallView(actions) {
 		get('request').hidden = !canRequest;
 		get('request').disabled = !current.connected;
 		get('ready').hidden = !ready || !supported;
+		if (get('ready').hidden) {
+			closeDialogs();
+			clearInputs();
+		}
 		get('ready').classList.toggle('audio-ready', current.voiceOnly);
 		const available = current.mode && (direct || current.available[current.mode]);
 		setText(
@@ -294,6 +327,7 @@ export function createCallView(actions) {
 			policy,
 			mt?.meetingId,
 			mt?.authorized,
+			mt?.locked,
 			mt?.admitted.includes(current.selfId),
 			current.mode,
 			current.voiceOnly,
@@ -447,8 +481,8 @@ export function createCallView(actions) {
 		control(
 			'mute',
 			current.muted,
-			current.listenOnly ? 'listener' : current.muted ? 'unmute' : 'mute',
-			current.listenOnly
+			current.listenOnly ? 'enableMic' : current.muted ? 'unmute' : 'mute',
+			busy
 		);
 		control('camera', current.video, current.video ? 'cameraOff' : 'camera', busy);
 		control(
@@ -459,7 +493,7 @@ export function createCallView(actions) {
 		);
 		control('pause', current.screenPaused, current.screenPaused ? 'resume' : 'pause', busy);
 		setText(get('pause').querySelector('span'), tr(current.screenPaused ? 'resume' : 'pause'));
-		get('share-options').disabled = !!(busy || blocked);
+		get('share-options').disabled = get('share-source').disabled = !!(busy || blocked);
 		get('stop-share').disabled = get('replace').disabled = !!busy;
 		get('share-bar').hidden = !current.screen;
 		setText(get('share-state'), tr(current.screenPaused ? 'paused' : 'screen'));
@@ -520,11 +554,12 @@ export function createCallView(actions) {
 		get('active-settings').hidden = !live;
 		get('bottom').hidden = idle;
 		get('full').hidden = !live || !container.requestFullscreen;
-		get('people').hidden = !live && !pending;
+		get('people').hidden = !live && !pending && !mt?.meetingId && !mt?.locked;
 		get('requests').hidden = !pending;
 		setText(get('requests'), String(pending));
 		setText(get('count'), String(count));
 		get('reconnect').hidden = !state.reconnecting;
+		if (idle && !pending && !mt?.meetingId && side === 'people') setSide('');
 		setText(get('room'), state.roomName || '');
 		const summary = live
 			? state.voiceOnly

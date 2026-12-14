@@ -143,6 +143,9 @@ export function panelTemplate() {
 			<button type="button" id="call-toggle" aria-controls="call-body" aria-expanded="false">
 				${icon('wave')}<span id="call-summary" role="status"></span>${icon('expand')}
 			</button>
+			<button type="button" id="call-mini" data-tip="meeting">
+				<video playsinline muted autoplay disablepictureinpicture hidden></video><span></span><bdi></bdi>
+			</button>
 			<div id="call-heading">
 				<bdi id="call-room"></bdi>
 				<span id="call-secure" data-tip="security">${icon('shield')}<span>PQ</span></span>
