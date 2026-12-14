@@ -15,6 +15,11 @@ export default defineConfig(({ mode }) => ({
 		name: 'local-segmentation',
 		apply: 'build',
 		generateBundle() {
+			this.emitFile({
+				type: 'asset',
+				fileName: 'effects/rnnoise.wasm',
+				source: readFileSync(new URL('./node_modules/@sapphi-red/web-noise-suppressor/dist/rnnoise.wasm', import.meta.url))
+			});
 			for (const [fileName, source] of [
 				['vision.js', 'vision_bundle.mjs'],
 				['engine.js', 'wasm/vision_wasm_module_internal.js'],
