@@ -102,3 +102,65 @@ describe('room call privacy boundaries', () => {
 		expect(call.state().inviteCount).toBe(0);
 	});
 });
+
+describe('audio-only meeting boundaries', () => {
+	it.each([
+		['direct', 12],
+		['relay', 12],
+		['sfu', 16],
+	])('locks %s invitations and rejects joins at capacity', async (mode, limit) => {
+		const { call, capture, api } = example();
+		const message = () => ({ ...hello(), mode: 'voice-' + mode });
+		const join = { mode, directConsent: true, accessCode: 'deployment-only' };
+		call.receive('first', message());
+		expect(call.state()).toMatchObject({ voiceOnly: true, mode, limit });
+		await call.actions.join(join);
+		expect(capture).not.toHaveBeenCalled();
+		expect(api).not.toHaveBeenCalled();
+		for (let i = 1; i < limit; i++) call.receive('peer' + i, message());
+		await call.actions.join({ ...join, voiceOnly: true });
+		expect(call.state()).toMatchObject({ phase: 'idle', inviteCount: limit });
+		expect(capture).not.toHaveBeenCalled();
+		expect(api).not.toHaveBeenCalled();
+	});
+
+	it('requests only the microphone, ignores camera and share actions, and isolates legacy modes', async () => {
+		const { call, capture, chat } = example();
+		const track = { kind: 'audio', enabled: true, stop: vi.fn() };
+		const share = vi.fn();
+		navigator.mediaDevices.getDisplayMedia = share;
+		capture.mockResolvedValue({
+			getTracks: () => [track],
+			getAudioTracks: () => [track],
+			getVideoTracks: () => [],
+		});
+		try {
+			await call.actions.join({ ...direct, voiceOnly: true, video: true });
+			expect(call.state().phase).toBe('active');
+			expect(capture).toHaveBeenCalledWith(expect.objectContaining({ video: false }));
+			expect(chat.sendCallSignal).toHaveBeenCalledWith(
+				'bob',
+				expect.objectContaining({ mode: 'voice-direct', type: 'hello' })
+			);
+			call.receive('bob', hello());
+			expect(call.state().participants).toHaveLength(1);
+			await call.actions.camera();
+			await call.actions.share();
+			expect(capture).toHaveBeenCalledOnce();
+			expect(share).not.toHaveBeenCalled();
+			call.actions.mute();
+			expect(track.enabled).toBe(false);
+		} finally {
+			call.actions.leave();
+		}
+		expect(track.stop).toHaveBeenCalledOnce();
+	});
+
+	it('rejects implicit consent even for large direct meetings', async () => {
+		const { call, capture, chat } = example();
+		await call.actions.join({ mode: 'direct', voiceOnly: true });
+		await call.actions.join({ mode: 'voice-direct' });
+		expect(capture).not.toHaveBeenCalled();
+		expect(chat.sendCallSignal).not.toHaveBeenCalled();
+	});
+});

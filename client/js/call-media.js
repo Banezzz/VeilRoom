@@ -1,6 +1,21 @@
 export const KEY = /^[A-Za-z0-9+/]{43}=$/;
 
-export function supportsMedia() {
+// Audio-only profiles have distinct wire modes. Legacy clients cannot mistake
+// these invitations for calls that negotiated both audio and video.
+const profiles = new Map();
+for (const connection of ['direct', 'relay', 'sfu']) {
+	for (const voiceOnly of [false, true]) {
+		const mode = voiceOnly ? 'voice-' + connection : connection;
+		const limit = connection === 'sfu' ? 16 : voiceOnly ? 12 : 4;
+		profiles.set(mode, Object.freeze({ mode, connection, voiceOnly, limit }));
+	}
+}
+
+export function callProfile(mode) {
+	return profiles.get(mode);
+}
+
+export function supportsMedia(voiceOnly = false) {
 	try {
 		return Boolean(
 			globalThis.RTCPeerConnection &&
@@ -18,7 +33,7 @@ export function supportsMedia() {
 			globalThis.Worker &&
 			globalThis.crypto?.subtle &&
 			codecs('audio').length &&
-			codecs('video').length
+			(voiceOnly || codecs('video').length)
 		);
 	} catch {
 		return false;

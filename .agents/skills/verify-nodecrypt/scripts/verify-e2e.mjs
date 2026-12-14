@@ -9,6 +9,7 @@
  *   node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs [options]
  *
  * Options:
+ *   --voice                 Verify ten local audio-only participants
  *   --url <url>             Target existing local or live NodeCrypt URL (skips wrangler dev launch)
  *   --port <port>           Local wrangler dev port (default: random free port on 127.0.0.1)
  *   --pid <pid>             Optional expected server PID for --doctor-only ownership check
@@ -21,7 +22,7 @@
  */
 
 import crypto from 'node:crypto';
-import { verifyCalls } from './verify-calls.mjs';
+import { verifyCalls, verifyVoice } from './verify-calls.mjs';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -55,6 +56,8 @@ function parseArgs(argv) {
 			opts.port = Number(argv[++i]);
 		} else if (arg === '--pid' && argv[i + 1]) {
 			opts.pid = Number(argv[++i]);
+		} else if (arg === '--voice') {
+			opts.voice = true;
 		} else if (arg === '--calls') {
 			opts.calls = true;
 		} else if (arg === '--doctor-only') {
@@ -79,8 +82,8 @@ function parseArgs(argv) {
 		throw new Error('--doctor-only requires --url <url>');
 	}
 
-	if (opts.calls && opts.url && !['localhost', '127.0.0.1'].includes(new URL(opts.url).hostname)) {
-		throw new Error('--calls requires a local target');
+	if ((opts.calls || opts.voice) && opts.url && !['localhost', '127.0.0.1'].includes(new URL(opts.url).hostname)) {
+		throw new Error('--calls and --voice require a local target');
 	}
 	return opts;
 }
@@ -92,6 +95,7 @@ Usage:
   node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs [options]
 
 Options:
+  --voice                 Check 10 local participants in an audio-only call
   --calls                 Check local 3-way WebRTC with synthetic capture devices
   --url <url>             Verify an existing local or deployed NodeCrypt URL
   --port <port>           Local wrangler dev port (default: ephemeral free port)
@@ -1298,6 +1302,30 @@ async function main() {
 		console.log(
 			`  [PASS] Multi-volume file verified byte-for-byte (${multiBytes} B, volumes=${report.checks.multiVolumeFileTransfer.totalVolumes}, sha256=${multiSha256})`
 		);
+
+		if (opts.voice) {
+			if (opts.evidenceDir) fs.mkdirSync(opts.evidenceDir, { recursive: true });
+			console.log('Checking ten-way voice meeting in isolated Chrome contexts...');
+			const pages = [alice, bob];
+			for (let i = 3; i <= 10; i++) {
+				const userName = 'Voice' + i;
+				const page = await createTab(cdp, userName);
+				pages.push(page);
+				await page.navigate(report.targetUrl);
+				await dismissWelcomeAndJoin(page, { userName, roomName, password, timeoutMs: opts.timeoutMs });
+				await waitForPeerJoined(alice, userName, opts.timeoutMs);
+			}
+			report.checks.voice = await verifyVoice(
+				pages, opts.timeoutMs, opts.evidenceDir && path.join(opts.evidenceDir, 'voice.png')
+			);
+			for (const page of pages.slice(2)) {
+				if (page.runtimeExceptions.length || (await page.collectPageCspViolations()).length) {
+					throw new Error(page.name + ' threw an exception or violated CSP');
+				}
+				await cdp.send('Target.disposeBrowserContext', { browserContextId: page.browserContextId });
+			}
+			console.log('  [PASS] 10 microphones, 90 decoded audio streams, no video and clean hangup');
+		}
 
 		if (opts.calls) {
 			if (opts.evidenceDir) fs.mkdirSync(opts.evidenceDir, { recursive: true });

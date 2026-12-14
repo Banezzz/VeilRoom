@@ -1,5 +1,6 @@
 import '../css/calls.css';
 import { t } from './util.i18n.js';
+import { callProfile } from './call-media.js';
 
 const icons = {
 	wave: 'M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4',
@@ -111,7 +112,8 @@ function createGallery(grid, resume) {
 			setText(name, p.local ? t('call.me') : p.name);
 			setText(initial, Array.from(name.textContent)[0] || '?');
 			const info = [];
-			if (!p.connected && !p.local) info.push(t('status.connecting'));
+			if (p.failed) info.push(t('call.routeFailed'));
+			else if (!p.connected && !p.local) info.push(t('status.connecting'));
 			else if (p.muted) info.push(t('call.muted'));
 			else if (p.speaking) info.push(t('call.speaking'));
 			if (p.screen && picture) info.push(t('call.screen'));
@@ -142,14 +144,23 @@ export function createCallView(actions) {
 		<button type="button" id="call-play" hidden></button>
 		<div id="call-body" hidden>
 			<div id="call-setup">
-				<label class="call-field">
-					<span data-i18n="call.mode"></span>
-					<select id="call-mode">
-						<option value="relay" data-i18n="call.relay"></option>
-						<option value="sfu" data-i18n="call.sfu"></option>
-						<option value="direct" data-i18n="call.direct"></option>
-					</select>
-				</label>
+				<div class="call-options">
+					<label class="call-field">
+						<span data-i18n="call.kind"></span>
+						<select id="call-kind">
+							<option value="standard"></option>
+							<option value="voice"></option>
+						</select>
+					</label>
+					<label class="call-field">
+						<span data-i18n="call.mode"></span>
+						<select id="call-mode">
+							<option value="relay" data-i18n="call.relay"></option>
+							<option value="sfu" data-i18n="call.sfu"></option>
+							<option value="direct" data-i18n="call.direct"></option>
+						</select>
+					</label>
+				</div>
 				<div id="call-info"></div>
 				<label class="call-check" id="call-warning">
 					<input type="checkbox" id="call-consent" autocomplete="off">
@@ -176,6 +187,7 @@ export function createCallView(actions) {
 	const toggle = get('toggle');
 	const body = get('body');
 	const mode = get('mode');
+	const kind = get('kind');
 	const consent = get('consent');
 	const code = get('access');
 	const camera = get('video');
@@ -199,27 +211,37 @@ export function createCallView(actions) {
 
 	function updateForm() {
 		const direct = mode.value === 'direct';
-		const available = current.supported && (direct || Boolean(current.available[mode.value]));
+		const voiceOnly = kind.value === 'voice';
+		const supported = voiceOnly ? current.voiceSupported : current.supported;
+		const available = supported && (direct || Boolean(current.available[mode.value]));
+		const full = Boolean(current.mode && current.inviteCount >= current.limit);
+		for (const option of kind.options) {
+			const audio = option.value === 'voice';
+			const profile = callProfile(audio ? 'voice-' + mode.value : mode.value);
+			setText(option, t(audio ? 'call.voice' : 'call.standard').replace('{limit}', profile.limit));
+		}
+		camera.closest('label').hidden = voiceOnly;
 		get('warning').hidden = !direct || !available;
 		get('code').hidden = direct || !available;
 
 		setText(
 			get('info'),
-			!current.supported
+			!supported
 				? t('call.unsupported')
 				: available
 					? t('call.encryption') + ' ' + t('call.' + mode.value + 'Info')
 					: t('call.unavailable')
 		);
-		setText(join, current.mode ? t('call.join') : t('call.start'));
+		setText(join, full ? t('call.full') : current.mode ? t('call.join') : t('call.start'));
 		join.disabled =
+			full ||
 			!available ||
 			!current.connected ||
 			current.busy ||
 			(direct ? !consent.checked : !code.value.trim());
 	}
 
-	mode.onchange = () => {
+	mode.onchange = kind.onchange = () => {
 		clearInputs();
 		updateForm();
 	};
@@ -228,6 +250,7 @@ export function createCallView(actions) {
 		const direct = mode.value === 'direct';
 		const options = {
 			mode: mode.value,
+			voiceOnly: kind.value === 'voice',
 			accessCode: direct ? '' : code.value,
 			directConsent: direct && consent.checked,
 			video: camera.checked,
@@ -268,6 +291,7 @@ export function createCallView(actions) {
 		current = state;
 		panel.hidden = !state.roomId;
 		panel.dataset.phase = state.phase;
+		panel.dataset.voice = String(state.voiceOnly);
 		toggle.disabled = !state.connected || state.phase === 'joining';
 		get('setup').hidden = !idle;
 		get('grid').hidden = !active;
@@ -284,10 +308,9 @@ export function createCallView(actions) {
 					: 'room';
 		setText(
 			get('summary'),
-			t('call.' + summary).replace(
-				'{count}',
-				active ? state.participants.length : state.inviteCount
-			)
+			t('call.' + (state.voiceOnly && active ? 'voiceActive' : summary))
+				.replace('{count}', active ? state.participants.length : state.inviteCount)
+				.replace('{limit}', state.limit)
 		);
 		setText(get('error'), state.error || '');
 		const leaveLabel = t(active ? 'call.leave' : 'call.cancel');
@@ -296,11 +319,15 @@ export function createCallView(actions) {
 
 		if (idle) {
 			const { relay, sfu } = state.available;
-			const key = JSON.stringify([state.roomId, state.mode, relay, sfu]);
+			const key = JSON.stringify([state.roomId, state.mode, state.voiceOnly, relay, sfu]);
 			if (setupKey !== key) {
 				setupKey = key;
 				clearInputs();
-				mode.disabled = Boolean(state.mode);
+				kind.disabled = mode.disabled = Boolean(state.mode);
+				kind.value =
+					state.voiceOnly || (!state.mode && !state.supported && state.voiceSupported)
+						? 'voice'
+						: 'standard';
 				for (const option of mode.options) {
 					option.hidden =
 						option.value !== 'direct' &&
@@ -321,8 +348,9 @@ export function createCallView(actions) {
 			);
 			control('share', state.screen, state.screen ? 'shareOff' : 'share', state.busy);
 			control('focus', state.focus, state.focus ? 'focusOff' : 'focus', state.busy);
-			get('focus').hidden = state.mode !== 'sfu';
-			get('share').hidden = !navigator.mediaDevices?.getDisplayMedia;
+			get('camera').hidden = state.voiceOnly;
+			get('focus').hidden = state.voiceOnly || state.mode !== 'sfu';
+			get('share').hidden = state.voiceOnly || !navigator.mediaDevices?.getDisplayMedia;
 		}
 		gallery(active ? state.participants : []);
 	}
