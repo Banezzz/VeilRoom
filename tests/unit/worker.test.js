@@ -909,6 +909,64 @@ describe('ChatRoom & Worker WebSocket security, sharding, and PQ v3 signaling', 
 		}
 	});
 
+	it('restores meeting authority, active seats and session scopes across hibernation without capability secrets', async () => {
+		const state = createMockDoState({ hibernation: true });
+		state.id = 'e'.repeat(64);
+		const env = {
+			CALL_ACCESS_CODE: 'T'.repeat(64), SFU_APP_ID: '1'.repeat(32), SFU_APP_SECRET: 'X'.repeat(32)
+		};
+		let room = new ChatRoom(state, env);
+		await Promise.all(state.barriers);
+		const channel = sha256Hex('only-ephemeral-meeting');
+		const join = async (resume) => {
+			const peer = await connectAndHandshake(room);
+			state.acceptWebSocket(peer.socket);
+			await room.webSocketMessage(peer.socket, peer.encrypt({ a: 'j', p: channel, meet: 1, resume }));
+			return { peer, welcome: peer.decrypt(peer.socket.sent.at(-1)) };
+		};
+		const command = async (peer, op, args = {}) => {
+			const requestId = crypto.randomUUID();
+			await room.webSocketMessage(peer.socket, peer.encrypt({ a: 'meeting', op, requestId, ...args }));
+			const result = peer.decrypt(peer.socket.sent.at(-1));
+			expect(result).toMatchObject({ ok: true, requestId });
+			return result;
+		};
+		const { peer: alice, welcome } = await join();
+		const { peer: bob } = await join();
+		expect(welcome.resume).toHaveLength(64);
+		await command(alice, 'authorize', { accessCode: env.CALL_ACCESS_CODE });
+		await command(alice, 'admit', { target: bob.clientId });
+		const started = await command(alice, 'join', { mode: 'sfu' });
+		const { meetingId } = started.state;
+		const guest = await command(bob, 'join', { meetingId });
+		await command(bob, 'share', { meetingId });
+		const sessions = Array.from({length: 6}, (_, i) => String(i).repeat(64));
+		room.meetings.attachment(channel, bob.clientId).member.lease.sessions.push(...sessions);
+		room.savePermit({ memberId: bob.clientId });
+		const metadata = JSON.stringify(bob.socket.deserializeAttachment().meeting);
+		for (const privateValue of [welcome.resume, started.token, guest.token, env.CALL_ACCESS_CODE, env.SFU_APP_SECRET])
+			expect(metadata).not.toContain(privateValue);
+		expect([...state.store.keys()]).toEqual(['mlDsaKeyPair']);
+		room = new ChatRoom(state, env);
+		await Promise.all(state.barriers);
+		const restored = await command(bob, 'sync');
+		expect(restored.state).toMatchObject({
+			owner: alice.clientId, presenter: bob.clientId, meetingId, authorized: true,
+			participants: [alice.clientId, bob.clientId]
+		});
+		expect(room.isRoomSession({ memberId: alice.clientId }, sessions.at(-1))).toBe(true);
+		await room.webSocketClose(alice.socket, 1000, '', true);
+		room = new ChatRoom(state, env);
+		await Promise.all(state.barriers);
+		const {peer: restoredAlice, welcome: back} = await join(welcome.resume);
+		expect(back.state).toMatchObject({owner: restoredAlice.clientId, participants: [bob.clientId], meetingId});
+		expect(back.resume).not.toBe(welcome.resume);
+		await command(restoredAlice, 'end', { meetingId });
+		expect(room.isRoomSession({ memberId: restoredAlice.clientId }, sessions.at(-1))).toBe(false);
+		for (const peer of [alice, bob, restoredAlice])
+			expect(Math.max(...peer.socket.attachmentSizes)).toBeLessThan(2048);
+	});
+
 	it('keeps established hibernating sockets alive after seenTimeout while evicting idle pending handshakes', async () => {
 		const origPair = globalThis.WebSocketPair;
 		const origResponse = globalThis.Response;

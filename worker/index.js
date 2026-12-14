@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer';
-import { handleCallRequest } from './calls.js';
+import { handleCallRequest, meetingAccess } from './calls.js';
+import { MeetingDirectory } from '../shared/meeting.js';
 import {
 	RELAY_PROTOCOL_VERSION,
 	RELAY_AES_KEY_BYTES,
@@ -183,8 +184,14 @@ export default {
 };
 
 export class ChatRoom {
-	constructor(state, _env) {
+	constructor(state, env = {}) {
 		this.state = state;
+		this.env = env;
+		this.objectId = state?.id?.toString();
+		this.meetings = new MeetingDirectory({
+			...meetingAccess(env, this.objectId),
+			send: (id, frame) => this._sendEncryptedToClient(id, frame)
+		});
 
 		this.clients = Object.create(null);
 		this.channels = Object.create(null);
@@ -340,6 +347,7 @@ export class ChatRoom {
 				};
 				this.socketToClientId.set(ws, clientId);
 				if (channel) {
+					this.meetings.restore(channel, clientId, attachment.meeting);
 					if (!this.channels[channel]) {
 						this.channels[channel] = [clientId];
 					} else {
@@ -392,12 +400,13 @@ export class ChatRoom {
 		}
 		try {
 			if (client.c2sKey instanceof Uint8Array && client.s2cKey instanceof Uint8Array) {
-				// Established attachment (~280 B): drops pending handshake seeds for forward secrecy
+				// Established attachments contain no pending handshake seeds or media keys.
 				client.connection.serializeAttachment({
 					v: RELAY_PROTOCOL_VERSION,
 					clientId,
 					seen: client.seen,
 					channel: client.channel,
+					meeting: this.meetings.attachment(client.channel, clientId),
 					c2sKeyB64: bytesToBase64(client.c2sKey),
 					s2cKeyB64: bytesToBase64(client.s2cKey),
 					sendSeq: client.sendSeq,
@@ -421,8 +430,40 @@ export class ChatRoom {
 		}
 	}
 
+	// The bearer ticket locates a socket but cannot outlive its active seat.
+	activePermit(ticket) {
+		const client = this.clients[ticket.memberId];
+		if (ticket.objectId !== this.objectId || ticket.expires <= Date.now() || client?.connection?.readyState !== 1)
+			return null;
+		const seat = this.meetings.attachment(client.channel, ticket.memberId);
+		const lease = seat?.member.lease;
+		if (!lease || lease.epoch !== ticket.epoch || lease.until !== ticket.expires ||
+			seat.meta.meetingId !== ticket.meetingId || seat.meta.mode !== ticket.mode ||
+			!seat.meta.authorized) return null;
+		return lease;
+	}
+
+	savePermit(ticket) {
+		this._persistAttachment(ticket.memberId);
+	}
+
+	isRoomSession(ticket, sessionId) {
+		const channel = this.clients[ticket.memberId]?.channel;
+		const members = this.meetings.rooms.get(channel)?.members;
+		if (!members) return false;
+		for (const [id, member] of members) {
+			if (id !== ticket.memberId && this.clients[id]?.connection?.readyState === 1 &&
+				member.lease?.until > Date.now() && member.lease.sessions.includes(sessionId)) return true;
+		}
+		return false;
+	}
+
 	async fetch(request) {
 		const url = new URL(request.url);
+		if (url.pathname.startsWith('/api/calls/')) {
+			if (this.initPromise) await this.initPromise;
+			return handleCallRequest(request, this.env, url, this);
+		}
 		const upgradeHeader = request.headers.get('Upgrade');
 		if (!upgradeHeader || upgradeHeader.toLowerCase() !== 'websocket') {
 			return new Response('Expected WebSocket Upgrade', { status: 426 });
@@ -722,6 +763,8 @@ export class ChatRoom {
 			const action = decrypted.a;
 			if (action === 'j') {
 				this.handleJoinChannel(clientId, decrypted);
+			} else if (action === 'meeting') {
+				this.meetings.command(client.channel, clientId, decrypted);
 			} else if (action === 'c') {
 				this.handleClientMessage(clientId, decrypted);
 			} else if (action === 'w') {
@@ -740,6 +783,7 @@ export class ChatRoom {
 			!client ||
 			!isString(decrypted.p) ||
 			Buffer.byteLength(decrypted.p, 'utf8') > MAX_CHANNEL_NAME_BYTES ||
+			Buffer.byteLength(JSON.stringify(decrypted.p), 'utf8') > 512 ||
 			client.channel
 		) {
 			return;
@@ -757,6 +801,7 @@ export class ChatRoom {
 
 			this._persistAttachment(clientId);
 			this.broadcastMemberList(channel);
+			this.meetings.connect(channel, clientId, decrypted);
 		} catch (error) {
 			logEvent('message-join', [clientId, error], 'error');
 		}
@@ -885,6 +930,7 @@ export class ChatRoom {
 			this.socketToClientId.delete(connection);
 		}
 		delete this.clients[clientId];
+		this.meetings.disconnect(channel, clientId);
 
 		if (channel && Array.isArray(this.channels[channel])) {
 			const members = this.channels[channel];

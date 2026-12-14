@@ -3,7 +3,8 @@ import { Buffer } from 'node:buffer';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
 const REALTIME = 'https://rtc.live.cloudflare.com/v1';
-const TTL_SECONDS = 3600;
+const MAX_SFU_SESSIONS = 6;
+const issuing = new WeakMap();
 const MAX_BODY_BYTES = 256 * 1024;
 const SESSION_PATH =
 	/^\/api\/calls\/sfu\/sessions\/([a-fA-F0-9]{32}(?:[a-fA-F0-9]{32})?)\/(tracks\/new|renegotiate|tracks\/close)$/;
@@ -66,23 +67,91 @@ async function withinLimit(env, bucket) {
 	return true;
 }
 
-// A deployment's access code is shared. Session mutation needs a separate
-// capability that can only be minted using the server-side app secret.
-function ownerMac(env, sessionId, expiry) {
-	const key = createHmac('sha256', env.SFU_APP_SECRET)
-		.update('NodeCrypt.sfu.owner.v1:' + env.SFU_APP_ID)
-		.digest();
+// Only the encrypted room control plane accepts the deployment access code.
+// A temporary admission ticket is signed with a provider secret that neither
+// the host nor participants receive, so knowing the code cannot mint tickets.
+function signature(env, mode, data) {
+	const sfu = mode.endsWith('sfu');
+	const key = sfu ? env.SFU_APP_SECRET : env.TURN_KEY_API_TOKEN;
+	const resource = sfu ? env.SFU_APP_ID : env.TURN_KEY_ID;
 	return createHmac('sha256', key)
-		.update(sessionId + ':' + expiry + ':' + env.CALL_ACCESS_CODE)
+		.update('nodecrypt:room-ticket:v1:' + resource + ':' + env.CALL_ACCESS_CODE + ':' + data)
 		.digest();
 }
 
-function ownsSession(env, sessionId, token) {
-	const match = /^(\d{10})\.([a-f0-9]{64})$/.exec(token);
-	return Boolean(
-		match &&
-		Number(match[1]) * 1000 > Date.now() &&
-		timingSafeEqual(ownerMac(env, sessionId, match[1]), Buffer.from(match[2], 'hex'))
+export function meetingAccess(env, objectId) {
+	const offered = features(env);
+	return {
+		available(connection) {
+			return (
+				!!objectId && (connection === 'sfu' ? offered.sfu : connection === 'relay' && offered.relay)
+			);
+		},
+		authorize(code) {
+			return (
+				(offered.sfu || offered.relay) &&
+				typeof code === 'string' &&
+				code.length <= 128 &&
+				timingSafeEqual(digest(code), digest(env.CALL_ACCESS_CODE))
+			);
+		},
+		issue(memberId, meta, lease) {
+			const payload = [
+				'nc1',
+				meta.mode,
+				objectId,
+				memberId,
+				meta.meetingId,
+				lease.epoch,
+				lease.until,
+			].join('.');
+			return payload + '.' + signature(env, meta.mode, payload).toString('hex');
+		},
+	};
+}
+
+export function readMeetingTicket(env, authorization) {
+	if (
+		typeof authorization !== 'string' ||
+		authorization.length > 320 ||
+		!authorization.startsWith('Bearer nc1.')
+	)
+		return null;
+	const value = authorization.slice(7);
+	const [version, mode, objectId, memberId, meetingId, epoch, until, mac, ...extra] =
+		value.split('.');
+	if (
+		extra.length ||
+		version !== 'nc1' ||
+		!['sfu', 'voice-sfu', 'relay', 'voice-relay'].includes(mode) ||
+		!/^[a-f0-9]{64}$/.test(objectId) ||
+		!/^[a-f0-9]{16}$/.test(memberId) ||
+		!isId(meetingId) ||
+		!isId(epoch) ||
+		!/^\d{13}$/.test(until) ||
+		Number(until) <= Date.now() ||
+		!/^[a-f0-9]{64}$/.test(mac)
+	)
+		return null;
+	const offered = features(env);
+	if (!(mode.endsWith('sfu') ? offered.sfu : offered.relay)) return null;
+	const expected = signature(env, mode, value.slice(0, value.lastIndexOf('.')));
+	if (!timingSafeEqual(expected, Buffer.from(mac, 'hex'))) return null;
+	return { objectId, memberId, meetingId, epoch, mode, expires: Number(until) };
+}
+
+function ownerMac(env, ticket, sessionId) {
+	return signature(
+		env,
+		ticket.mode,
+		['session', ticket.meetingId, ticket.memberId, ticket.epoch, sessionId].join('.')
+	);
+}
+
+function ownsSession(env, ticket, sessionId, token) {
+	return (
+		/^[a-f0-9]{64}$/.test(token) &&
+		timingSafeEqual(ownerMac(env, ticket, sessionId), Buffer.from(token, 'hex'))
 	);
 }
 
@@ -142,7 +211,7 @@ function validBody(action, body) {
 		return fields(body, 'sessionDescription') && sdp(body.sessionDescription, 'answer');
 	}
 	const tracks = body?.tracks;
-	if (!Array.isArray(tracks) || !tracks.length || tracks.length > 32) return false;
+	if (!Array.isArray(tracks) || !tracks.length || tracks.length > 40) return false;
 	if (action === 'tracks/close') {
 		return (
 			fields(body, 'tracks', 'sessionDescription', 'force') &&
@@ -203,12 +272,12 @@ async function upstream(path, method, secret, body) {
 	return response.json();
 }
 
-async function turnCredentials(env) {
+async function turnCredentials(env, ttl) {
 	const result = await upstream(
 		'/turn/keys/' + env.TURN_KEY_ID + '/credentials/generate-ice-servers',
 		'POST',
 		env.TURN_KEY_API_TOKEN,
-		{ ttl: TTL_SECONDS }
+		{ ttl }
 	);
 	const iceServers = [];
 	for (const { urls, username, credential } of result.iceServers) {
@@ -218,7 +287,7 @@ async function turnCredentials(env) {
 		);
 		if (relayURLs.length) iceServers.push({ urls: relayURLs, username, credential });
 	}
-	return iceServers.length ? json({ iceServers, ttl: TTL_SECONDS }) : fail(502);
+	return iceServers.length ? json({ iceServers, ttl }) : fail(502);
 }
 
 function configuredMonitor(env) {
@@ -244,7 +313,7 @@ async function handleUsage(request, env) {
 	}
 }
 
-export async function handleCallRequest(request, env, url) {
+export async function handleCallRequest(request, env, url, room) {
 	const origin = request.headers.get('Origin');
 	if ((origin !== null || request.method !== 'GET') && origin !== url.origin) return fail(403);
 	if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
@@ -261,8 +330,26 @@ export async function handleCallRequest(request, env, url) {
 	const { action, method, sessionId } = target;
 	if (request.method !== method) return fail(405);
 	if (!(action === 'turn' ? available.relay : available.sfu)) return fail(404);
-	if (!authorized(request, env.CALL_ACCESS_CODE)) return fail(401);
-	if (sessionId && !ownsSession(env, sessionId, request.headers.get('X-Session-Token')))
+	const ticket = readMeetingTicket(env, request.headers.get('Authorization'));
+	if (!ticket) return fail(401);
+	if (ticket.mode.endsWith('relay') !== (action === 'turn')) return fail(403);
+	// Route through the owning DO for live revocation and per-room SFU scope.
+	// The DO repeats the validation rather than accepting a forwarded identity.
+	if (!room) {
+		try {
+			const namespace = env.CHAT_ROOM;
+			return await namespace.get(namespace.idFromString(ticket.objectId)).fetch(request);
+		} catch {
+			return fail(503);
+		}
+	}
+	const lease = room.activePermit(ticket);
+	if (!lease) return fail(403);
+	if (
+		sessionId &&
+		(!lease.sessions.includes(sessionId) ||
+			!ownsSession(env, ticket, sessionId, request.headers.get('X-Session-Token')))
+	)
 		return fail(403);
 
 	try {
@@ -279,18 +366,45 @@ export async function handleCallRequest(request, env, url) {
 				return json({ error: 'call_usage_unavailable' }, 503);
 			}
 		}
-		if (action === 'turn') return await turnCredentials(env);
-
+		if (room.activePermit(ticket) !== lease) return fail(403);
+		const remaining = Math.ceil((ticket.expires - Date.now()) / 1000);
+		if (action === 'turn') {
+			if (remaining < 60 || lease.turns >= 3) return fail(429);
+			lease.turns++;
+			room.savePermit(ticket);
+			const result = await turnCredentials(env, remaining);
+			return room.activePermit(ticket) === lease ? result : fail(403);
+		}
+		if (
+			action === 'tracks/new' &&
+			body.tracks[0].location === 'remote' &&
+			!body.tracks.every((track) => room.isRoomSession(ticket, track.sessionId))
+		)
+			return fail(403);
 		const path =
 			'/apps/' + env.SFU_APP_ID + '/sessions/' + (sessionId ? sessionId + '/' + action : 'new');
-		// Cloudflare requires an absent body when creating a session without an SDP offer.
-		const data = await upstream(path, method, env.SFU_APP_SECRET, sessionId ? body : undefined);
-		if (!sessionId) {
-			if (!isSession(data?.sessionId)) return fail(502);
-			const expiry = Math.floor(Date.now() / 1000) + TTL_SECONDS;
-			data.ownerToken = expiry + '.' + ownerMac(env, data.sessionId, expiry).toString('hex');
+		if (sessionId) {
+			const result = await upstream(path, method, env.SFU_APP_SECRET, body);
+			return room.activePermit(ticket) === lease ? json(result) : fail(403);
 		}
-		return json(data);
+		// Reserve before awaiting the provider so parallel requests cannot exceed
+		// the per-participant cap. No pending network operation enters an attachment.
+		const pending = issuing.get(lease) || 0;
+		if (pending + lease.sessions.length >= MAX_SFU_SESSIONS) return fail(429);
+		issuing.set(lease, pending + 1);
+		try {
+			const data = await upstream(path, method, env.SFU_APP_SECRET, undefined);
+			if (room.activePermit(ticket) !== lease) return fail(403);
+			if (!isSession(data?.sessionId)) return fail(502);
+			lease.sessions.push(data.sessionId);
+			room.savePermit(ticket);
+			return json({
+				sessionId: data.sessionId,
+				ownerToken: ownerMac(env, ticket, data.sessionId).toString('hex'),
+			});
+		} finally {
+			issuing.set(lease, issuing.get(lease) - 1);
+		}
 	} catch {
 		// Provider diagnostics can contain SDP, credentials or deployment details.
 		return fail(502);

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import worker from '../../worker/index.js';
+import { managedFixture } from '../helpers/meeting.js';
 
 const admin = 'stats.example.org';
 const main = 'chat.example.org';
@@ -26,6 +27,10 @@ function result(data) {
 	return Response.json({ errors: null, data: { viewer: { accounts: [data] } } });
 }
 function request(env, host = admin, path = usage, code = auth, origin = host) {
+	if (code === access && host === main && path !== usage) {
+		const { tickets } = managedFixture(env);
+		code = (path.endsWith('/turn') ? tickets.relay : tickets.sfu)[0];
+	}
 	return worker.fetch(
 		new Request('https://' + host + path, {
 			method: code ? 'POST' : 'GET',
