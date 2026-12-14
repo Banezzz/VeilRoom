@@ -6,19 +6,20 @@ NodeCrypt (`v2.1.0`) 是一个零知识、无历史记录的**全栈后量子混
 
 ## 核心特性
 
+- **[房间通话](#房间通话)** 支持端到端加密的纯语音会议、视频通话和屏幕共享。直连或 TURN 最多 12 人语音、4 人视频，SFU 最多 16 人。
 - **全栈后量子加密（v2.1.0）**：
   - **点对点 E2EE 层（v2）**：采用 `X25519 + ML-KEM-768 (FIPS 203)` 混合密钥协商、`PBKDF2-SHA256`（210,000 次迭代）房间密码派生、`HKDF-SHA256` 转录绑定双向密钥调度、`AES-256-GCM` AEAD 防重放计数器加密，以及 **128-bit Safety Number**（8 组 4 位十六进制指纹）带外 MITM 核验。
   - **中继信令层（v3）**：全面淘汰传统 `RSA-2048 / ECDH P-384 / AES-256-CBC`（移除 `aes-js` 与 `js-sha256`），由共享模块 `shared/relay-crypto.js` 提供 `ML-DSA-65 (FIPS 204)` 服务端身份签名 + `X25519 + ML-KEM-768 (FIPS 203)` 混合密钥协商 + `HKDF-SHA256` + `AES-256-GCM` 认证加密。
-- **按房间分片 Durable Objects 与 WebSocket Hibernation**：Cloudflare Worker 按 `?r=<32-hex>` 路由至独立 `ChatRoom` Durable Object 分片实例，消除单实例瓶颈；启用 Cloudflare WebSocket Hibernation API（`acceptWebSocket` / `serializeAttachment` / `webSocketMessage` / `webSocketClose` / `webSocketError`）与自动心跳（auto-ping），空闲连接休眠零计费。
+- **按房间分片 Durable Objects 与 WebSocket Hibernation**：Cloudflare Worker 按 `?r=<32-hex>` 路由至独立 `ChatRoom` Durable Object 分片实例，消除单实例瓶颈；启用 Cloudflare WebSocket Hibernation API（`acceptWebSocket` / `serializeAttachment` / `webSocketMessage` / `webSocketClose` / `webSocketError`）与自动心跳（auto-ping），减少空闲连接的运行时长费用。
 - **零已知漏洞依赖与自动化 CI**：根项目与 `server/` 依赖全部升级至 `0 vulnerabilities`（`server/` 迁移至 ESM 与 `ws@^8`），并内置轻量 GitHub Actions CI（`.github/workflows/ci.yml`）在 PR 与 `main` push 时自动运行契约门禁、ESLint、Vitest 单元测试、Vite 构建与独立服务端语法检查。
-- **零存储与无历史记录**：无数据库、无持久化消息日志，房间仅驻留内存并在清空后销毁；新加入成员无法查看历史聊天记录。
+- **无聊天历史** 服务端不保存聊天内容。新成员无法查看过去的消息。Durable Object 存储中继身份密钥和轮换状态。
 - **多房间与 1 对 1 私聊**：单会话可同时加入多个加密房间并显示未读角标；点击成员列表中的成员可切换加密 1 对 1 私聊，点击成员盾牌图标可打开 Safety Number 核验弹窗且不误触私聊。
 - **端到端加密文件传输**：支持单文件与多文件归档上传，使用 `fflate` 异步 Web Worker 压缩并按 **96 KB 分卷**切分（确保加密帧严格低于 **512 KB** WebSocket 帧上限），下载端解压并执行 **SHA-256** 校验，内置 **50 MB** 单次传输大小限制与发送背压控制。
 - **自适应图片粘贴**：支持直接粘贴图片（8 MB 输入限制），按中继帧预算（180 KB Data URL 目标）自适应缩放编码（WebP / JPEG），端到端加密发送并支持灯箱预览。
 - **加密分享链接（`#r=&p=`）**：点击房间菜单「分享」可将房间名称与密码以 AES-GCM 加密写入 URL Fragment（`#r=...&p=...`，不发送至 HTTP 服务器或访问日志）；打开链接后自动填充并锁定 `readOnly` 密码框（隐藏密码显隐按钮），同时通过 `history.replaceState` 抹除地址栏参数。
 - **一键随机安全房间与密码显隐切换**：登录页与加入房间弹窗支持密码显隐按钮；点击「随机生成安全房间」会自动生成 `room-xxxxxx` 房间名与 16 位强密码并自动切换为明文可见以便复制。
 - **实时连接状态与清空聊天与缓存**：房间顶栏实时展示连接状态（已连接 / 连接中 / 重连中 / 已断开），菜单提供一键「清空聊天与缓存」，立即清除当前房间内存消息与本地文件传输缓存。
-- **严格 CSP 与安全响应头**：Cloudflare Worker 统一注入严格 `Content-Security-Policy`（`script-src` 禁止 `'unsafe-inline'` 与 `blob:`，`worker-src 'self' blob:` 仅放行 `fflate` 异步 Worker）、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Permissions-Policy`、`Strict-Transport-Security`，并强制校验 WebSocket `Origin` 及 `DOMPurify` HTML 净化。
+- **严格 CSP 与安全响应头**：Cloudflare Worker 统一注入严格 `Content-Security-Policy`（`script-src` 禁止 `'unsafe-inline'` 与 `blob:`，`worker-src 'self' blob:` 支持 `fflate` 异步压缩和同源媒体加密 Worker）、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Permissions-Policy`、`Strict-Transport-Security`，并强制校验 WebSocket `Origin` 及 `DOMPurify` HTML 净化。
 
 ## 安全架构（v2.1.0）
 
@@ -26,7 +27,7 @@ NodeCrypt 严格分离**端到端内容加密层**与**零知识中继信令层*
 
 ### 1. 端到端加密层（Peer-to-Peer PQ-E2EE，`client/js/crypto.pq.js`）
 
-所有点对点用户内容均在此层加密：
+此层保护聊天内容、通话信令与媒体密钥分发。音视频帧由浏览器单独加密，详见[房间通话](#房间通话)。
 
 - **混合密钥协商**：每对在线成员基于中继分配的 `clientId` 确定 Initiator / Responder 角色，执行临时 `X25519`（RFC 7748）+ `ML-KEM-768`（FIPS 203）混合密钥协商，同时抵御经典攻击与「先截获、后量子解密（HNDL）」威胁。
 - **房间密码 KDF**：房间密码经 `PBKDF2-SHA256`（210,000 次迭代，结合房间哈希加盐）派生房间隔离密钥材料；服务器永不接触房间密码，密码不一致的成员在密码学上完全隔离。
@@ -81,36 +82,72 @@ sequenceDiagram
 | --- | --- |
 | 端到端密码学（v2） | `@noble/post-quantum`（`ML-KEM-768`）、`@noble/curves`（`X25519`）、`@noble/ciphers`（`AES-256-GCM`）、`@noble/hashes`（`HKDF-SHA256` / `PBKDF2-SHA256` / `SHA-256`） |
 | 中继信令层（v3，`shared/relay-crypto.js`） | `@noble/post-quantum`（`ML-DSA-65`、`ML-KEM-768`）、`@noble/curves`（`X25519`）、`@noble/ciphers`（`AES-256-GCM`）、`@noble/hashes`（`HKDF-SHA256` / `SHA-256`） |
-| 浏览器原生加密 | Web Cryptography API（分享链接 `AES-GCM` 与 CSPRNG） |
+| 浏览器原生加密 | Web Cryptography API（分享链接、音视频帧的 `AES-GCM` 与 CSPRNG） |
 | 前端与压缩安全 | 原生 ES6+、Vite、`fflate`（异步 Blob Worker）、`DOMPurify`、`@dicebear/core` |
 | 服务端运行时 | Cloudflare Workers + 分片 Durable Objects（WebSocket Hibernation + auto-ping）或 Node.js 22 ESM + `ws@^8`（`server/server.js`） |
 | 持续集成 | GitHub Actions（`.github/workflows/ci.yml`，Node 22 `.nvmrc`） |
 
 ## 房间通话
 
-进入同一房间后，展开「房间通话」并主动发起或加入。默认只开语音，可以静音、开关摄像头、共享屏幕或收起通话面板继续聊天。共享会替换摄像头，停止共享后需手动重开摄像头。切换房间、退出、断开信令或页面离开时停止采集。通话对该房间中主动加入的成员开放，包括后来加入的人。敏感通话请使用强房间密码，并通过其他可信渠道核对 Safety Number。
+**7～10 人开会**时，发起人先选「纯语音会议」。网络通畅且所有人都愿意向房友公开 IP 时，可以直接用 P2P。手机上行带宽有限或需要隐藏 IP 时，优先用已配置的 SFU。仅关闭摄像头不会提高视频通话的人数上限。
 
-| 模式 | 人数上限 | 网络与成本 |
-| --- | ---: | --- |
-| 直连 P2P | 4 | Workers、Docker 和静态前端均可用，无需 Realtime 密钥。每次加入都要明确同意向房友暴露公网 IP。使用 Cloudflare 免费 STUN，受限网络可能连不上。 |
-| TURN | 4 | 双方强制中继，避免向房友公开真实 IP。中继可见 IP 和连接时间。失败时不自动切换到直连。 |
-| SFU | 16 | 加密媒体由 Cloudflare 转发。默认只接收一路主讲视频及所有人语音，可切换至全员画面。SFU 可见连接及轨道元数据。 |
+| 连接方式 | 纯语音 | 语音与视频 | 数据路径与适用场景 |
+| --- | ---: | ---: | --- |
+| P2P 直连 | 12 人 | 4 人 | 浏览器之间逐对发送。无需 Realtime 凭据，使用 [Cloudflare 免费 STUN](https://developers.cloudflare.com/realtime/turn/faq/) 寻址。房友可能看到彼此的公网 IP，受限网络可能无法连通。 |
+| TURN 中继 | 12 人 | 4 人 | 浏览器仍逐对发送，强制经过中继。房友看到中继地址，中继可见 IP 和连接时间。适合需要隐藏 IP 或无法直连的小组。 |
+| SFU 转发 | 16 人 | 16 人 | 每条音视频轨道只上传一份，由 Cloudflare 分发给订阅者。房友无需交换真实 IP，服务可见连接及轨道元数据。适合多人会议。 |
 
-**加密与存储**　每种模式都在 WebRTC 之上逐帧加密。浏览器用独立的 256 位随机密钥保护每条发送轨道，通过聊天的 X25519 + ML-KEM-768 混合握手建立的认证通道分发。AES-256-GCM 绑定轨道上下文和必要的明文 Opus/VP8 包头，并校验帧计数以拒绝重放。SFU 成员变化时轮换发送密钥。应用不录制通话，不把媒体、通话密钥或访问码写入文件、聊天历史、浏览器持久存储或服务器数据库。系统换页、浏览器诊断和参与者自行录制不受网页控制。
+人数含发起人，仅限制本次通话。10 人时，P2P 和 TURN 中的每个浏览器都要发送 9 份音频，SFU 中每个浏览器只需上传 1 份。实际体验取决于设备、上行带宽和网络环境。
 
-通话要求 HTTPS（本机 localhost 除外）、[WebRTC 编码帧变换](https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransform)、Opus 和 VP8。请使用新版 Chrome、Edge、Firefox 或 Safari。缺少必要能力时仅保留聊天，不降级加密。屏幕共享还需要浏览器支持 `getDisplayMedia`。
+### 发起与加入
+
+1. 所有人进入同一个聊天房间。打开「房间通话」，由发起人选择连接方式和通话类型。加入聊天不会打开麦克风或摄像头。
+2. 每次直连都需明确同意 IP 提示。使用 TURN 或 SFU 时输入站长单独提供的**通话访问码**。随后发起或加入通话，并授权麦克风。中继失败时应用不会自动切换到直连。
+3. 后续加入者沿用已选的连接方式和类型。纯语音会议不发送视频，不能开摄像头或共享屏幕。若需要改变通话类型，请所有人挂断后重新发起。
+4. 可静音或收起面板继续聊天。视频通话默认关闭摄像头，共享屏幕会替换摄像头，停止共享后需手动重开。SFU 默认接收所有人的语音和一路主讲视频，可切换至全员画面。
+5. 挂断、切换房间、离线、信令断开或离开页面会停止采集。私聊对象只影响消息接收者。通话向符合条件的房间成员开放，包括后来加入的人。
+
+### 加密、隐私与兼容性
+
+所有模式均通过聊天的 X25519 + ML-KEM-768 混合握手建立认证通道，为每条发送轨道分发独立的随机 256 位密钥。浏览器在 WebRTC 传输加密之外使用 AES-256-GCM 逐帧加密，认证轨道上下文和必要的明文编解码头，检查帧计数以拒绝重放。SFU 成员变化时发布者轮换发送密钥。敏感会议请使用强房间密码并通过独立渠道核对 Safety Number。
+
+NodeCrypt 不录制通话。应用不会把媒体、通话密钥或用户输入的访问码写入文件、聊天历史、浏览器持久存储或服务器数据库。站长配置的访问码作为 Worker Secret 保存。操作系统换页、浏览器诊断和参与者自行录制超出网页控制范围。
+
+请使用 HTTPS（本机 localhost 除外）和新版 Chrome、Edge、Firefox 或 Safari。通话需要 [WebRTC 编码帧变换](https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransform)及相应编解码器（音频 Opus、视频 VP8）。缺少必要能力时仍可聊天，通话不会降级加密。共享屏幕还需浏览器支持 `getDisplayMedia`。
 
 ### 可选的 Cloudflare Realtime 配置
 
-默认不启用 TURN 或 SFU。Worker 部署者可在 Cloudflare 的 Worker Secrets 中配置下列值。长效服务凭据仅留在 Worker。切勿提交到仓库或写入静态前端。
+默认 Worker、Docker 和自托管 Node.js 均可直连。仓库中的 TURN 和 SFU 接口由 Worker 提供。只配置所需服务，将下列值保存到目标项目的 [Worker Secrets](https://developers.cloudflare.com/workers/configuration/secrets/)。
 
-- `CALL_ACCESS_CODE` 是站点独立通话访问码。用 `openssl rand -hex 32` 生成，私下发给受信任的参与者。访问码发给本站验证，禁止复用房间密码。
-- TURN 需要 `TURN_KEY_ID` 和 `TURN_KEY_API_TOKEN`，详见 [TURN 凭据](https://developers.cloudflare.com/realtime/turn/generate-credentials/)。
-- SFU 需要 `SFU_APP_ID` 和 `SFU_APP_SECRET`，详见 [SFU 连接流程](https://developers.cloudflare.com/realtime/sfu/get-started/connection-patterns/)。
+| Secret | 来源与用途 |
+| --- | --- |
+| `CALL_ACCESS_CODE` | 站点独立访问码，TURN 和 SFU 共用。用密码管理器生成 32～128 位随机字符，仅使用英文字母、数字、下划线和连字符。 |
+| `TURN_KEY_ID`、`TURN_KEY_API_TOKEN` | [创建 TURN 密钥](https://developers.cloudflare.com/realtime/turn/generate-credentials/)返回的 `uid` 和 `secret`。 |
+| `SFU_APP_ID`、`SFU_APP_SECRET` | [创建 SFU 应用](https://developers.cloudflare.com/realtime/sfu/get-started/connection-patterns/)得到的 App ID 和 App Secret。 |
 
-配置后可从 `/api/calls` 检查可用模式。TURN 和 SFU 每次限 55 分钟，凭证或会话控制令牌有效期一小时。服务端限制突发请求，另可按 `wrangler.toml` 示例配置区域限流。限流无法保证月费为零。[Realtime 按量计费](https://developers.cloudflare.com/realtime/sfu/platform/pricing/)，TURN 与 SFU 合计每月前 1,000 GB 出站流量免费，超出按 $0.05/GB 计费。需要彻底避免 Realtime 超额费用时，保留默认配置。Workers 和 Durable Objects 仍按各自额度计算。
+只把访问码私下发给受信任的参与者。浏览器会将访问码发给本站验证，禁止复用房间密码或服务凭据。长效服务凭据仅留在服务端，不要写入前端、分享链接或 Git。可在部署后访问本站 `/api/calls` 查看 `relay` 和 `sfu` 开关，再用两台设备确认实际连通性。
 
-用默认配置执行 `npm run build` 和 `npm run verify:e2e -- --calls` 可本地验证三方通话及错误密钥拒收。测试使用合成音视频源。
+### 费用与用量
+
+P2P 直连不消耗 Realtime 媒体出站额度。按 [Cloudflare Realtime 定价](https://developers.cloudflare.com/realtime/sfu/platform/pricing/)，同一账户的 TURN 和 SFU 每月共享前 1,000 GB 免费出站流量，超出部分按每 GB 0.05 美元计费。Workers 和 Durable Objects 各自计量。
+
+**站长面板** 打开本站 `/usage/`，输入独立的站长查询码，查看本周期用量、免费余额和按 UTC 日拆分的 TURN、SFU 出站流量。可手动刷新或每 60 秒自动更新。页面仅在内存中保留查询码。
+
+在目标 Worker 配置前三项 Secrets。后两项可按需设置。
+
+| 配置 | 设置方法 |
+| --- | --- |
+| `CALL_ACCOUNT_ID` | 使用 Realtime 资源所在的 Cloudflare 账户 ID。 |
+| `CALL_ANALYTICS_TOKEN` | 创建仅限目标账户的 [Analytics API Token](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/)，授予 `Account → Account Analytics → Read`。 |
+| `CALL_USAGE_CODE` | 单独生成站长查询码，字符规则同 `CALL_ACCESS_CODE`。两码不得相同。请勿将查询码分发给通话成员。 |
+| `CALL_CYCLE_DAY` | 按实际账期设置起始日（UTC 1～31 日，默认 1）。当月无此日期时取月末。 |
+| `CALL_STOP_GB` | 新会话保护线，范围 0～1,000 GB。启用监测后默认 900，设为 0 可暂停签发。 |
+
+**控制新增用量** 任一监测项或保护线生效后，Worker 会在签发新的 TURN 凭据或创建 SFU 会话前检查账户用量。达到保护线、配置不完整或无法获取用量时，拒绝新请求。已建立的通话不会被强制挂断，文字和直连仍可使用。已有部署完全不配置监测和保护线时沿用原行为。
+
+例如，本周期已用 875 GB 时，距免费上限还剩 125 GB，距默认保护线还剩 25 GB。保护线只限制本站新增会话。同账户内其他应用和正在通话的用户仍会消耗额度。统计来自 Cloudflare GraphQL，覆盖整个账户，单个 Worker 实例可缓存结果最多 30 秒。数据可能延迟、[采样](https://developers.cloudflare.com/analytics/graphql-api/sampling/)或包含重叠转发路径，最终费用请以账单为准。
+
+TURN 和 SFU 每人每次限 55 分钟，短期凭证或会话控制令牌一小时过期。服务端限制突发请求，还可按 `wrangler.toml` 示例配置区域限流。请为在途流量预留余量。要避免本部署产生 Realtime 超额费用，保留仅直连配置。
 
 ## 部署方式
 
@@ -121,7 +158,7 @@ sequenceDiagram
 ```bash
 git clone https://github.com/Banezzz/NodeCrypt.git
 cd NodeCrypt
-npm install
+npm ci
 npm run build
 npm run deploy
 ```
@@ -153,38 +190,35 @@ npm run build
 cd server && npm ci && node server.js
 ```
 
-`server/server.js` 使用 `"type": "module"`、`ws@^8` 与 `../shared/relay-crypto.js`，默认在 `127.0.0.1:8088` 监听 WebSocket 连接（与 Cloudflare Worker 完整保持 PQ v3 信令及 `clientId` / `selfId` 元数据一致）。请在前方配置 Nginx / Caddy 等反向代理：托管 `dist/` 静态文件并将 WebSocket 升级请求代理至 `127.0.0.1:8088`。
+`server/server.js` 使用 `"type": "module"`、`ws@^8` 与 `../shared/relay-crypto-core.js`，默认在 `127.0.0.1:8088` 监听 WebSocket 连接（与 Cloudflare Worker 完整保持 PQ v3 信令及 `clientId` / `selfId` 元数据一致）。请在前方配置 Nginx / Caddy 等反向代理：托管 `dist/` 静态文件并将 WebSocket 升级请求代理至 `127.0.0.1:8088`。
 
 > 注意：非 `localhost` 环境下，浏览器 Web Cryptography API 必须在 **HTTPS / WSS** 安全上下文中运行，自托管部署请务必配置有效 TLS 证书。
 
 ## 本地开发与验证
 
-项目开发与验证脚本使用 Node.js 22+：
+在 Node.js 22+ 环境中安装依赖。启动开发服务前先构建静态资源。
 
 ```bash
-# 安装依赖
-npm install
-
-# 构建前端并启动本地 Cloudflare Workers + Durable Objects 开发服务
+npm ci
 npm run build
 npm run dev
-
-# 单元测试（Vitest + happy-dom）
-npm test
-
-# 静态 Worker / Client 契约门禁（Gate A–E：Workerd 导出、CSP blob worker、分卷帧上限、全栈 PQ 与旧库禁用、DO Hibernation 与分片）
-npm run verify:contract
-
-# 真实双端无头 Chrome 端到端验证（Doctor/CSP、PQ Safety Number 校验、文本消息、2 KB & 350 KB 多卷文件 SHA-256 逐字节核对）
-npm run build && npm run verify:e2e -- --evidence-dir /tmp/verify-nodecrypt-proof
-
-# 验证线上 Cloudflare 站点时，如边缘开启 Bot Fight Mode / JS Detections 注入根文档内联脚本，可加 --ignore-cf-jsd
-# （严格仅过滤目标 origin 根 HTML 的 script-src/script-src-elem inline 违规，并在 report.json 中审计记录）
-npm run verify:e2e -- --url https://privacy.curvlabs.xyz --ignore-cf-jsd --evidence-dir /tmp/verify-live-proof
-
-# 代码静态检查
-npm run lint
 ```
+
+以下检查独立运行。端到端测试使用本机 Chrome 和隔离的 Wrangler 实例，不需要启动上述开发服务。通话测试使用默认直连配置和合成媒体。
+
+```bash
+npm run verify:contract
+npm run lint
+npm test
+```
+
+| 要验证的行为 | 构建后运行 |
+| --- | --- |
+| 加密聊天、Safety Number、文件下载哈希与 CSP | `npm run verify:e2e` |
+| 三方音视频、屏幕共享和错误密钥拒收 | `npm run verify:e2e -- --calls` |
+| 10 人纯语音会议 | `npm run verify:e2e -- --voice` |
+
+详见[浏览器验证指南](.agents/skills/verify-nodecrypt/SKILL.md)，包括本地证据目录、线上 CSP 检查与 SFU 本地验证。
 
 仓库内置 GitHub Actions 工作流 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)（基于 `.nvmrc` 的 Node 22），在 `main` 分支的 `pull_request` 与 `push` 时自动执行 `npm run verify:contract`、`npm run lint`、`shared/` 与单元测试 lint、`npm test`、`npm run build` 及 `server/server.js` 语法检查。
 
