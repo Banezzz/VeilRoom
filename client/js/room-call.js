@@ -832,7 +832,15 @@ export function createRoomCall(room, render, available) {
 		error = '';
 		// Consent withdrawal takes effect immediately, even if requesting the
 		// next device fails or the permission prompt remains unanswered.
-		if (s.audio?.mutedDetection && !prefs.mutedDetection) s.audio.disableDetection();
+		if (s.audio?.mutedDetection && !prefs.mutedDetection) {
+			s.audio.disableDetection();
+			s.audioPrefs.mutedDetection = false;
+			if (s.audioPrefs.noise === prefs.noise && deviceId === s.micId && !unmute) {
+				s.busy = false;
+				render();
+				return;
+			}
+		}
 		render();
 		let next;
 		let committed = false;

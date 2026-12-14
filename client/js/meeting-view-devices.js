@@ -172,6 +172,7 @@ export function createDevices(get, actions, setOutput, notify) {
 		translateEffects();
 		get('audio-effects').hidden = listener;
 		noise.closest('label').hidden = !canDenoise();
+		detect.closest('label').hidden = !(window.AudioContext || window.webkitAudioContext);
 		get('video-effects').hidden = get('image-effects').hidden = voiceOnly || !next?.blurSupported;
 		if (active) {
 			if (!next.busy) {
