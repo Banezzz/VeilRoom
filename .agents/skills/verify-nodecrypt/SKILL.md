@@ -1,6 +1,6 @@
 ---
 name: verify-nodecrypt
-description: Verify NodeCrypt (v2.1.0 Full-Stack PQ + hibernatable per-room sharded DOs) against a real Cloudflare Worker (local wrangler dev or deployed URL) and real headless Google Chrome via CDP, checking encrypted room join, messaging, optional local ten-person audio and three-party video calls, multi-volume file transfer SHA-256 integrity, CSP/security headers (with optional --ignore-cf-jsd audit filtering for live Cloudflare deployments), and clean PID-based teardown. Use after modifying client/js/, client/, shared/, worker/, or wrangler.toml.
+description: Verify NodeCrypt (v2.1.0 Full-Stack PQ + hibernatable per-room sharded DOs) against a real Cloudflare Worker (local wrangler dev or deployed URL) and real headless Google Chrome via CDP, checking encrypted room join, messaging, optional host-led ten-person audio and three-party video meetings, multi-volume file transfer SHA-256 integrity, CSP/security headers (with optional --ignore-cf-jsd audit filtering for live Cloudflare deployments), and clean PID-based teardown. Use after modifying client/js/, client/, shared/, worker/, or wrangler.toml.
 ---
 
 # Verify NodeCrypt (Real-Surface Verification Harness)
@@ -51,19 +51,22 @@ WRANGLER_PID=$!
 
 ## Encrypted room calls
 
-Use an up-to-date Chrome and a local build with the default direct-only configuration. These checks exercise real WebRTC signaling and media transport using synthetic sources. Start with a fresh browser profile and no managed credentials. Do not send these checks to a public site.
+Use an up-to-date Chrome and a local build with the default direct-only configuration. Run `npm run verify:e2e -- --voice --calls` for both media checks, or select individual checks below. These checks exercise real WebRTC signaling and media transport using synthetic sources. Start with a fresh browser profile and no managed credentials. Do not send these checks to a public site.
 
 | Check | Command | Evidence |
 | --- | --- | --- |
 | Audio-only meeting | `npm run verify:e2e -- --voice` | Ten participants, each receiving nine remote audio tracks. Verify 90 nonzero audio energy readings and no video transmission. |
 | Video-capable call | `npm run verify:e2e -- --calls` | Three participants and six incoming directions per media kind. Check mute, late camera activation, screen sharing and hangup. Wrong receive keys must yield incoming RTP with zero decoded video and zero audio energy. |
-| Optional SFU interoperability | Follow the setup at the top of `tests/unit/call-sfu-browser.js` | Local RTP forwarder, wrong keys, speaker subscriptions, key rotation and teardown. No real provider credentials required. |
+| Optional mesh interoperability | `node tests/unit/call-mesh-browser.js` after installing the test-only dependencies listed in `tests/unit/call-sfu-browser.js` | Verify listen-only, four independent roles, hidden video suspension, bitrate caps, ICE restart and transform continuity. |
+| Optional SFU interoperability | Follow the setup at the top of `tests/unit/call-sfu-browser.js` | Local RTP forwarder, wrong keys, speaker subscriptions, key rotation, subscriber recovery and teardown. No live provider credentials required. |
 
-For manual checks, see [room controls](features/room-controls.md) and [call privacy](features/share-link-and-privacy.md). Distinguish browser-side interoperability from successful live TURN allocation or SFU setup. Check access-code rejection, service availability and the selected transport separately. Never save access codes, credentials, media keys or real user media in evidence.
+The first meeting-capable member owns the room. The host configures and starts the call. Guests follow that meeting and must never enter the host access code. Confirm policy, capacity and recovery through `tests/unit/meeting.test.js`, `tests/unit/worker.test.js` and `tests/unit/call-api.test.js`. These checks do not exercise the operator’s real account.
+
+For manual checks, see [room controls](features/room-controls.md) and [call privacy](features/share-link-and-privacy.md). Verify preflight, chat/meeting transitions, reactions, live whiteboard delivery, device-local blur and captions on capable browsers. Distinguish unsupported functionality from a successful run. Report real TURN/SFU tests separately from local substitutes. Never save access codes, temporary tickets, raw session descriptions, private invitations, captions, board contents, keys or real media in evidence.
 
 ## Operator usage checks
 
-Use a disposable local Worker and deterministic usage data to exercise [the dashboard and admission checks](features/room-controls.md). The default browser suite does not validate a live Cloudflare account or bill. Check the distinct operator and call codes, UTC dates, aggregate units, refresh behavior and both sides of the configured guard. Retain only sanitized summary values. Never capture authorization headers, access codes, API tokens, account identifiers or raw WebRTC session descriptions.
+Use a disposable local Worker and deterministic usage data to exercise [the dashboard and admission checks](features/room-controls.md). Open the main site's unlinked `/stats` page. Expect authenticated `POST /stats/api/usage` with a dedicated operator code and no separate hostname requirement. Check UTC dates, aggregate units, guard thresholds, manual and timed refresh, and open-page browser alerts. Keep the last five minutes of anonymous RTP payload estimates separate from account egress. The default browser suite cannot validate Cloudflare billing. Record only sanitized totals, excluding account IDs and credential values.
 
 ## Doctor
 

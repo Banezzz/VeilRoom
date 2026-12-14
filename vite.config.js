@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import {
 	defineConfig
 } from 'vite';
@@ -10,7 +11,20 @@ export default defineConfig(({ mode }) => ({
 	base: './',
 	// Plugins
 	// 插件
-	plugins: [],
+	plugins: [{
+		name: 'local-segmentation',
+		apply: 'build',
+		generateBundle() {
+			for (const [fileName, source] of [
+				['vision.js', 'vision_bundle.mjs'],
+				['engine.js', 'wasm/vision_wasm_module_internal.js'],
+				['engine.wasm', 'wasm/vision_wasm_module_internal.wasm']
+			]) {
+				const file = new URL('./node_modules/@mediapipe/tasks-vision/' + source, import.meta.url);
+				this.emitFile({type:'asset',fileName:'effects/' + fileName,source:readFileSync(file)});
+			}
+		}
+	}],
 	// Build options
 	// 构建选项
 	build: {

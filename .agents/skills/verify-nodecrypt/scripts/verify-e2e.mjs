@@ -1340,7 +1340,7 @@ async function main() {
 			if (carol.runtimeExceptions.length || (await carol.collectPageCspViolations()).length) {
 				throw new Error('Third participant threw an exception or violated CSP');
 			}
-			console.log('  [PASS] Three-way audio, mute, video, screen share and teardown');
+			console.log('  [PASS] Host-controlled three-way audio, mute, simultaneous camera and screen, wrong keys and teardown');
 		}
 
 		// 7. Test 4: Assert 0 app CSP violations & 0 uncaught runtime exceptions

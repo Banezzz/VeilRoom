@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../../worker/index.js';
+import { managedFixture } from '../helpers/meeting.js';
 
 const site = 'https://chat.example';
 const base = '/api/calls';
@@ -22,20 +23,24 @@ const relay = {
 	credential: 'temporary',
 };
 const provider = vi.fn();
+let meeting;
 
-function call(path, { method = 'POST', body, token, headers, config = env } = {}) {
+function call(path, { member = 0, method = 'POST', body, token, headers, config = env } = {}) {
+	meeting ??= managedFixture(env);
+	meeting.room.env = config;
+	const list = path.startsWith('/turn') ? meeting.tickets.relay : meeting.tickets.sfu;
 	const request = new Request(site + base + path, {
 		method,
 		headers: {
 			Origin: site,
 			'Content-Type': 'application/json',
-			Authorization: 'Bearer ' + env.CALL_ACCESS_CODE,
+			Authorization: 'Bearer ' + list.at(member),
 			...(token ? { 'X-Session-Token': token } : {}),
 			...headers,
 		},
 		body: typeof body === 'string' ? body : JSON.stringify(body),
 	});
-	return worker.fetch(request, config);
+	return worker.fetch(request, config === env ? env : { ...config, CHAT_ROOM: env.CHAT_ROOM });
 }
 
 async function session() {
@@ -49,6 +54,7 @@ async function session() {
 
 describe('Realtime gateway', () => {
 	beforeEach(() => {
+		meeting = null;
 		vi.stubGlobal('fetch', provider);
 	});
 	afterEach(() => {
@@ -118,12 +124,12 @@ describe('Realtime gateway', () => {
 					Authorization: 'Bearer ' + env.TURN_KEY_API_TOKEN,
 					'Content-Type': 'application/json',
 				},
-				body: JSON.stringify({ ttl: 3600 }),
+				body: JSON.stringify({ ttl: 3300 }),
 				redirect: 'manual',
 			})
 		);
 		expect(response.headers.get('cache-control')).toBe('no-store');
-		expect(await response.json()).toEqual({ iceServers: [relay], ttl: 3600 });
+		expect(await response.json()).toEqual({ iceServers: [relay], ttl: 3300 });
 	});
 
 	it('binds mutations to one session, one deployment and the expiry time', async () => {
@@ -142,9 +148,9 @@ describe('Realtime gateway', () => {
 					config: { ...env, SFU_APP_SECRET: 'new'.repeat(16) },
 				})
 			).status
-		).toBe(403);
-		vi.advanceTimersByTime(3600 * 1000);
-		expect((await call(endpoint, { body: publish, token })).status).toBe(403);
+		).toBe(401);
+		vi.advanceTimersByTime(3300 * 1000);
+		expect((await call(endpoint, { body: publish, token })).status).toBe(401);
 		expect(provider).toHaveBeenCalledTimes(1);
 	});
 
@@ -154,7 +160,7 @@ describe('Realtime gateway', () => {
 		const remote = { location: 'remote', sessionId: '4'.repeat(64), trackName: 'recv-audio' };
 		for (const body of [
 			{ tracks: [remote, stream] },
-			{ tracks: Array(33).fill(remote) },
+			{ tracks: Array(41).fill(remote) },
 			{ tracks: [] },
 			{ ...publish, sessionDescription: { ...offer, type: 'answer' } },
 			{ ...publish, unknown: true },
@@ -163,6 +169,11 @@ describe('Realtime gateway', () => {
 			expect((await call(path + 'tracks/new', { body, token })).status).toBe(400);
 		}
 		expect(provider).toHaveBeenCalledTimes(1);
+		expect((await call(path + 'tracks/new', { body: { tracks: [remote] }, token })).status).toBe(
+			403
+		);
+		provider.mockResolvedValueOnce(Response.json({ sessionId: remote.sessionId }));
+		expect((await call(sessions + 'new', { member: 1 })).status).toBe(200);
 		for (const [method, resource, body] of [
 			['POST', 'tracks/new', publish],
 			['POST', 'tracks/new', { tracks: [remote] }],
@@ -191,6 +202,52 @@ describe('Realtime gateway', () => {
 		}
 	});
 
+	it('rejects raw deployment codes, tickets for another mode and stale seats before egress', async () => {
+		for (const path of ['/turn', sessions + 'new']) {
+			expect(
+				(await call(path, { headers: { Authorization: 'Bearer ' + env.CALL_ACCESS_CODE } })).status
+			).toBe(401);
+		}
+		const token = meeting.tickets.sfu[0];
+		expect((await call('/turn', { headers: { Authorization: 'Bearer ' + token } })).status).toBe(
+			403
+		);
+		const forged = token.replace('voice-sfu', 'sfu');
+		expect(
+			(await call(sessions + 'new', { headers: { Authorization: 'Bearer ' + forged } })).status
+		).toBe(401);
+		const current = meeting.command('sfu', 0, 'leave').state;
+		expect((await call(sessions + 'new')).status).toBe(403);
+		const fresh = meeting.command('sfu', 0, 'join', { meetingId: current.meetingId });
+		expect(fresh.ok).toBe(true);
+		expect(fresh.token).not.toBe(token);
+		expect((await call(sessions + 'new')).status).toBe(403);
+		expect(provider).not.toHaveBeenCalled();
+	});
+
+	it('checks live membership for remote subscriptions and never mutates another seat', async () => {
+		const token = await session();
+		const target = '2'.repeat(32);
+		const path = sessions + id + '/tracks/new';
+		const body = { tracks: [{ location: 'remote', sessionId: target, trackName: 'audio' }] };
+		provider.mockResolvedValueOnce(Response.json({ sessionId: target }));
+		expect((await call(sessions + 'new', { member: 1 })).status).toBe(200);
+		expect((await call(path, { body, token, member: 1 })).status).toBe(403);
+		// Both sockets remain connected to chat but this publisher has been kicked.
+		expect(meeting.command('sfu', 0, 'kick', { target: '0000000000000002' }).ok).toBe(true);
+		expect((await call(path, { body, token })).status).toBe(403);
+		expect((await call(sessions + 'new', { member: 1 })).status).toBe(403);
+		expect(provider).toHaveBeenCalledTimes(2);
+	});
+
+	it('bounds concurrent session reservations even before the provider responds', async () => {
+		provider.mockImplementation(async () => Response.json({ sessionId: id }));
+		const responses = await Promise.all(Array.from({ length: 12 }, () => call(sessions + 'new')));
+		expect(responses.filter((r) => r.status === 200)).toHaveLength(6);
+		expect(responses.filter((r) => r.status === 429)).toHaveLength(6);
+		expect(provider).toHaveBeenCalledTimes(6);
+	});
+
 	it('fails closed on redirects, unavailable providers or a denied per-location limit', async () => {
 		const limit = vi.fn(async () => ({ success: false }));
 		const config = { ...env, CALL_LIMITER: { limit } };
@@ -209,7 +266,8 @@ describe('Realtime gateway', () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date('2035-03-01T00:00:00Z'));
 		provider.mockImplementation(async () => Response.json({ sessionId: id }));
-		for (let i = 0; i < 40; i++) expect((await call(sessions + 'new')).status).toBe(200);
+		for (let i = 0; i < 40; i++)
+			expect((await call(sessions + 'new', { member: i % 16 })).status).toBe(200);
 		expect((await call(sessions + 'new')).status).toBe(429);
 	});
 
@@ -217,7 +275,7 @@ describe('Realtime gateway', () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date('2035-01-01T00:00:00Z'));
 		provider.mockImplementation(async () => Response.json({ iceServers: [relay] }));
-		for (let i = 0; i < 20; i++) expect((await call('/turn')).status).toBe(200);
+		for (let i = 0; i < 20; i++) expect((await call('/turn', { member: i % 12 })).status).toBe(200);
 		expect((await call('/turn')).status).toBe(429);
 		expect(provider).toHaveBeenCalledTimes(20);
 		vi.advanceTimersByTime(60000);

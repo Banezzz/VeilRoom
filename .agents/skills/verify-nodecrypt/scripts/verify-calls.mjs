@@ -68,24 +68,77 @@ function syntheticDevices(frequency = 440) {
 	};
 }
 
+const click = (page, id) => page.eval(`document.getElementById('call-${id}').click()`);
+const remote = '.call-tile[data-local=false]';
+
+async function joinDirect(page, kind, owner, timeout, video = false) {
+	const wait = (test, label) => page.waitFor(test, timeout, label);
+	await wait("!document.querySelector('#call-toggle').disabled", 'meeting control ready');
+	if (await page.eval("document.querySelector('#call-body').hidden")) await click(page, 'toggle');
+	if (owner) {
+		await wait(
+			"!document.querySelector('#call-policy').hidden && !document.querySelector('#call-mode').disabled",
+			'host controls'
+		);
+		const save = await page.eval(`(() => {
+			for(const [id, value] of [['kind',${JSON.stringify(kind)}],['mode','direct']]){
+				const select=document.getElementById('call-'+id);
+				select.value=value;
+				select.dispatchEvent(new Event('change',{bubbles:true}));
+			}
+			return !document.getElementById('call-configure').disabled;
+		})()`);
+		if (save) await click(page, 'configure');
+		await wait("document.getElementById('call-policy-save').hidden", 'room policy acknowledged');
+	} else {
+		await wait(
+			"document.getElementById('call-policy').hidden && document.getElementById('call-configure').disabled && document.getElementById('call-kind').disabled && document.getElementById('call-mode').disabled",
+			'only host can edit the room policy'
+		);
+	}
+	await wait(
+		"!document.getElementById('call-ready').hidden && !document.getElementById('call-warning').hidden",
+		'admitted and ready for direct consent'
+	);
+	assert.equal(await page.eval("document.querySelector('#call-mode').value"), 'direct');
+	assert.equal(await page.eval("document.querySelector('#call-kind').value"), kind);
+	assert.equal(await page.eval("document.querySelector('#call-join').disabled"), true);
+	assert.equal(
+		await page.eval(
+			"checkMedia.captured.every(t=>t.readyState==='ended') && checkMedia.peers.every(pc=>pc.connectionState==='closed')"
+		),
+		true
+	);
+	if (await page.eval("document.querySelector('#call-start-muted').checked"))
+		await click(page, 'start-muted');
+	if (video) await click(page, 'video');
+	await click(page, 'consent');
+	await wait("!document.getElementById('call-join').disabled", 'explicit consent enables join');
+	await click(page, 'join');
+	await wait("document.querySelector('#call-panel').dataset.phase === 'active'", 'joined ' + kind);
+}
+
+async function receivedAudio(page, required, timeout) {
+	// The playback clock advances before the first decoded sample.
+	const deadline = Date.now() + timeout;
+	let inbound;
+	do {
+		inbound = await page.eval('checkMedia.audio()');
+		if (inbound.length === required && inbound.every((energy) => energy > 0)) return inbound;
+		await new Promise((resolve) => setTimeout(resolve, 250));
+	} while (Date.now() < deadline);
+	assert.fail(
+		page.name + ' expected ' + required + ' audible tracks, got ' + JSON.stringify(inbound)
+	);
+}
+
 export async function verifyCalls(pages, timeout, screenshot) {
 	const [alice, bob, carol] = pages;
-	const click = (page, id) => page.eval(`document.getElementById('call-${id}').click()`);
 	const wait = (page, test) => page.waitFor(test, timeout, test);
-	const remote = '.call-tile[data-local=false]';
 	for (const page of pages) {
 		await page.eval(`(${syntheticDevices.toString()})()`);
 	}
-	for (const page of pages) {
-		await click(page, 'toggle');
-		assert.equal(await page.eval("document.querySelector('#call-mode').value"), 'direct');
-		assert.equal(await page.eval("document.querySelector('#call-join').disabled"), true);
-		assert.equal(await page.eval('checkMedia.captured.length + checkMedia.peers.length'), 0);
-		await click(page, 'consent');
-		await click(page, 'join');
-		await wait(page, "document.querySelector('#call-panel').dataset.phase === 'active'");
-		if (page === alice) await wait(bob, "document.querySelector('#call-mode').disabled");
-	}
+	for (const page of pages) await joinDirect(page, 'standard', page === alice, timeout);
 	const audio = [];
 	for (const page of pages) {
 		await wait(page, `document.querySelectorAll('${remote}[data-connected=true]').length === 2`);
@@ -93,10 +146,7 @@ export async function verifyCalls(pages, timeout, screenshot) {
 			page,
 			`[...document.querySelectorAll('${remote} audio')].every(el => el.currentTime > 0.3)`
 		);
-		const energy = await page.eval('checkMedia.audio()');
-		assert.equal(energy.length, 2);
-		assert.ok(energy.every((e) => e > 0));
-		audio.push(energy);
+		audio.push(await receivedAudio(page, 2, timeout));
 	}
 	await click(alice, 'mute');
 	await wait(
@@ -120,13 +170,26 @@ export async function verifyCalls(pages, timeout, screenshot) {
 		`[...document.querySelectorAll('${remote} video')].some(el => el.videoWidth === 320 && el.currentTime > 0)`
 	);
 	await click(alice, 'share');
+	const shared = `!document.querySelector('.call-presentation').hidden &&
+		document.querySelector('.call-presentation video').videoWidth === 640 &&
+		document.querySelector('.call-presentation video').currentTime > 0`;
+	for (const page of [bob, carol]) {
+		await wait(
+			page,
+			`(${shared}) && [...document.querySelectorAll('${remote} video')].some(v=>v.videoWidth===320 && !v.hidden)`
+		);
+	}
+	if (screenshot) await bob.screenshot(screenshot);
+	await click(alice, 'camera');
+	await wait(
+		bob,
+		`(${shared}) && [...document.querySelectorAll('${remote} video')].every(v=>!v.srcObject)`
+	);
+	await click(alice, 'stop-share');
 	await wait(
 		carol,
-		`[...document.querySelectorAll('${remote} video')].some(el => el.videoWidth === 640)`
+		"document.querySelector('.call-presentation').hidden && !document.querySelector('.call-presentation video').srcObject"
 	);
-	if (screenshot) await bob.screenshot(screenshot);
-	await click(alice, 'share');
-	await wait(bob, `[...document.querySelectorAll('${remote} video')].every(el => !el.srcObject)`);
 	await click(alice, 'leave');
 	await wait(bob, `document.querySelectorAll('${remote}').length === 1`);
 	await carol.send('Page.reload');
@@ -152,12 +215,7 @@ export async function verifyCalls(pages, timeout, screenshot) {
 				return post.call(this, message, ...args);
 			};
 		})()`);
-		await click(page, 'toggle');
-		await click(page, 'consent');
-		await click(page, 'video');
-		await click(page, 'join');
-		await wait(page, "document.querySelector('#call-panel').dataset.phase === 'active'");
-		if (page === alice) await wait(bob, "document.querySelector('#call-mode').disabled");
+		await joinDirect(page, 'standard', page === alice, timeout, true);
 	}
 	for (const page of [alice, bob]) {
 		await wait(page, `document.querySelectorAll('${remote}[data-connected=true]').length === 1`);
@@ -176,6 +234,8 @@ export async function verifyCalls(pages, timeout, screenshot) {
 	for (const page of [alice, bob]) await click(page, 'leave');
 	return {
 		wrongKeysRejected: true,
+		concurrentCameraAndPresentation: true,
+		hostPolicy: true,
 		passed: true,
 		participants: 3,
 		receivedAudioEnergy: audio,
@@ -188,8 +248,6 @@ export async function verifyCalls(pages, timeout, screenshot) {
 // frame transforms, media playback and all ICE links are real browser objects.
 export async function verifyVoice(pages, timeout, screenshot) {
 	const required = pages.length - 1;
-	const remote = '.call-tile[data-local=false]';
-	const click = (page, id) => page.eval(`document.getElementById('call-${id}').click()`);
 	for (const [i, page] of pages.entries()) {
 		await page.waitFor(
 			`document.querySelectorAll('#member-list .member:not(.me)').length === ${required}`,
@@ -197,34 +255,10 @@ export async function verifyVoice(pages, timeout, screenshot) {
 			'all encrypted member handshakes'
 		);
 		await page.eval(`(${syntheticDevices.toString()})(${300 + i * 50})`);
-		await click(page, 'toggle');
-		if (i === 0) {
-			await page.eval(`(() => {
-				const kind = document.getElementById('call-kind');
-				kind.value = 'voice';
-				kind.dispatchEvent(new Event('change'));
-			})()`);
-		} else {
-			await page.waitFor(
-				"document.getElementById('call-kind').disabled && document.getElementById('call-mode').disabled",
-				timeout,
-				'meeting type and connection locked for invitees'
-			);
-		}
-		assert.equal(await page.eval("document.getElementById('call-kind').value"), 'voice');
-		assert.equal(await page.eval("document.getElementById('call-mode').value"), 'direct');
-		assert.equal(await page.eval("document.getElementById('call-join').disabled"), true);
-		assert.equal(await page.eval('checkMedia.captured.length + checkMedia.peers.length'), 0);
-		await click(page, 'consent');
-		await click(page, 'join');
-		await page.waitFor(
-			"document.getElementById('call-panel').dataset.phase === 'active'",
-			timeout,
-			'joined voice'
-		);
+		await joinDirect(page, 'voice', i === 0, timeout);
 		assert.equal(
 			await page.eval(
-				"['camera','share','focus'].every(id => document.getElementById('call-'+id).hidden)"
+				"['camera','share','share-options','present'].every(id => document.getElementById('call-'+id).hidden)"
 			),
 			true
 		);
@@ -244,21 +278,7 @@ export async function verifyVoice(pages, timeout, screenshot) {
 				pc.getTransceivers()[0].receiver.track.kind === 'audio' &&
 				!pc.localDescription.sdp.includes('m=video') && !pc.remoteDescription.sdp.includes('m=video'))`);
 			assert.equal(audioOnly, true, page.name + ' must not negotiate a video section');
-			// Chrome can advance the audio element's clock before the first
-			// non-silent decoded sample. Wait for actual energy on every route.
-			const deadline = Date.now() + timeout;
-			let inbound;
-			do {
-				inbound = await page.eval('checkMedia.audio()');
-				if (inbound.length === required && inbound.every((energy) => energy > 0)) break;
-				await new Promise((resolve) => setTimeout(resolve, 250));
-			} while (Date.now() < deadline);
-			assert.equal(inbound.length, required);
-			assert.ok(
-				inbound.every((e) => e > 0),
-				page.name + ' received a silent stream'
-			);
-			return inbound;
+			return receivedAudio(page, required, timeout);
 		})
 	);
 	if (screenshot) await pages[0].screenshot(screenshot);

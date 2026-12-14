@@ -1,8 +1,16 @@
+import {
+	roles,
+	kindOf,
+	isScreen,
+	tracksByRole,
+	networkMonitor,
+	connectionError,
+} from './call-network.js';
 import { supportsMedia, codecs, newSecret, mediaWorker, KEY } from './call-media.js';
 
 // Cloudflare Realtime: one outbound transport and one shared receiving transport.
 // SDP goes to the deployment's same-origin API. Track keys never enter that API.
-const SESSION_ID = /^(?:[a-fA-F0-9]{32}){1,2}$/;
+const SESSION_ID = /^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{64})$/;
 const TRACK_NAME = /^[a-f0-9-]{36}$/;
 const MAX_RETRIES = 2;
 
@@ -19,7 +27,7 @@ function waitFor(target, event, ready, signal, timeout) {
 			if (ready()) finish();
 		};
 		const abort = () => finish(signal.reason);
-		const timer = setTimeout(() => finish(new Error('SFU timeout')), timeout);
+		const timer = setTimeout(() => finish(connectionError('SFU timeout')), timeout);
 		target.addEventListener(event, check);
 		signal.addEventListener('abort', abort, { once: true });
 		if (signal.aborted) abort();
@@ -39,23 +47,30 @@ async function localSDP(pc, description, signal) {
 	return pc.localDescription;
 }
 
-function mediaTag(id, sessionId, { kind, trackName }) {
-	return JSON.stringify(['NodeCrypt/media/1', id, sessionId, kind, trackName]);
+function mediaTag(id, sessionId, { role, trackName }) {
+	return JSON.stringify(['NodeCrypt/media/2', id, sessionId, role, trackName]);
 }
 
 async function request(accessCode, signal, session, operation, body) {
 	const headers = { Authorization: 'Bearer ' + accessCode, 'Content-Type': 'application/json' };
 	if (session) headers['X-Session-Token'] = session.ownerToken;
 	const path = '/api/calls/sfu/sessions/' + (session ? session.sessionId + '/' + operation : 'new');
-	const response = await fetch(path, {
-		method: operation.endsWith('new') ? 'POST' : 'PUT',
-		headers,
-		body: JSON.stringify(body),
-		redirect: 'error',
-		cache: 'no-store',
-		referrerPolicy: 'strict-origin',
-		signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-	});
+	let response;
+	try {
+		response = await fetch(path, {
+			method: operation.endsWith('new') ? 'POST' : 'PUT',
+			headers,
+			body: JSON.stringify(body),
+			redirect: 'error',
+			cache: 'no-store',
+			referrerPolicy: 'strict-origin',
+			signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+		});
+	} catch (error) {
+		if (signal.aborted) throw error;
+		throw connectionError('SFU request failed');
+	}
+	if (response.status >= 500 && operation !== 'new') throw connectionError('SFU upstream failed');
 	if (!response.ok) throw new Error('SFU HTTP ' + response.status);
 	const result = await response.json();
 	if (
@@ -90,9 +105,9 @@ async function connect(accessCode, signal, fail) {
 	signal.addEventListener('abort', close, { once: true });
 	pc.onconnectionstatechange = () => {
 		clearTimeout(offline);
-		if (pc.connectionState === 'failed') fail(new Error('SFU connection failed'));
+		if (pc.connectionState === 'failed') fail(connectionError('SFU connection failed'), pc);
 		if (pc.connectionState === 'disconnected')
-			offline = setTimeout(() => fail(new Error('SFU disconnected')), 15000);
+			offline = setTimeout(() => fail(connectionError('SFU disconnected'), pc), 5000);
 	};
 	return {
 		pc,
@@ -119,6 +134,10 @@ async function closeTracks(connection, entries, signal) {
 export async function createSFU({
 	accessCode,
 	stream,
+	screenStream,
+	onScreen,
+	onQuality,
+	canReceiveScreen = () => true,
 	signal: parent,
 	onStream,
 	onError,
@@ -139,12 +158,30 @@ export async function createSFU({
 	let publisher,
 		subscriber,
 		focused = null;
+	let visible = true;
+	let limited = false;
+	let reconnecting = false;
+	let replacements = 0;
+	const monitor = networkMonitor({
+		links() {
+			const links = [];
+			if (publisher) links.push({ pc: publisher.pc, outgoing: [...local.values()] });
+			if (subscriber) links.push({ pc: subscriber.pc, incoming: [...subscriptions.values()] });
+			return links;
+		},
+		onQuality,
+		onLevel(level) {
+			limited = level === 2;
+			scheduleRefresh();
+		},
+	});
 	function close() {
 		if (signal.aborted) return;
 		parent.removeEventListener('abort', close);
 		clearTimeout(retryTimer);
 		controller.abort();
 		worker.terminate();
+		monitor.close();
 		local.clear();
 		subscriptions.clear();
 		peers.clear();
@@ -172,6 +209,22 @@ export async function createSFU({
 		return result;
 	}
 
+	function recover(error, pc) {
+		if (signal.aborted || reconnecting || subscriber?.pc !== pc) return;
+		if (++replacements > 1) return fail(error);
+		reconnecting = true;
+		for (const id of peers.keys()) monitor.reconnecting(id);
+		enqueue(async () => {
+			if (subscriber?.pc === pc) {
+				subscriber.close();
+				subscriber = null;
+				subscriptions.clear();
+				await reconcile();
+			}
+			reconnecting = false;
+		});
+	}
+
 	function rekey(entry) {
 		entry.secret = newSecret();
 		worker.postMessage({ tag: entry.tag, secret: entry.secret, encrypt: true });
@@ -180,26 +233,28 @@ export async function createSFU({
 		if (rotate) for (const entry of local.values()) rekey(entry);
 		const tracks = Array.from(local.values())
 			.filter((entry) => entry.live)
-			.map(({ kind, trackName, secret }) => ({ kind, trackName, secret }));
+			.map(({ role, trackName, secret }) => ({ role, trackName, secret }));
 		for (const id of peers.keys()) {
-			send(id, { sessionId: publisher.sessionId, tracks });
+			send(id, { sessionId: tracks.length ? publisher.sessionId : null, tracks });
 		}
 	}
 
 	async function publish(media) {
-		if (voiceOnly && media.some((track) => track.kind !== 'audio'))
-			throw new Error('Unexpected video');
+		if (voiceOnly && media.some(([role]) => role !== 'mic')) throw new Error('Unexpected media');
+		if (!media.length) return;
+		if (!publisher) publisher = await connect(accessCode, signal, fail);
 		const { pc, api, sessionId } = publisher;
-		const added = media.map((track) => {
-			const kind = track.kind;
+		const added = media.map(([role, track]) => {
+			const kind = kindOf(role);
+			if (kind !== track.kind) throw new Error('Invalid track kind');
 			const transceiver = pc.addTransceiver(track, {
 				direction: 'sendonly',
-				sendEncodings: [{ maxBitrate: kind === 'video' ? 900000 : 40000 }],
+				sendEncodings: [monitor.initial(role)],
 			});
 			transceiver.setCodecPreferences(codecs(kind));
-			const entry = { kind, transceiver, trackName: crypto.randomUUID() };
+			const entry = { role, transceiver, trackName: crypto.randomUUID() };
 			entry.tag = mediaTag(selfId, sessionId, entry);
-			local.set(kind, entry);
+			local.set(role, entry);
 			rekey(entry);
 			// Attach before the first offer: no path may send a plaintext frame.
 			transceiver.sender.transform = new RTCRtpScriptTransform(worker, { tag: entry.tag });
@@ -223,32 +278,56 @@ export async function createSFU({
 		await pc.setRemoteDescription(response.sessionDescription);
 		await publisher.ready();
 		for (const entry of added) entry.live = true;
+		monitor.apply();
 		announce(false);
 	}
-	async function video(track) {
-		const entry = local.get('video');
-		if (!entry) {
-			if (track) await publish([track]);
-		} else if (track) {
-			await entry.transceiver.sender.replaceTrack(track);
-		} else {
-			local.delete('video');
-			worker.postMessage({ tag: entry.tag });
-			announce(false);
-			await closeTracks(publisher, [entry], signal);
+	// Atomically apply all changes for a source, including tab audio.
+	async function update(changes) {
+		const removals = [];
+		const additions = [];
+		for (const [role, track] of changes) {
+			const entry = local.get(role);
+			if (!entry) {
+				if (track) additions.push([role, track]);
+			} else if (track) {
+				await entry.transceiver.sender.replaceTrack(track);
+			} else {
+				local.delete(role);
+				worker.postMessage({ tag: entry.tag });
+				removals.push(entry);
+			}
 		}
+		if (removals.length) {
+			announce(false);
+			if (local.size) await closeTracks(publisher, removals, signal);
+			else {
+				publisher.close();
+				publisher = null;
+			}
+		}
+		if (additions.length) await publish(additions);
+		else monitor.apply();
 	}
 
 	function refresh(id) {
 		if (!peers.has(id)) return;
-		const tracks = Array.from(subscriptions.values())
-			.filter((e) => e.id === id && peers.get(id).has(e.tag))
-			.map((e) => e.transceiver.receiver.track);
-		if (tracks.length) onStream(id, new MediaStream(tracks));
+		const media = Array.from(subscriptions.values()).filter(
+			(e) => e.id === id && peers.get(id).has(e.tag) && (!isScreen(e.role) || canReceiveScreen(id))
+		);
+		for (const [screen, handler] of [
+			[false, onStream],
+			[true, onScreen],
+		]) {
+			if (!handler || (voiceOnly && screen)) continue;
+			handler(
+				id,
+				new MediaStream(media.filter((e) => isScreen(e.role) === screen).map((e) => e.track))
+			);
+		}
 	}
 
 	async function subscribe(entries) {
-		if (!subscriber) subscriber = await connect(accessCode, signal, fail);
+		if (!subscriber) subscriber = await connect(accessCode, signal, recover);
 		const { pc, api } = subscriber;
 		const tracks = entries.map(({ sessionId, trackName }) => ({
 			location: 'remote',
@@ -297,7 +376,7 @@ export async function createSFU({
 				transceiver.receiver.transform === current.transform
 			)
 				return;
-			if (current || !entry || track.kind !== entry.kind) {
+			if (current || !entry || track.kind !== kindOf(entry.role)) {
 				track.stop();
 				fail(new Error('Unexpected SFU track'));
 				return;
@@ -305,9 +384,10 @@ export async function createSFU({
 			try {
 				const transform = new RTCRtpScriptTransform(worker, { tag: entry.tag });
 				transceiver.receiver.transform = transform;
-				transceiver.setCodecPreferences(codecs(entry.kind));
+				transceiver.setCodecPreferences(codecs(kindOf(entry.role)));
 				subscriptions.set(entry.tag, {
 					id: entry.id,
+					role: entry.role,
 					tag: entry.tag,
 					transceiver,
 					track,
@@ -337,7 +417,12 @@ export async function createSFU({
 		const desired = new Map();
 		for (const [id, tracks] of peers) {
 			for (const [tag, entry] of tracks) {
-				if (entry.kind === 'audio' || !focused || focused === id) desired.set(tag, entry);
+				if (isScreen(entry.role) && !canReceiveScreen(id)) continue;
+				if (
+					kindOf(entry.role) === 'audio' ||
+					(visible && (isScreen(entry.role) || (!limited && (!focused || focused === id))))
+				)
+					desired.set(tag, entry);
 			}
 		}
 		const removals = Array.from(subscriptions.values()).filter((e) => !desired.has(e.tag));
@@ -351,19 +436,27 @@ export async function createSFU({
 			for (const id of new Set(removals.map((e) => e.id))) refresh(id);
 		}
 		const additions = Array.from(desired.values()).filter((entry) => !subscriptions.has(entry.tag));
-		if (additions.length) await subscribe(additions);
+		for (let start = 0; start < additions.length; start += 32) {
+			await subscribe(additions.slice(start, start + 32));
+		}
 	}
 
 	function receive(id, data) {
 		const previous = peers.get(id);
+		if (!previous || !Array.isArray(data?.tracks) || data.tracks.length > roles.length) return;
+		if (!data.tracks.length && data.sessionId === null) {
+			// A listening peer owns no SFU publishing session or media key.
+			for (const tag of previous.keys()) worker.postMessage({ tag });
+			peers.set(id, new Map());
+			refresh(id);
+			if (previous.size) scheduleRefresh();
+			return;
+		}
 		if (
-			!previous ||
-			typeof data?.sessionId !== 'string' ||
-			!SESSION_ID.test(data.sessionId) ||
-			data.sessionId === publisher.sessionId ||
-			!Array.isArray(data.tracks) ||
 			!data.tracks.length ||
-			data.tracks.length > 2
+			typeof data.sessionId !== 'string' ||
+			!SESSION_ID.test(data.sessionId) ||
+			data.sessionId === publisher?.sessionId
 		)
 			return;
 		// A peer may rotate keys or change tracks, but cannot claim a different
@@ -375,8 +468,8 @@ export async function createSFU({
 		const tracks = new Map();
 		for (const t of data.tracks) {
 			if (
-				!['audio', 'video'].includes(t?.kind) ||
-				(voiceOnly && t.kind !== 'audio') ||
+				!roles.includes(t?.role) ||
+				(voiceOnly && t.role !== 'mic') ||
 				typeof t.trackName !== 'string' ||
 				!TRACK_NAME.test(t.trackName) ||
 				typeof t.secret !== 'string' ||
@@ -388,16 +481,16 @@ export async function createSFU({
 				tag,
 				id,
 				sessionId: data.sessionId,
-				kind: t.kind,
+				role: t.role,
 				trackName: t.trackName,
 				secret: t.secret,
 				attempts: previous.get(tag)?.attempts || 0,
 			});
 		}
 		if (
-			new Set(data.tracks.map((t) => t.kind)).size !== data.tracks.length ||
+			new Set(data.tracks.map((t) => t.role)).size !== data.tracks.length ||
 			new Set(data.tracks.map((t) => t.trackName)).size !== data.tracks.length ||
-			!data.tracks.some((t) => t.kind === 'audio')
+			new Set(data.tracks.map((t) => t.secret)).size !== data.tracks.length
 		)
 			return;
 		for (const [tag, entry] of tracks) {
@@ -412,8 +505,7 @@ export async function createSFU({
 
 	try {
 		await waitFor(worker, 'message', () => ready, signal, 5000);
-		publisher = await connect(accessCode, signal, fail);
-		await publish(stream.getTracks());
+		await publish([...tracksByRole(stream, screenStream)]);
 		return {
 			add(id) {
 				if (!signal.aborted && id !== selfId && !peers.has(id)) {
@@ -425,12 +517,31 @@ export async function createSFU({
 				const previous = peers.get(id);
 				if (!previous) return;
 				peers.delete(id);
+				monitor.forget(id);
 				announce(true);
 				for (const tag of previous.keys()) worker.postMessage({ tag });
 				if (focused === id) focused = null;
 				scheduleRefresh();
 			},
-			setVideo: (track) => enqueue(() => video(track)),
+			setAudio: (track) => enqueue(() => update([['mic', track]])),
+			setVideo: (track) => !voiceOnly && enqueue(() => update([['camera', track]])),
+			setScreen(media) {
+				if (voiceOnly) return;
+				const sources = tracksByRole(null, media);
+				return enqueue(() => update(['screen', 'system'].map((role) => [role, sources.get(role)])));
+			},
+			setQuality: monitor.setQuality,
+			setVisible(value) {
+				if (visible === Boolean(value)) return;
+				visible = Boolean(value);
+				scheduleRefresh();
+			},
+			refreshSubscriptions() {
+				// Immediately detach a revoked presenter's tracks even when the
+				// SFU is still processing a previous SDP exchange.
+				for (const id of peers.keys()) refresh(id);
+				scheduleRefresh();
+			},
 			focus(id) {
 				focused = id;
 				scheduleRefresh();

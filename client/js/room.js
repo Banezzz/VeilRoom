@@ -38,7 +38,7 @@ let roomsData = [];
 let activeRoomIndex = -1;
 let roomIdCounter = 0;
 
-const callServices = { relay: false, sfu: false };
+const callServices = { relay: false, sfu: false, ready: false };
 let requestedServices = false;
 let callView;
 function renderCall() {
@@ -51,14 +51,12 @@ function renderCall() {
 export function setupRoomCalls() {
 	if (callView) return;
 	const active = () => roomsData[activeRoomIndex]?.call?.actions;
-	callView = createCallView({
-		join: (options) => active()?.join(options),
-		leave: () => active()?.leave(),
-		mute: () => active()?.mute(),
-		camera: () => active()?.camera(),
-		share: () => active()?.share(),
-		focus: () => active()?.focus()
-	});
+	const methods = ['join', 'leave', 'camera', 'share', 'sharePause', 'mute', 'focus', 'control',
+		'hand', 'react', 'pin', 'quality', 'visible', 'device', 'blur', 'board', 'captions', 'respondMute'];
+	callView = createCallView(Object.fromEntries(methods.map((key) =>
+		[key, (...args) => active()?.[key](...args)]
+	)));
+	document.addEventListener('visibilitychange', () => active()?.visibilityChanged());
 	window.addEventListener('pagehide', () => active()?.leave());
 	// The OS can go offline well before an established WebSocket times out.
 	window.addEventListener('offline', () => active()?.leave());
@@ -74,9 +72,15 @@ function discoverCallServices() {
 		.then((data) => {
 			callServices.relay = data?.relay === true;
 			callServices.sfu = data?.sfu === true;
+			callServices.quality = data?.quality;
+			callServices.ready = true;
 			renderCall();
 		})
-		.catch(() => { requestedServices = false; });
+		.catch(() => {
+			requestedServices = false;
+			callServices.ready = true;
+			renderCall();
+		});
 }
 
 // Generate a stable unique room ID
@@ -215,7 +219,7 @@ export function renderRooms(activeId = 0) {
 
 // Join a room
 // 加入一个房间
-export function joinRoom(userName, roomName, password, modal = null, onResult) {
+export function joinRoom(userName, roomName, password, modal = null, onResult, meetingPolicy) {
 	const newRd = getNewRoomData();
 	newRd.roomName = roomName;
 	newRd.myUserName = userName;
@@ -290,6 +294,7 @@ export function joinRoom(userName, roomName, password, modal = null, onResult) {
 		onClientLeft: (clientId) => handleClientLeft(getRoomIndex(), clientId),
 		onClientMessage: (msg) => handleClientMessage(getRoomIndex(), msg),
 		onCallSignal: (id, signal) => newRd.call.receive(id, signal),
+		onMeeting: (message) => newRd.call.update(message),
 		onClientDecryptFailed: () => {
 			appendRoomSystemMsg(
 				newRd,
@@ -300,7 +305,7 @@ export function joinRoom(userName, roomName, password, modal = null, onResult) {
 			);
 		}
 	};
-	chatInst = new window.NodeCrypt(window.config, callbacks);
+	chatInst = new window.NodeCrypt({ ...window.config, meetingPolicy }, callbacks);
 	chatInst.setCredentials(userName, roomName, password);
 	newRd.chat = chatInst;
 	chatInst.connect();
@@ -553,7 +558,7 @@ export function exitRoom() {
 	if (activeRoomIndex >= 0 && roomsData[activeRoomIndex]) {
 		const rd = roomsData[activeRoomIndex];
 		const exitingRoomId = rd.roomId;
-		rd.call?.reset();
+		rd.call?.depart();
 
 		// 1. Disconnect chat instance
 		if (rd.chat?.destruct) rd.chat.destruct();

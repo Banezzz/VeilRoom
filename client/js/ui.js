@@ -1,3 +1,4 @@
+import { installRoomPolicy, roomPolicy } from './meeting-policy.js';
 // UI logic for NodeCrypt web client
 // NodeCrypt 网页客户端的 UI 逻辑
 
@@ -717,6 +718,7 @@ function setupLoginFormControls(container, idPrefix = '') {
 		};
 	}
 
+	installRoomPolicy(container.closest('form') || container.querySelector('form'), container.querySelector('.room-policy-open'));
 	const randomBtn = container.querySelector('#randomNodeBtn' + idPrefix);
 	if (randomBtn) {
 		randomBtn.onclick = () => fillRandomNode(idPrefix);
@@ -777,7 +779,7 @@ export function loginFormHandler(modal) {
 				btn.disabled = false;
 				btn.innerText = t('ui.enter', 'ENTER');
 			}
-		})
+		}, roomPolicy(e.currentTarget))
 	}
 }
 
@@ -799,6 +801,7 @@ export function generateLoginForm(isModal = false) {
 			<label for="password${idPrefix}" class="floating-label">${t('ui.node_password', 'Room Password')} <span class="optional">${t('ui.optional', '(optional)')}</span></label>
 			<button type="button" class="password-toggle-btn" id="togglePasswordBtn${idPrefix}" aria-label="${showPwdLabel}" aria-pressed="false" title="${showPwdLabel}">${PASSWORD_EYE_ICON}</button>
 		</div>
+		<button class="room-policy-open" type="button" aria-haspopup="dialog"></button>
 		<div class="login-btn-group">
 			<button type="button" class="random-node-btn" id="randomNodeBtn${idPrefix}">${t('ui.random_node', 'Generate Random Room')}</button>
 			<button type="submit" class="login-btn">${t('ui.enter', 'ENTER')}</button>

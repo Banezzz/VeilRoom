@@ -33,6 +33,7 @@ vi.mock('../../client/js/util.dom.js', () => ({
 }));
 
 vi.mock('../../client/js/util.i18n.js', () => ({
+	getCurrentLanguage: () => 'en',
 	t: (key, fallback) => fallback
 }));
 

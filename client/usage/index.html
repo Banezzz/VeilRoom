@@ -46,7 +46,8 @@
 				</div>
 				<div class="actions">
 					<label><input id="auto" type="checkbox" autocomplete="off"><span data-en="Refresh every 60s">每 60 秒刷新</span></label>
-					<button id="refresh" data-en="Refresh">刷新</button>
+					<button id="notify" type="button" aria-pressed="false">开启提醒</button>
+					<button id="refresh"  data-en="Refresh">刷新</button>
 				</div>
 			</div>
 			<p role="alert" id="error" hidden></p>
@@ -66,6 +67,8 @@
 				</svg>
 				<div class="row meter-note"><strong id="remaining"></strong><span id="guard"></span></div>
 				<p class="notice" id="notice"></p>
+				<p id="alert-summary" role="status"></p>
+				<p class="notice" id="estimate"></p>
 				<dl class="metrics">
 					<div><dt data-en="Estimated overage">本期预估超额费用</dt><dd id="charge"></dd><small id="price"></small></div>
 					<div><dt data-en="Daily average">日均出站流量</dt><dd id="average"></dd><small data-en="Based on elapsed time">按本期已过时间折算</small></div>
@@ -96,6 +99,15 @@
 					<small data-en="Site usage is a subset of account usage, based on this deployment’s configured TURN key and SFU app.">本站列仅统计该部署配置的 TURN 密钥和 SFU 应用，已包含在账号合计中。</small>
 				</section>
 			</div>
+			<section class="card mix">
+				<h2 data-en="Managed calls · recent media mix">托管会议 · 近期流量构成</h2>
+				<dl class="metrics">
+					<div><dt data-en="Voice">语音</dt><dd id="mix-audio"></dd></div>
+					<div><dt data-en="Camera">摄像头</dt><dd id="mix-camera"></dd></div>
+					<div><dt data-en="Screen and shared sound">屏幕与共享声音</dt><dd id="mix-screen"></dd></div>
+				</dl>
+				<small data-en="Anonymous receiver samples from the last five minute buckets. These volatile counters reset on eviction and are not used for billing or limits.">最近五个分钟区间的匿名接收端采样。内存计数随实例回收清零，不作为计费或限流依据。</small>
+			</section>
 			<footer>
 				<div id="updated" role="status"></div>
 				<p data-en="Cloudflare GraphQL Analytics may be sampled or delayed. Check your invoice for final charges. TURN and SFU share one allowance. Direct P2P does not use it. Workers and Durable Objects are billed separately.">数据来自 Cloudflare GraphQL Analytics，可能存在采样或延迟，结算以账单为准。TURN 与 SFU 共享额度，P2P 直连不占此额度。Workers 和 Durable Objects 另行计费。</p>

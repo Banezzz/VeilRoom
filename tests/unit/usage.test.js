@@ -1,14 +1,15 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import worker from '../../worker/index.js';
+import { managedFixture } from '../helpers/meeting.js';
 
-const admin = 'stats.example.org';
+const admin = 'chat.example.org';
 const main = 'chat.example.org';
-const usage = '/api/calls/usage';
+const usage = '/stats/api/usage';
 const auth = 'q'.repeat(48);
 const access = 'p'.repeat(48);
 const config = {
-	CALL_STATS_HOST: admin,
+	CALL_STATS_HOST: 'old.example.org',
 	CALL_USAGE_CODE: auth,
 	CALL_ACCESS_CODE: access,
 	CALL_ACCOUNT_ID: 'a'.repeat(32),
@@ -26,6 +27,10 @@ function result(data) {
 	return Response.json({ errors: null, data: { viewer: { accounts: [data] } } });
 }
 function request(env, host = admin, path = usage, code = auth, origin = host) {
+	if (code === access && host === main && path !== usage) {
+		const { tickets } = managedFixture(env);
+		code = (path.endsWith('/turn') ? tickets.relay : tickets.sfu)[0];
+	}
 	return worker.fetch(
 		new Request('https://' + host + path, {
 			method: code ? 'POST' : 'GET',
@@ -50,19 +55,24 @@ describe('isolated operator dashboard and account budget', () => {
 		vi.useRealTimers();
 	});
 
-	it('isolates assets, usage credentials, and the chat entry point by hostname', async () => {
+	it('isolates assets, usage credentials, and the chat entry point by path', async () => {
 		const env = { ...config };
-		for (const path of [usage, '/usage/', '/%75sage/index.html', '/assets/usage-test.js']) {
+		for (const path of [
+			'/api/calls/usage',
+			'/usage/',
+			'/%75sage/index.html',
+			'/assets/usage-test.js',
+		]) {
 			expect((await request(env, main, path, null)).status).toBe(404);
 		}
-		const page = await request(env, admin, '/', null);
+		const page = await request(env, admin, '/stats', null);
 		expect(await page.text()).toBe('/usage/');
 		expect(page.headers.get('content-security-policy')).toContain("script-src 'self';");
 		expect(page.headers.get('permissions-policy')).toContain('microphone=()');
-		expect((await request(env, admin, '/api/calls', null)).status).toBe(404);
-		expect((await request(env, main)).status).toBe(404);
+		expect((await request(env, admin, '/stats/api/calls', null)).status).toBe(404);
+		expect((await request(env, 'old.example.org')).status).toBe(410);
 		expect((await request(env, admin, usage, access)).status).toBe(401);
-		expect((await request(env, admin, usage, auth, main)).status).toBe(403);
+		expect((await request(env, admin, usage, auth, 'other.example.org')).status).toBe(403);
 		expect((await request(env, main, '/api/calls/turn', auth)).status).toBe(401);
 		expect((await request({ ...env, CALL_USAGE_CODE: access }, admin, usage, access)).status).toBe(
 			404
@@ -168,6 +178,29 @@ describe('isolated operator dashboard and account budget', () => {
 		expect(JSON.parse(api.mock.lastCall[1].body).query).toContain(
 			'datetime_lt:"2026-03-01T00:01:10Z"'
 		);
+	});
+
+	it('preserves voice capacity while refusing new video sessions above the video line', async () => {
+		const env = { ...config, CALL_VIDEO_STOP_GB: '800' };
+		const { command } = managedFixture(env);
+		expect(command('sfu', 0, 'end').ok).toBe(true);
+		expect(
+			command('sfu', 0, 'configure', { policy: { connection: 'sfu', voiceOnly: false } }).ok
+		).toBe(true);
+		const video = command('sfu', 0, 'join', { mode: 'sfu' });
+		expect(video.ok).toBe(true);
+		api.mockResolvedValueOnce(result({ ...empty, sfu: [row('2026-03-01', 875e9)] }));
+		const endpoint = '/api/calls/sfu/sessions/new';
+		expect((await request(env, main, endpoint, video.token)).status).toBe(429);
+		expect(command('sfu', 0, 'end').ok).toBe(true);
+		expect(
+			command('sfu', 0, 'configure', { policy: { connection: 'sfu', voiceOnly: true } }).ok
+		).toBe(true);
+		const voice = command('sfu', 0, 'join', { mode: 'voice-sfu' });
+		expect(voice.ok).toBe(true);
+		api.mockResolvedValueOnce(Response.json({ sessionId: 'd'.repeat(64) }));
+		expect((await request(env, main, endpoint, voice.token)).status).toBe(200);
+		expect(api).toHaveBeenCalledTimes(2);
 	});
 
 	it('refreshes at midnight even inside the cache window', async () => {
