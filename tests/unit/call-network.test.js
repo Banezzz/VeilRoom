@@ -230,3 +230,92 @@ it('distinguishes camera from screen resolution, and reserves voice under uplink
 		monitor.close();
 	}
 });
+
+it('recovers after a presenter stops sharing even if the browser keeps the old RTCP reports', async () => {
+	vi.useFakeTimers();
+	const sender = () => ({
+		track: { readyState: 'live' },
+		getParameters: () => ({ encodings: [{}] }),
+		setParameters: vi.fn().mockResolvedValue(undefined),
+	});
+	const camera = sender(),
+		system = sender(),
+		screen = sender();
+	const outgoing = [camera, screen, system].map((s, i) => ({
+		role: ['camera', 'screen', 'system'][i],
+		transceiver: { mid: String(i + 1), sender: s },
+	}));
+	const onQuality = vi.fn();
+	const pc = { connectionState: 'connected', getStats: vi.fn() };
+	const incoming = [track('A', 'mic', '0'), track('A', 'screen', '2')];
+	const monitor = networkMonitor({
+		links: () => [{ pc, incoming, outgoing }],
+		onQuality,
+		mesh: true,
+	});
+	const tick = async (i) => {
+		pc.getStats.mockResolvedValue(
+			snapshot(
+				{
+					id: 'ice',
+					type: 'candidate-pair',
+					state: 'succeeded',
+					nominated: true,
+					currentRoundTripTime: 0.11,
+					availableOutgoingBitrate: 180000,
+				},
+				{ id: 'cam', type: 'outbound-rtp', mid: '1', bytesSent: 5000 * i, timestamp: i * 2500 },
+				{
+					id: 'screen',
+					type: 'outbound-rtp',
+					kind: 'video',
+					mid: '2',
+					bytesSent: 751644,
+					qualityLimitationReason: 'bandwidth',
+					timestamp: i * 2500,
+				},
+				{ id: 'tab', type: 'outbound-rtp', mid: '3', bytesSent: 280322, timestamp: i * 2500 },
+				{
+					id: 'old',
+					type: 'remote-inbound-rtp',
+					localId: 'tab',
+					roundTripTime: 0.526,
+					fractionLost: 0.1,
+				},
+				{
+					id: 'live',
+					type: 'remote-inbound-rtp',
+					localId: 'cam',
+					roundTripTime: 0.117,
+					fractionLost: 0,
+				},
+				packet('0', i * 1000, { timestamp: i * 2500, jitter: 0.003 }),
+				packet('2', 10000, { timestamp: i * 2500, jitter: 0.18 })
+			)
+		);
+		await vi.advanceTimersByTimeAsync(2500);
+	};
+	try {
+		await tick(1);
+		expect(onQuality.mock.lastCall[1].quality).toBe('poor');
+		system.track = screen.track = null;
+		await tick(2);
+		expect(onQuality.mock.lastCall[1]).toMatchObject({
+			quality: 'good',
+			rtt: 117,
+			uplinkLoss: 0,
+			jitter: 3,
+			bytes: { screen: 10000 },
+		});
+		await tick(3);
+		expect(camera.setParameters.mock.lastCall[0].encodings[0].maxFramerate).toBe(5);
+		await tick(4);
+		expect(camera.setParameters.mock.lastCall[0].encodings[0]).toMatchObject({
+			maxBitrate: 650000,
+			maxFramerate: 24,
+			scaleResolutionDownBy: 1,
+		});
+	} finally {
+		monitor.close();
+	}
+});
