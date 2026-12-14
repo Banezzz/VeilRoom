@@ -1,14 +1,15 @@
 # Join a Room and Encrypted Messaging
 
-Join and messaging lets first-time and returning users configure language/appearance preferences, join a password-isolated room, establish peer-to-peer keys, and exchange encrypted public or 1-to-1 private text, emoji, and pasted image messages.
+First-time and returning users can configure language/appearance preferences, join a password-isolated room, establish peer-to-peer keys, and exchange encrypted public or 1-to-1 private text, emoji, and pasted image messages.
 
 ## Sub-features
 
-- `call-invitations` show a room call in progress separately from message bubbles. Joining chat or selecting a private recipient leaves capture off.
+- `room-policy` lets the first meeting-capable entrant choose text only, audio only or video plus the transport and admission policy. An existing room keeps its host's settings.
+- `call-invitations` show one active meeting separately from message bubbles. Chat entry and private recipient selection leave capture off. Call admission does not grant hosting privileges.
 - `welcome-wizard`: First-visit modal lets users pick English or Chinese and Light/Dark/System mode before entering the login card.
 - `login-join`: Submitting username, room name, and optional room password connects to the per-room sharded Durable Object (`?r=<32-hex>`), completes the PQ v3 relay signaling handshake (`ML-DSA-65` + `X25519 + ML-KEM-768` + `HKDF-SHA256` + `AES-256-GCM` via `shared/relay-crypto.js`), and opens the chat workspace.
 - `random-room-and-password-toggle`: Clicking `#randomNodeBtn` (`.random-node-btn`, `Generate Random Room`) generates a `room-xxxxxx` name and 16-character strong password and automatically switches `#password` to `type="text"` so the generated password is immediately visible; clicking `.password-toggle-btn` (`#togglePasswordBtn`, placed after `<label>`) manually toggles `#password` between `password` and `text` with `aria-pressed` and `Show password` / `Hide password` labels.
-- `help-flip-card`: Clicking the help button flips the login card to show usage steps and the Post-Quantum Hybrid E2EE + blind relay security architecture.
+- `help-flip-card`: Clicking the help button flips the login card to show usage steps and the the separation of end-to-end content encryption from meeting controls.
 - `public-messaging`: Sending text in the main composer encrypts per peer with Post-Quantum Hybrid E2EE (`X25519 + ML-KEM-768 · AES-256-GCM`, `PBKDF2-SHA256` 210k room password KDF, `HKDF-SHA256` transcript-bound keys, and directional anti-replay counters) and renders bubbles in both sender and peer views.
 - `safety-number-verify`: Each secured peer row in `#member-list` displays a short fingerprint preview (`PQ · XXXX YYYY`) and a `.member-verify-btn` shield button that opens `.safety-number-modal` with the full 8-group Safety Number (`data-safety-number`) without toggling private chat.
 - `private-messaging`: Clicking a peer's `.member` row (outside `.member-verify-btn`) in `#member-list` switches the composer into 1-to-1 private mode so only the selected peer receives the message.
@@ -17,7 +18,8 @@ Join and messaging lets first-time and returning users configure language/appear
 
 ## How to get to it (user POV)
 
-- After joining chat, open `#call-toggle`. Use the [room controls](room-controls.md) to explicitly join or collapse the panel and continue chatting.
+- On the login card, open new-room settings and choose `#room-kind` and `#room-mode` before creating the room. Other entrants can leave their default settings alone.
+- After joining chat, open `#call-toggle`. Follow [room controls](room-controls.md) for admission, device selection or presentation. During a call use `#call-chat` to bring the existing composer alongside the meeting or collapse with `#call-toggle`.
 - Open the app root URL (`/`) in a fresh browser profile to trigger `#welcome-modal`, then click `#welcome-continue` to reach `#login-form`.
 - On the login card, click `#help-btn` (and `#back-btn` to return) for the usage guide, or `#preferences-btn` to reopen language/appearance selection.
 - Fill `#userName`, `#roomName`, and `#password` in `#login-form` (or click `#randomNodeBtn` / `Generate Random Room` to populate a `room-xxxxxx` name and auto-revealed 16-character password), optionally click `#togglePasswordBtn` (`.password-toggle-btn`) to toggle password visibility, and submit via `#login-form .login-btn` (or Enter).
@@ -40,11 +42,14 @@ Preconditions:
 - **Send public message.** In Alice's tab, enter `Encrypted hello` in `.input-message-input` and click `.send-message-btn`. Confirm Alice sees `.bubble.me` with `Encrypted hello` and Bob sees `.bubble.other` attributed to `AliceE2E` with `Encrypted hello`.
 - **Toggle private 1-to-1 message.** In Alice's tab, click Bob's `.member` row in `#member-list`. Confirm `.chat-input-area.private-mode` activates and `.input-field-placeholder` updates to `Private Message to BobE2E`; send a message and confirm `.bubble.private-message` renders on both Alice and Bob (and not on a third peer in the same room).
 - **Copy message.** Click `.bubble-copy-btn` on Bob's received bubble (or double-click it) and confirm `.bubble-copy-btn.copied` toggles on for 1.5 s.
-- **Check chat alongside a call.** Have Alice start an audio-only call. Bob should see an invitation without any device prompt, message body or media key in chat. Let Bob join and collapse the panel. Send text both ways, confirm continued audio, then hang up and confirm chat still works.
+- **Verify the first host.** Create a fresh text-only room and join from another context with video selected. Confirm that the guest can chat but cannot override policy. In a second room start an audio-only meeting as host and require approval. Confirm waiting guests can send and receive chat without any media prompts.
+- **Check chat alongside a meeting.** Admit Bob, join explicitly and switch between the chat drawer and compact view. Verify text, emoji, private recipient selection and file transfer while audio continues. Check the unread indicator with the drawer closed. Verify host action buttons and Safety Number checks do not toggle private messaging.
+- **Ensure meeting events stay out of history.** Raise a hand and send a reaction. Verify meeting members see them, a chat-only peer receives no media and chat history contains no control, caption, board or key data. Remove Bob from the meeting, then verify he and Alice can still chat.
 - **Proof.** Inspect `alice.png`, `bob.png`, and `report.json` inside the evidence directory showing both peers in `#member-list` and matching decrypted text.
 
 ## Gotchas
 
+- A room invitation, a host’s site authorization, an operator code and a short-lived media ticket have separate scopes. No guest needs a host access code.
 - Private composer mode limits message recipients only. Call membership follows explicit room-call joins. Clear the private recipient before testing public chat.
 - `preventSpaceInput` in `client/js/ui.js` allows `-`, `_`, `.`, and `'` in `#userName` and `#roomName` (up to `maxlength="32"`), while `preventPasswordSpaces` on `#password` allows up to `maxlength="64"` printable characters including symbols and only trims/blocks whitespace.
 - `.password-toggle-btn` (`#togglePasswordBtn` / `#togglePasswordBtn-modal`) sits strictly **after** `<label class="floating-label">` inside `.password-input-group` so `input + .floating-label` CSS animations stay intact; when `#password` is locked (`readOnly`) by a share link, `.password-toggle-btn` is hidden and `#password` stays `type="password"`.

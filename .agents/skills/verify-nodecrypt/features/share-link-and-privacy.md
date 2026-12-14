@@ -4,7 +4,7 @@ Share links and privacy controls let users generate AES-GCM encrypted room invit
 
 ## Sub-features
 
-- `call-privacy` keeps invitations separate from operator credentials. Direct calls require IP disclosure consent. Managed calls use a separate site access code.
+- `call-privacy` separates the room invitation, host access code, short-lived member tickets and operator code. Direct calls require IP disclosure consent. Each participant controls their own devices.
 - `share-link-generate`: Selecting `Share` from the room header menu encrypts room name and password with AES-GCM into the URL fragment (`#r=...&p=...`, never sent to HTTP servers/logs) and copies the invite URL.
 - `share-link-autofill`: Opening a `#r=...&p=...` (or legacy `?r=...&p=...`) link decrypts credentials into `#roomName` and `#password`, marks both fields `readOnly`, forces `#password` to `type="password"` while hiding `.password-toggle-btn` (`#togglePasswordBtn` / `#togglePasswordBtn-modal`), and strips both hash and query params via `window.history.replaceState`.
 - `share-link-legacy-warning`: Opening an older plaintext `?node=...&pwd=...` link still populates and locks the fields (yellow tint) while displaying a legacy security warning.
@@ -16,7 +16,7 @@ Share links and privacy controls let users generate AES-GCM encrypted room invit
 
 ## How to get to it (user POV)
 
-- Open `#call-toggle` in a room. Compare direct consent (`#call-consent`) with a configured managed mode (`#call-access`). Only the operator uses the dedicated `CALL_STATS_HOST` hostname. Verify that the main site has no dashboard link and rejects the usage API.
+- Open `#call-toggle` in a room. Compare direct consent (`#call-consent`) with host-only authorization (`#call-access`). Only the operator opens `/stats` from the main site. Verify there is no link from login, chat or meeting views.
 - Inside a joined room, click the header three-dot menu (`#more-btn`) and select `Share` (`.more-menu-item[data-action="share"]`).
 - Open the copied `#r=...&p=...` URL in a new browser tab or fresh profile to land on the pre-filled, locked `#login-form`.
 - Click any peer's verify shield button (`.member-verify-btn`) inside `#member-list` to open `.safety-number-modal` (close via `.safety-number-close`, backdrop `.safety-number-bg`, or `Escape`), compare the 8-group Safety Number out-of-band, or click `.safety-number-copy-btn` to copy it.
@@ -41,14 +41,16 @@ Preconditions:
   3. Clicking `.safety-number-copy-btn` copies the full Safety Number, and pressing `Escape` (or clicking `.safety-number-close` / `.safety-number-bg`) cleanly closes and unmounts `.safety-number-modal`.
 - **Open Security Architecture modal.** Click `#sidebar-security-btn`. Confirm `.security-info-modal[role="dialog"]` appears with `#security-modal-title` documenting both Peer-to-Peer PQ Hybrid E2EE (`X25519 + ML-KEM-768 (FIPS 203)`, `PBKDF2-SHA256`, `HKDF-SHA256`, `AES-256-GCM`) and the PQ v3 Relay Signaling Layer (`ML-DSA-65 / X25519 + ML-KEM-768 / AES-256-GCM`), then press `Escape` and confirm the modal closes and unmounts.
 - **Verify cross-origin WebSocket rejection.** Run a curl/fetch probe against `<url>/` with headers `Upgrade: websocket`, `Connection: Upgrade`, and `Origin: https://evil.example` (or confirm via `npm test` `tests/unit/worker.test.js`). Confirm HTTP `403` (`Forbidden WebSocket Origin`).
-- **Check capture permissions.** On the Worker, confirm `Permissions-Policy` includes `microphone=(self)`, `camera=(self)` and `display-capture=(self)`. Decline microphone permission and check that no call is published. An unsupported transform API must leave chat available with calling disabled.
+- **Check capture permissions.** Verify Worker permissions for same-origin microphone, camera and display capture. A chat-only guest should receive no media prompt. Decline a device request and confirm no unexpected publication. Listen-only should not request microphone access. Reject unencrypted media on browsers without encoded transforms, leaving chat usable.
+- **Verify role isolation.** Keep deployment codes, tickets and the host recovery proof out of invitation fragments, chat history, browser storage and evidence. Only the host enters a managed access code. An ordinary guest's token cannot authorize another meeting or another member’s session. After removal, the site should reject further media requests with the prior ticket. Already issued relay credentials can remain valid at the provider until expiry.
+- **Check local-only features.** Use synthetic video to exercise blur. Model and WASM requests must be same-origin. With captions off or no local language pack, verify no remote recognition request is made. Where supported, explicitly enable local recognition, confirm current participants receive encrypted text, and stop it. A late join must not replay transcripts or earlier board strokes.
 - **Check identity and mode isolation.** An invite must never include the operator or call code. Require fresh direct consent after hangup. In a relay-only test, verify the selected ICE candidate pair uses relay endpoints. With a denied credential request, confirm that no direct attempt occurs.
-- **Check usage authentication.** A missing or wrong operator code must not reveal account totals. Check with disposable values that caller and operator codes do not substitute for each other. Inspect the page after reloading to confirm that the operator code has not been restored.
+- **Check usage authentication.** Use disposable values to confirm only the dedicated operator code authorizes same-origin `POST /stats/api/usage`. A call code or short-lived ticket must fail. Verify logout clears the page, reload does not restore credentials and the old configured statistics host returns 410. Keep credentials and account identifiers out of screenshots.
 - **Proof.** Save Doctor JSON output, share-link URL redaction check, and modal/join screenshots in `--evidence-dir`.
 
 ## Gotchas
 
-- A room invitation grants access to its room. Redact the full fragment. The TURN service can see addresses and timing, and the SFU receives negotiation metadata. Never include credentials or raw SDP in screenshots or reports.
+- Treat a room invitation as a chat credential. Redact the entire fragment. A link does not confer host rights or bypass meeting approval. The relay processes meeting metadata. TURN sees addresses and timing, and the SFU receives negotiation metadata. Never include credentials or raw SDP in screenshots or reports.
 - `autofillRoomPwd` runs during `DOMContentLoaded` (and inside `openLoginModal` using `'roomName' + formPrefix` / `'password' + formPrefix`) and immediately strips hash and query parameters with `history.replaceState({}, '', location.pathname)`. Reloading the page after autofill will lose the pre-filled room credentials.
 - When a share link has no password, `autofillRoomPwd` puts a transparent single space (`' '`) into `#password` to keep the floating label raised, while `loginFormHandler` calls `.trim()` on submit so the effective password stays empty (`''`).
 - Locked share-link password inputs keep `type="password"` with `.password-toggle-btn` hidden (`display: none`) and ignore toggle clicks while `readOnly === true`; clicking `#randomNodeBtn` clears `readOnly`, restores `.password-toggle-btn`, and auto-reveals the newly generated 16-character password (`type="text"`).
