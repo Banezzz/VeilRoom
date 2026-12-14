@@ -1,6 +1,6 @@
 import { ImageSegmenter } from './vision.js';
 
-// Camera frames never leave this dedicated worker except as a composited bitmap.
+// The worker only returns composited frames. All sources and masks stay in memory.
 const base = new URL('.', self.location.href);
 const segmenter = await ImageSegmenter.createFromOptions(
 	{
@@ -16,43 +16,125 @@ const segmenter = await ImageSegmenter.createFromOptions(
 );
 const alpha = new OffscreenCanvas(256, 144);
 const output = new OffscreenCanvas(640, 360);
-self.onmessage = ({ data: frame }) => {
-	try {
-		segmenter.segmentForVideo(frame, performance.now(), (result) => {
-			const mask = result.confidenceMasks[0];
-			if (alpha.width !== mask.width || alpha.height !== mask.height) {
-				alpha.width = mask.width;
-				alpha.height = mask.height;
-			}
-			const values = mask.getAsFloat32Array();
-			const ctx = alpha.getContext('2d');
-			const matte = ctx.createImageData(alpha.width, alpha.height);
-			for (let i = 0; i < values.length; i++)
-				matte.data[4 * i + 3] = Math.min(255, Math.max(0, (values[i] - 0.45) * 850));
-			ctx.putImageData(matte, 0, 0);
-			const w = frame.width,
-				h = frame.height;
-			if (output.width !== w || output.height !== h) {
-				output.width = w;
-				output.height = h;
-			}
-			const draw = output.getContext('2d');
+let settings;
+const crop = { x: 0.5, y: 0.5, size: 1 };
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// Smoothly follow the union of detected people. A small dead zone prevents
+// breathing and minor changes to mask edges from moving the crop.
+function framePeople(bounds) {
+	const { left, right, top, bottom, count } = bounds;
+	const found = count > 0.008 * alpha.width * alpha.height;
+	const width = (right - left) / alpha.width,
+		height = (bottom - top) / alpha.height;
+	const target = found ? clamp(Math.max(width * 1.24, height * 1.1), 0.56, 1) : 1;
+	const half = target / 2;
+	const x = found ? clamp((right + left) / (2 * alpha.width), half, 1 - half) : 0.5;
+	const y = found ? clamp((bottom + top) / (2 * alpha.height) - 0.03, half, 1 - half) : 0.5;
+	const follow = (value, next) =>
+		Math.abs(next - value) < 0.012 ? value : value + clamp((next - value) * 0.12, -0.022, 0.022);
+	crop.size = follow(crop.size, target);
+	crop.x = clamp(follow(crop.x, x), crop.size / 2, 1 - crop.size / 2);
+	crop.y = clamp(follow(crop.y, y), crop.size / 2, 1 - crop.size / 2);
+}
+
+function drawFrame(frame, result) {
+	const mask = result.confidenceMasks[0];
+	if (alpha.width !== mask.width || alpha.height !== mask.height) {
+		alpha.width = mask.width;
+		alpha.height = mask.height;
+	}
+	const values = mask.getAsFloat32Array();
+	const ctx = alpha.getContext('2d');
+	const matte = ctx.createImageData(alpha.width, alpha.height);
+	const bounds = { left: alpha.width, right: 0, top: alpha.height, bottom: 0, count: 0 };
+	for (let i = 0; i < values.length; i++) {
+		const confidence = values[i];
+		matte.data[4 * i + 3] = clamp((confidence - 0.47) * 850, 0, 255);
+		if (settings.autoFrame && confidence > 0.6) {
+			const x = i % alpha.width,
+				y = Math.floor(i / alpha.width);
+			bounds.left = Math.min(bounds.left, x);
+			bounds.right = Math.max(bounds.right, x);
+			bounds.top = Math.min(bounds.top, y);
+			bounds.bottom = Math.max(bounds.bottom, y);
+			bounds.count++;
+		}
+	}
+	ctx.putImageData(matte, 0, 0);
+	if (settings.autoFrame) framePeople(bounds);
+	const w = frame.width,
+		h = frame.height;
+	if (output.width !== w || output.height !== h) {
+		output.width = w;
+		output.height = h;
+	}
+	const draw = output.getContext('2d');
+	const sx = crop.x - crop.size / 2,
+		sy = crop.y - crop.size / 2;
+	function place(source, pad = 0) {
+		draw.drawImage(
+			source,
+			sx * source.width,
+			sy * source.height,
+			crop.size * source.width,
+			crop.size * source.height,
+			-pad,
+			-pad,
+			w + 2 * pad,
+			h + 2 * pad
+		);
+	}
+	draw.globalCompositeOperation = 'copy';
+	draw.filter = 'none';
+	if (settings.blur || settings.background) {
+		place(alpha);
+		draw.globalCompositeOperation = 'source-in';
+		place(frame);
+		draw.globalCompositeOperation = 'destination-over';
+		if (settings.background) {
+			const bg = settings.background;
+			const scale = Math.max(w / bg.width, h / bg.height);
+			draw.drawImage(
+				bg,
+				(w - bg.width * scale) / 2,
+				(h - bg.height * scale) / 2,
+				bg.width * scale,
+				bg.height * scale
+			);
+		} else {
 			if (!('filter' in draw)) throw new Error('Canvas filters unavailable');
-			draw.globalCompositeOperation = 'copy';
-			draw.filter = 'none';
-			draw.drawImage(alpha, 0, 0, w, h);
-			draw.globalCompositeOperation = 'source-in';
-			draw.drawImage(frame, 0, 0, w, h);
-			draw.globalCompositeOperation = 'destination-over';
-			draw.filter = 'blur(14px)';
-			draw.drawImage(frame, -28, -28, w + 56, h + 56);
-			const image = output.transferToImageBitmap();
-			self.postMessage(image, [image]);
-		});
+			const radius = settings.blurLevel === 'light' ? 8 : 20;
+			const filter = 'blur(' + radius + 'px)';
+			draw.filter = filter;
+			if (draw.filter !== filter) throw new Error('Unsupported filter');
+			place(frame, radius * 2);
+		}
+	} else if (settings.autoFrame) place(frame);
+	else throw new Error('Missing camera effect');
+	const image = output.transferToImageBitmap();
+	self.postMessage(image, [image]);
+}
+
+self.onmessage = ({ data }) => {
+	if (data?.type === 'configure') {
+		settings = data;
+		self.postMessage('ready');
+		return;
+	}
+	if (data?.type === 'level') {
+		settings.blurLevel = data.value;
+		return;
+	}
+	try {
+		segmenter.segmentForVideo(data, performance.now(), (result) => drawFrame(data, result));
 	} catch {
 		self.postMessage('error');
 	} finally {
-		frame.close();
+		data.close();
 	}
 };
-self.postMessage('ready');
+
+// Top-level WASM initialization is asynchronous. Request settings only once
+// the message handler is installed.
+self.postMessage('loaded');
