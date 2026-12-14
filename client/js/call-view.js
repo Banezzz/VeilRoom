@@ -199,11 +199,18 @@ export function createCallView(actions) {
 
 	function updateForm() {
 		const direct = mode.value === 'direct';
-		const available = direct || Boolean(current.available[mode.value]);
-		get('warning').hidden = !direct;
+		const available = current.supported && (direct || Boolean(current.available[mode.value]));
+		get('warning').hidden = !direct || !available;
 		get('code').hidden = direct || !available;
 
-		setText(get('info'), available ? t('call.' + mode.value + 'Info') : t('call.unavailable'));
+		setText(
+			get('info'),
+			!current.supported
+				? t('call.unsupported')
+				: available
+					? t('call.encryption') + ' ' + t('call.' + mode.value + 'Info')
+					: t('call.unavailable')
+		);
 		setText(join, current.mode ? t('call.join') : t('call.start'));
 		join.disabled =
 			!available ||

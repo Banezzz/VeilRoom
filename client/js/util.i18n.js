@@ -210,6 +210,8 @@ const LANGUAGES = {
 			'security.close': 'Close',
 
 			// Room calls
+			'call.encryption': 'Post-quantum key exchange · AES-256-GCM · No recording by NodeCrypt.',
+			'call.unsupported': 'Encrypted calls are unavailable here. Use HTTPS and an up-to-date Chrome, Edge, Firefox or Safari. Text chat remains available.',
 			'call.room': 'Room call',
 			'call.invited': 'Call in progress · {count} joined',
 			'call.waiting': 'Waiting for others',
@@ -454,6 +456,8 @@ const LANGUAGES = {
 			'security.close': '关闭',
 
 			// Room calls
+			'call.encryption': '后量子密钥协商 · AES-256-GCM · 本应用不录制。',
+			'call.unsupported': '当前环境不支持加密通话。请使用 HTTPS 和新版 Chrome、Edge、Firefox 或 Safari，文字聊天仍可使用。',
 			'call.room': '房间通话',
 			'call.invited': '通话进行中 · {count} 人已加入',
 			'call.waiting': '等待其他人加入',
