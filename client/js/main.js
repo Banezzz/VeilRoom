@@ -1,5 +1,6 @@
 // 导入 NodeCrypt 模块（加密功能模块）
 // Import the NodeCrypt module (used for encryption)
+import { bindVerification } from './release-dialog.js';
 import './NodeCrypt.js';
 
 // 导入全局错误处理（自动注册全局监听器）
@@ -157,6 +158,7 @@ window.addEventListener('DOMContentLoaded', () => {
 	// 初始化欢迎向导（首次访问时显示）
 	// Initialize welcome wizard (shown on first visit)
 	initWelcome();
+	bindVerification(document.getElementById('verify-build'));
 
 	// 移除预加载样式类，允许过渡效果
 	// Remove preload class to allow transitions

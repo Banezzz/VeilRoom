@@ -1,0 +1,95 @@
+// @vitest-environment node
+import { afterEach, expect, it, vi } from 'vitest';
+import { verifyRelease, digest } from '../../client/js/release-proof.js';
+const build = { repository: 'Banezzz/VeilRoom', commit: 'e'.repeat(40) };
+const origin = 'https://room.test';
+afterEach(() => vi.unstubAllGlobals());
+async function serve({ file, record, head = build.commit, proofChange, extra } = {}) {
+	const assets = new Map([
+		['assets/app.css', 'body{}'],
+		['assets/app.js', 'export {}'],
+		['index.html', '<html></html>'],
+	]);
+	const encode = (text) => new TextEncoder().encode(text);
+	const files = await Promise.all(
+		[...assets].map(async ([path, text]) => ({
+			path,
+			sha256: await digest(encode(text)),
+			bytes: text.length,
+		}))
+	);
+	if (extra) files.unshift(extra);
+	const manifest = JSON.stringify({ schema: 1, ...build, files });
+	const status = {
+		context: 'VeilRoom / browser SHA-256',
+		state: 'success',
+		creator: { type: 'Bot', login: 'github-actions[bot]' },
+		target_url: 'https://github.com/' + build.repository + '/actions/runs/123',
+		description: 'sha256:' + (await digest(encode(manifest))),
+		...record,
+	};
+	const fetcher = vi.fn(async (url) => {
+		if (url.endsWith('/statuses?per_page=100')) return Response.json([status]);
+		if (url.endsWith('/commits/main')) return Response.json({ sha: head });
+		if (url.endsWith('/build-proof.json')) return new Response(manifest + (proofChange ? ' ' : ''));
+		const path = url.slice(origin.length + 1) || 'index.html';
+		return new Response(file === path ? 'export []' : assets.get(path));
+	});
+	vi.stubGlobal('fetch', fetcher);
+	return fetcher;
+}
+it('distinguishes a verified older deployment from main and omits credentials and referrers', async () => {
+	const fetcher = await serve({ head: 'd'.repeat(40) });
+	expect(await verifyRelease(build, origin)).toMatchObject({
+		state: 'match',
+		latest: false,
+		total: 3,
+	});
+	for (const [url, opts] of fetcher.mock.calls) {
+		expect(opts).toMatchObject({
+			credentials: 'omit',
+			referrerPolicy: 'no-referrer',
+			redirect: 'error',
+			cache: 'no-store',
+		});
+		expect([origin, 'https://api.github.com']).toContain(new URL(url).origin);
+	}
+});
+it('rejects changed files even at the right size and a tampered manifest', async () => {
+	await serve({ file: 'assets/app.js' });
+	expect(await verifyRelease(build, origin)).toMatchObject({
+		state: 'mismatch',
+		file: 'assets/app.js',
+	});
+	await serve({ proofChange: true });
+	expect(await verifyRelease(build, origin)).toMatchObject({
+		state: 'mismatch',
+		file: 'build-proof.json',
+	});
+});
+it('rejects a substituted page and refuses to fetch unsafe paths', async () => {
+	await serve();
+	expect(await verifyRelease(build, origin, undefined, undefined, () => false)).toMatchObject({
+		state: 'mismatch',
+		file: 'index.html',
+	});
+	const fetcher = await serve({ extra: { path: '../room', bytes: 1, sha256: 'a'.repeat(64) } });
+	expect(await verifyRelease(build, origin)).toMatchObject({ state: 'invalid' });
+	expect(fetcher).toHaveBeenCalledTimes(2);
+});
+it.each([
+	{ creator: { login: 'someone', type: 'User' } },
+	{ state: 'pending' },
+	{ target_url: 'https://example.com/actions/runs/123' },
+])('refuses an untrusted or missing CI record', async (record) => {
+	const fetcher = await serve({ record });
+	expect(await verifyRelease(build, origin)).toMatchObject({ state: 'unpublished' });
+	expect(fetcher).toHaveBeenCalledTimes(1);
+});
+it('never contacts GitHub for unknown builds or reports success when offline', async () => {
+	const fetcher = vi.fn(async () => new Response(null, { status: 403 }));
+	vi.stubGlobal('fetch', fetcher);
+	expect(await verifyRelease({}, origin)).toMatchObject({ state: 'unknown' });
+	expect(fetcher).not.toHaveBeenCalled();
+	expect(await verifyRelease(build, origin)).toMatchObject({ state: 'offline' });
+});

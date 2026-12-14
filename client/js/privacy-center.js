@@ -1,3 +1,4 @@
+import { bindVerification } from './release-dialog.js';
 import { getCurrentLanguage } from './util.i18n.js';
 import { emergencyExit } from './chat-expiry.js';
 import '../css/private-dialog.css';
@@ -108,6 +109,7 @@ export function showPrivacy() {
 	const view = dialog;
 	view.className = 'private-dialog privacy-center';
 	view.innerHTML = `<header><h2>${t('隐私与安全', 'Privacy & security')}</h2><button type="button" class="dismiss" aria-label="${t('关闭', 'Close')}">×</button></header>
+		<button type="button" class="verify-release"></button>
 		<dl></dl><p class="last-change" role="status"></p>
 		<p>${t('可在成员列表核对身份验证码。通话状态不包含入会前设备测试。本应用无法阻止对方自行录制。', 'Compare verification codes in People. Call indicators exclude preflight checks. Participants may still record independently.')}</p>
 		<details><summary>${t('自定义快捷键', 'Keyboard shortcuts')}</summary><form><div class="key-grid"></div>
@@ -115,6 +117,7 @@ export function showPrivacy() {
 		<button type="button" id="panic-exit">${t('紧急退出所有房间', 'Emergency exit all rooms')} · Alt + Shift + X</button>
 		<p>${t('立即停止采集、断开连接并清空本页消息与草稿。', 'Immediately stop capture, disconnect and discard messages and drafts on this page.')}</p>`;
 	document.body.append(view);
+	bindVerification(view.querySelector('.verify-release'));
 	const form = view.querySelector('form');
 	const names = [
 		t('麦克风', 'Mute'),
