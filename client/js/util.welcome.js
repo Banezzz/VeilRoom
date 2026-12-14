@@ -1,3 +1,4 @@
+import logoUrl from '../assets/favicon.svg?no-inline';
 // Welcome wizard utility for first-time visitors
 // 首次访问欢迎向导工具
 
@@ -40,10 +41,10 @@ function createWelcomeModal() {
 		<div class="welcome-modal-bg"></div>
 		<div class="welcome-modal-card">
 			<div class="welcome-logo">
-				<img src="assets/favicon.svg" alt="NodeCrypt" />
+				<img src="${logoUrl}" alt="VeilRoom" />
 			</div>
-			<h2 id="welcome-title">${t('welcome.title', 'Welcome to NodeCrypt')}</h2>
-			<p class="welcome-subtitle">${t('welcome.subtitle', 'Zero-Knowledge Encrypted Chat')}</p>
+			<h2 id="welcome-title">${t('welcome.title', 'Welcome to VeilRoom')}</h2>
+			<p class="welcome-subtitle">${t('welcome.subtitle', 'End-to-end encrypted chat and meetings')}</p>
 
 			<!-- Language Selection -->
 			<div class="welcome-section">
@@ -88,8 +89,8 @@ function updateModalText(modal) {
 	const systemBtn = modal.querySelector('[data-color="system"]');
 	const continueBtn = modal.querySelector('#welcome-continue');
 
-	if (title) title.textContent = t('welcome.title', 'Welcome to NodeCrypt');
-	if (subtitle) subtitle.textContent = t('welcome.subtitle', 'Zero-Knowledge Encrypted Chat');
+	if (title) title.textContent = t('welcome.title', 'Welcome to VeilRoom');
+	if (subtitle) subtitle.textContent = t('welcome.subtitle', 'End-to-end encrypted chat and meetings');
 	if (langLabel) langLabel.textContent = t('welcome.language', 'Language');
 	if (appearanceLabel) appearanceLabel.textContent = t('welcome.appearance', 'Appearance');
 	if (lightBtn) lightBtn.innerHTML = `☀️ ${t('welcome.light', 'Light')}`;

@@ -29,14 +29,14 @@ First-time and returning users can configure language/appearance preferences, jo
 - Click the shield button (`.member-verify-btn`) on any peer row in `#member-list` to inspect that peer's 8-group PQ Safety Number in `.safety-number-modal` (`X25519 + ML-KEM-768 · AES-256-GCM`) without switching into private chat mode.
 - Hover a chat bubble and click `.bubble-copy-btn`, or double-click the bubble body, to copy its text.
 
-## Driving it with verify-nodecrypt
+## Driving it with verify-veilroom
 
 Preconditions:
 
-- Client is built (`npm run build`) and NodeCrypt passes `verify-e2e.mjs --doctor-only` on an isolated local URL or target `--url`.
+- Client is built (`npm run build`) and VeilRoom passes `verify-e2e.mjs --doctor-only` on an isolated local URL or target `--url`.
 - Two independent browser contexts (**Alice** and **Bob**) have empty `localStorage`.
 
-- **Automated baseline run.** Run `node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs --evidence-dir /tmp/verify-nodecrypt-proof`. Confirm `checks.joinAndTextMessage.passed === true` and `checks.pqSafetyNumberParity.passed === true` in `report.json` with zero CSP/runtime errors.
+- **Automated baseline run.** Run `node .agents/skills/verify-veilroom/scripts/verify-e2e.mjs --evidence-dir /tmp/verify-veilroom-proof`. Confirm `checks.joinAndTextMessage.passed === true` and `checks.pqSafetyNumberParity.passed === true` in `report.json` with zero CSP/runtime errors.
 - **Complete welcome wizard.** Navigate both tabs to `<url>`. Confirm `#welcome-modal` appears, select `[data-lang="en"]`, click `#welcome-continue`, and wait until `#welcome-modal` is removed from the DOM (after its 300 ms close transition).
 - **Toggle password visibility & generate a random room.** On `#login-form`, click `#togglePasswordBtn` (`.password-toggle-btn`) and confirm `#password` toggles `type="password"` <-> `type="text"` while updating `aria-pressed` (`"true"` / `"false"`). Click `#randomNodeBtn` (`Generate Random Room`) and confirm `#roomName` matches `/^room-/`, `#password` has 16 characters, and `#password` automatically switches to `type="text"` with `#togglePasswordBtn` visible (`aria-pressed="true"`).
 - **Join the same room & verify PQ Safety Number.** In Alice and Bob tabs, fill `#userName` (`AliceE2E` / `BobE2E`), `#roomName` (up to 32 chars, allows alphanumeric plus `-`, `_`, `.`, `'`), and matching `#password` (up to 64 chars, symbols allowed; or use `#randomNodeBtn` to generate a `room-xxxxxx` room + auto-revealed 16-char password), then click `#login-form .login-btn`. Confirm `#chat-container` becomes visible, system bubble `connection secured` renders, `.connection-status-badge` shows `Connected`, `#member-list .member-name` displays the peer's username in both tabs, and both peers' `data-safety-number` values match `/^[0-9A-F]{4}( [0-9A-F]{4}){7}$/` identically (`aliceSeesBob === bobSeesAlice`). Clicking `.member-verify-btn` opens `.safety-number-modal` with the 2x4 monospace fingerprint grid and `X25519 + ML-KEM-768 · AES-256-GCM` badge while leaving private chat off.

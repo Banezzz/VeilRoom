@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 /**
- * Real end-to-end verification harness for NodeCrypt.
+ * Real end-to-end verification harness for VeilRoom.
  *
  * Workflow: Launch (optional local wrangler dev) -> Doctor -> Drive (2 Chrome tabs:
  * Alice & Bob via CDP) -> Evidence (JSON report + PNG screenshots) -> PID Cleanup.
  *
  * Usage:
- *   node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs [options]
+ *   node .agents/skills/verify-veilroom/scripts/verify-e2e.mjs [options]
  *
  * Options:
  *   --voice                 Verify ten local audio-only participants
- *   --url <url>             Target existing local or live NodeCrypt URL (skips wrangler dev launch)
+ *   --url <url>             Target existing local or live VeilRoom URL (skips wrangler dev launch)
  *   --port <port>           Local wrangler dev port (default: random free port on 127.0.0.1)
  *   --pid <pid>             Optional expected server PID for --doctor-only ownership check
  *   --doctor-only           Run read-only Doctor health/CSP/PID check and exit
@@ -89,15 +89,15 @@ function parseArgs(argv) {
 }
 
 function printUsage() {
-	console.log(`NodeCrypt real-surface E2E verification harness
+	console.log(`VeilRoom real-surface E2E verification harness
 
 Usage:
-  node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs [options]
+  node .agents/skills/verify-veilroom/scripts/verify-e2e.mjs [options]
 
 Options:
   --voice                 Check 10 local participants in an audio-only call
   --calls                 Check local 3-way WebRTC with synthetic capture devices
-  --url <url>             Verify an existing local or deployed NodeCrypt URL
+  --url <url>             Verify an existing local or deployed VeilRoom URL
   --port <port>           Local wrangler dev port (default: ephemeral free port)
   --pid <pid>             Verify that <port> is owned by <pid> (or its descendants)
   --doctor-only           Run read-only Doctor check (HTTP 200, /api/health, CSP, PID) and exit
@@ -351,9 +351,9 @@ async function runDoctor(baseUrl, expectedPid = null) {
 		result.errors.push(`GET ${baseUrl}/ returned HTTP ${rootRes.status} (expected 200)`);
 	}
 
-	result.titleMatched = /<title>\s*NodeCrypt\s*<\/title>/i.test(html) && html.includes('login-container');
+	result.titleMatched = /<title>\s*VeilRoom\s*<\/title>/i.test(html) && html.includes('login-container');
 	if (!result.titleMatched) {
-		result.errors.push(`GET ${baseUrl}/ HTML does not appear to be NodeCrypt (missing title or login-container)`);
+		result.errors.push(`GET ${baseUrl}/ HTML does not appear to be VeilRoom (missing title or login-container)`);
 	}
 
 	const csp = rootRes.headers.get('content-security-policy') || '';
@@ -1022,7 +1022,7 @@ async function main() {
 		process.exit(doctor.ok ? 0 : 1);
 	}
 
-	const tempBase = fs.mkdtempSync(path.join(os.tmpdir(), 'nodecrypt-verify-'));
+	const tempBase = fs.mkdtempSync(path.join(os.tmpdir(), 'veilroom-verify-'));
 	const chromeProfileDir = path.join(tempBase, 'chrome-profile');
 	const uploadDir = path.join(tempBase, 'uploads');
 	const bobDownloadDir = path.join(tempBase, 'bob-downloads');
@@ -1425,7 +1425,7 @@ async function main() {
 	if (report.status !== 'passed') {
 		process.exit(1);
 	}
-	console.log(`\nNodeCrypt E2E verification PASSED in ${(report.durationMs / 1000).toFixed(2)}s.`);
+	console.log(`\nVeilRoom E2E verification PASSED in ${(report.durationMs / 1000).toFixed(2)}s.`);
 }
 
 function isDirectExecution() {

@@ -18,7 +18,7 @@
     "format": "prettier --write \"client/**/*.{js,css,html}\" \"worker/**/*.js\" \"*.json\"",
     "format:check": "prettier --check \"client/**/*.{js,css,html}\" \"worker/**/*.js\" \"*.json\"",
     "verify:contract": "node scripts/check-worker-contract.mjs",
-    "verify:e2e": "node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs"
+    "verify:e2e": "node .agents/skills/verify-veilroom/scripts/verify-e2e.mjs"
   },
   "repository": {
     "type": "git",
@@ -27,6 +27,9 @@
   "keywords": [],
   "author": "banezzz",
   "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/Banezzz/VeilRoom/issues"
+  },
   "homepage": "https://github.com/Banezzz/VeilRoom#readme",
   "devDependencies": {
     "@vitest/coverage-v8": "^5.1.2",

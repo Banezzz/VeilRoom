@@ -1,11 +1,11 @@
 ---
-name: verify-nodecrypt
-description: Verify NodeCrypt (v2.1.0 Full-Stack PQ + hibernatable per-room sharded DOs) against a real Cloudflare Worker (local wrangler dev or deployed URL) and real headless Google Chrome via CDP, checking encrypted room join, messaging, optional host-led ten-person audio and three-party video meetings, multi-volume file transfer SHA-256 integrity, CSP/security headers (with optional --ignore-cf-jsd audit filtering for live Cloudflare deployments), and clean PID-based teardown. Use after modifying client/js/, client/, shared/, worker/, or wrangler.toml.
+name: verify-veilroom
+description: Verify VeilRoom (v2.1.0 Full-Stack PQ + hibernatable per-room sharded DOs) against a real Cloudflare Worker (local wrangler dev or deployed URL) and real headless Google Chrome via CDP, checking encrypted room join, messaging, optional host-led ten-person audio and three-party video meetings, multi-volume file transfer SHA-256 integrity, CSP/security headers (with optional --ignore-cf-jsd audit filtering for live Cloudflare deployments), and clean PID-based teardown. Use after modifying client/js/, client/, shared/, worker/, or wrangler.toml.
 ---
 
-# Verify NodeCrypt (Real-Surface Verification Harness)
+# Verify VeilRoom (Real-Surface Verification Harness)
 
-This project-local verification skill drives the built NodeCrypt web client and Cloudflare Worker (`worker/index.js` + `ChatRoom` Durable Object) through real headless Google Chrome. The default suite isolates **Alice** and **Bob** in separate browser contexts. Optional local checks add participants and use synthetic capture devices.
+This project-local verification skill drives the built VeilRoom web client and Cloudflare Worker (`worker/index.js` + `ChatRoom` Durable Object) through real headless Google Chrome. The default suite isolates **Alice** and **Bob** in separate browser contexts. Optional local checks add participants and use synthetic capture devices.
 
 Before starting browser verification, ensure static Worker/Client invariants pass:
 
@@ -17,7 +17,7 @@ npm test
 
 ## Launch
 
-NodeCrypt serves the built Vite bundle from `./dist` via Cloudflare Workers `ASSETS` (`run_worker_first = true`) and relays Full-Stack PQ (`ML-DSA-65 + X25519 + ML-KEM-768 + AES-256-GCM` relay signaling over `shared/relay-crypto.js`) WebSocket traffic through per-room sharded (`?r=<32-hex>`) hibernatable `ChatRoom` Durable Objects (`wrangler.toml`).
+VeilRoom serves the built Vite bundle from `./dist` via Cloudflare Workers `ASSETS` (`run_worker_first = true`) and relays Full-Stack PQ (`ML-DSA-65 + X25519 + ML-KEM-768 + AES-256-GCM` relay signaling over `shared/relay-crypto.js`) WebSocket traffic through per-room sharded (`?r=<32-hex>`) hibernatable `ChatRoom` Durable Objects (`wrangler.toml`).
 
 1. Ensure Node 22 is first on `PATH` and build the production client bundle (`dist/index.html` must exist before launching):
 
@@ -32,22 +32,26 @@ npm run build
 
 ```bash
 export PATH="/opt/homebrew/opt/node@22/bin:$PATH"
-npm run verify:e2e -- --evidence-dir /tmp/verify-nodecrypt-proof
+npm run verify:e2e -- --evidence-dir /tmp/verify-veilroom-proof
 ```
 
 - **Manual isolated `wrangler dev` launch (for interactive or multi-journey runs):** Pick an unused loopback port (e.g. `18787`), isolate Durable Object storage with `--persist-to`, and record the exact server PID:
 
 ```bash
 export PATH="/opt/homebrew/opt/node@22/bin:$PATH"
-WRANGLER_STATE=$(mktemp -d /tmp/nodecrypt-wrangler-state.XXXXXX)
-WRANGLER_LOG=/tmp/nodecrypt-wrangler-18787.log
+WRANGLER_STATE=$(mktemp -d /tmp/veilroom-wrangler-state.XXXXXX)
+WRANGLER_LOG=/tmp/veilroom-wrangler-18787.log
 dev=(npx wrangler dev --ip 127.0.0.1 --port 18787)
 dev+=(--inspector-port 19229 --persist-to "$WRANGLER_STATE")
 "${dev[@]}" >"$WRANGLER_LOG" 2>&1 &
 WRANGLER_PID=$!
 ```
 
-**Readiness signal (not just process spawn):** Do not drive the UI until `GET http://127.0.0.1:18787/api/health` returns HTTP `200` with `{"ok":true}` AND `GET http://127.0.0.1:18787/` returns HTTP `200` with `<title>NodeCrypt</title>` and the Worker's `Content-Security-Policy` header.
+**Readiness signal (not just process spawn):** Do not drive the UI until `GET http://127.0.0.1:18787/api/health` returns HTTP `200` with `{"ok":true}` AND `GET http://127.0.0.1:18787/` returns HTTP `200` with `<title>VeilRoom</title>` and the Worker's `Content-Security-Policy` header.
+
+## Product identity
+
+On a clean profile, switch languages on the welcome screen and check the logo loads. Verify the title, help, footer, picture-in-picture window, manifest and operator page show VeilRoom. The footer links to `Banezzz/VeilRoom` and credits only `banezzz`. Check the manifest keeps the root ID and both icons load as PNGs. With an existing profile, verify preferences survive and the welcome dialog stays dismissed. Preserve the original `LICENSE` text in the built `LICENSE.txt`.
 
 ## Encrypted room calls
 
@@ -92,14 +96,14 @@ Exit code `0` and `"ok": true` confirm the target is safe to drive. Any failure 
 
 ## Drive
 
-Drive NodeCrypt through real headless Google Chrome (`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`, override via `--chrome <path>` or `CHROME_BIN`) over Chrome DevTools Protocol (CDP) using two independent `BrowserContext`s (**Alice** and **Bob**) with isolated `localStorage`, cookies, and download directories.
+Drive VeilRoom through real headless Google Chrome (`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`, override via `--chrome <path>` or `CHROME_BIN`) over Chrome DevTools Protocol (CDP) using two independent `BrowserContext`s (**Alice** and **Bob**) with isolated `localStorage`, cookies, and download directories.
 
 Run the core automated E2E suite against an already-running local or live URL:
 
 ```bash
 export PATH="/opt/homebrew/opt/node@22/bin:$PATH"
 check=(npm run verify:e2e -- --url http://127.0.0.1:18787)
-"${check[@]}" --evidence-dir /tmp/verify-nodecrypt-proof
+"${check[@]}" --evidence-dir /tmp/verify-veilroom-proof
 ```
 
 Or run against a live Cloudflare deployment where Bot Fight Mode / JS Detections injects an inline script into the root HTML document:
@@ -120,7 +124,7 @@ Or run the self-contained local launch + full E2E suite via npm script:
 
 ```bash
 export PATH="/opt/homebrew/opt/node@22/bin:$PATH"
-npm run verify:e2e -- --evidence-dir /tmp/verify-nodecrypt-proof
+npm run verify:e2e -- --evidence-dir /tmp/verify-veilroom-proof
 ```
 
 What the core harness drives through real user UI controls:
@@ -170,13 +174,13 @@ rm -rf "$WRANGLER_STATE" "$WRANGLER_LOG"
 
 # Verify port is released and evidence dir is intact
 lsof -nP -iTCP:18787 -sTCP:LISTEN || echo "Port 18787 clean"
-ls -la /tmp/verify-nodecrypt-proof
+ls -la /tmp/verify-veilroom-proof
 ```
 
 ## Helpers
 
 | Helper | Purpose | Example |
 | --- | --- | --- |
-| `.agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs` | Full Launch -> Doctor -> Drive -> Evidence -> Cleanup CDP harness (supports `--doctor-only`, `--url`, `--ignore-cf-jsd`, and local call checks `--calls` and `--voice`) | `npm run verify:e2e -- --evidence-dir /tmp/verify-nodecrypt-proof` |
+| `.agents/skills/verify-veilroom/scripts/verify-e2e.mjs` | Full Launch -> Doctor -> Drive -> Evidence -> Cleanup CDP harness (supports `--doctor-only`, `--url`, `--ignore-cf-jsd`, and local call checks `--calls` and `--voice`) | `npm run verify:e2e -- --evidence-dir /tmp/verify-veilroom-proof` |
 | `scripts/check-worker-contract.mjs` (`npm run verify:contract`) | Static contract gates enforcing Workerd exports (Gate A), CSP `worker-src blob:` vs `fflate` (Gate B), chunk size vs WS frame cap (Gate C), Full-Stack PQ & banned crypto (`elliptic`, `js-chacha20`, `aes-js`, `js-sha256`) (Gate D), and DO WebSocket Hibernation + `?r=<32-hex>` sharding (Gate E) | `npm run verify:contract` |
 | `npm test` (`vitest run`) | Unit tests for Worker DO/hibernation/sharding/origin/CSP, PQ crypto, client multi-peer frame batching, room bounds, and utilities | `npm test` |
