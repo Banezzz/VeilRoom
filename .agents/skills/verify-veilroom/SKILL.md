@@ -51,7 +51,7 @@ WRANGLER_PID=$!
 
 ## Product identity
 
-On a clean profile, switch languages on the welcome screen and check the logo loads. Verify the title, help, footer, picture-in-picture window, manifest and operator page show VeilRoom. The footer links to `Banezzz/VeilRoom` and credits only `banezzz`. Check the manifest keeps the root ID and both icons load as PNGs. With an existing profile, verify preferences survive and the welcome dialog stays dismissed. Preserve the original `LICENSE` text in the built `LICENSE.txt`.
+On a clean profile, switch languages on the welcome screen and check the logo loads. Verify the title, help, footer, picture-in-picture window, manifest and operator page show VeilRoom. The footer links to `Banezzz/VeilRoom` and credits only `Banezzz`. Check the manifest keeps the root ID and both icons load as PNGs. With an existing profile, verify preferences survive and the welcome dialog stays dismissed. Preserve the original `LICENSE` text in the built `LICENSE.txt`.
 
 ## Verify build
 

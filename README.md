@@ -1,6 +1,6 @@
 # VeilRoom
 
-[English](README_EN.md) · [打开 VeilRoom](https://privacy.curvlabs.xyz/) · [作者 banezzz](https://github.com/Banezzz)
+[English](README_EN.md) · [打开 VeilRoom](https://privacy.curvlabs.xyz/) · [作者 Banezzz](https://github.com/Banezzz)
 
 VeilRoom 是可自托管的端到端加密聊天室和会议应用。打开浏览器就能用昵称加入房间，收发消息、图片和文件，或发起语音、视频和屏幕共享。无需注册，服务器不保存聊天记录，新成员只能看到加入后的内容。聊天和会议共用混合后量子密钥协商（X25519 + ML-KEM-768），浏览器用 AES-256-GCM 加密消息和音视频帧。
 
@@ -320,4 +320,4 @@ npm test
 
 ## 项目与许可
 
-VeilRoom 由 [banezzz](https://github.com/Banezzz) 维护，源码见 [Banezzz/VeilRoom](https://github.com/Banezzz/VeilRoom)。本项目采用 [ISC 许可证](LICENSE)。分发时请保留原版权和许可声明。随附模型与音视频组件见[第三方声明](client/public/effects/NOTICE.txt)。
+VeilRoom 由 [Banezzz](https://github.com/Banezzz) 维护，源码见 [Banezzz/VeilRoom](https://github.com/Banezzz/VeilRoom)。本项目采用 [ISC 许可证](LICENSE)。分发时请保留原版权和许可声明。随附模型与音视频组件见[第三方声明](client/public/effects/NOTICE.txt)。

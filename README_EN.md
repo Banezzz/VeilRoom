@@ -1,6 +1,6 @@
 # VeilRoom
 
-[简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author banezzz](https://github.com/Banezzz)
+[简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author Banezzz](https://github.com/Banezzz)
 
 VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a room with a nickname, exchange messages, images and files, or start a voice call, video meeting or screen share. No account is required. The server keeps no chat history, so newcomers see only new messages. Chat and meetings share a hybrid post-quantum key exchange (X25519 + ML-KEM-768). Browsers encrypt messages and media frames with AES-256-GCM.
 
@@ -322,4 +322,4 @@ For optional local media checks after building, run `node tests/unit/local-effec
 
 ## Project and license
 
-[banezzz](https://github.com/Banezzz) maintains VeilRoom at [Banezzz/VeilRoom](https://github.com/Banezzz/VeilRoom). The [ISC license](LICENSE) applies. Preserve the original copyright and permission notices when redistributing the software. See the [third-party notices](client/public/effects/NOTICE.txt) for bundled models and media components.
+[Banezzz](https://github.com/Banezzz) maintains VeilRoom at [Banezzz/VeilRoom](https://github.com/Banezzz/VeilRoom). The [ISC license](LICENSE) applies. Preserve the original copyright and permission notices when redistributing the software. See the [third-party notices](client/public/effects/NOTICE.txt) for bundled models and media components.
