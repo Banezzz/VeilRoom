@@ -42,7 +42,7 @@ const CONTENT_SECURITY_POLICY = [
 	"font-src 'self' data: https://fonts.gstatic.com",
 	"img-src 'self' data: blob:",
 	"media-src 'self' data: blob:",
-	"connect-src 'self' wss: ws: https://cdn.jsdelivr.net https://cloudflareinsights.com"
+	"connect-src 'self' wss: ws: https://cdn.jsdelivr.net https://cloudflareinsights.com https://api.github.com/repos/"
 ].join('; ');
 
 const SECURITY_HEADERS = {
@@ -190,6 +190,10 @@ export default {
 		// Serve static assets (supports hashed filenames and SPA fallback)
 		const assetResponse = await env.ASSETS.fetch(request);
 		const result = withSecurityHeaders(assetResponse);
+		// Keep the published entry byte-identical to CI, including across edge optimizers.
+		if (result.headers.get('Content-Type')?.includes('text/html') || url.pathname === '/build-proof.json') {
+			result.headers.set('Cache-Control', 'no-store, no-transform');
+		}
 		if (['/effects/blur-engine.js', '/effects/noise-engine.js'].includes(url.pathname)) {
 			// WebAssembly is only enabled in the local segmentation worker.
 			result.headers.set('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'");

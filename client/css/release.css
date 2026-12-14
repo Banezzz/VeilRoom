@@ -1,0 +1,56 @@
+.powered-by #verify-build {
+	color: var(--accent-500);
+	font: inherit;
+	padding: 6px 9px;
+	cursor: pointer;
+	border-radius: 6px;
+	background: transparent;
+	border: 1px solid currentColor;
+	margin: 4px 6px;
+}
+.build-dialog {
+	width: min(94vw, 500px);
+	overflow-y: auto;
+}
+.build-dialog .build-identity,
+.build-dialog .build-result {
+	background: var(--bg-primary);
+	border: 1px solid var(--border-primary);
+	border-radius: 12px;
+	padding: 12px;
+	overflow-wrap: anywhere;
+}
+.build-dialog code {
+	display: block;
+	font: 12px/1.6 var(--font-mono);
+	margin-top: 4px;
+	user-select: all;
+	color: var(--text-secondary);
+}
+.build-dialog button.primary {
+	width: 100%;
+	margin: 4px 0 12px;
+}
+.build-dialog .build-links {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 16px;
+	margin: 14px 0;
+}
+.build-dialog a {
+	color: var(--accent-500);
+	text-underline-offset: 3px;
+}
+.build-dialog summary {
+	cursor: pointer;
+}
+.build-dialog [data-state='match'] {
+	border-color: #15946b;
+}
+.build-dialog [data-state='mismatch'] {
+	border-color: #d44233;
+}
+.privacy-center .verify-release {
+	width: 100%;
+	margin: 0 0 8px;
+}
