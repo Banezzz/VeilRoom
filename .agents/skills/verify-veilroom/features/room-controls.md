@@ -33,11 +33,11 @@ Room controls let a user join additional rooms in the same session, switch betwe
 - Click the gear icon `#settings-btn` in `#sidebar` to open `#settings-sidebar`; close it via `#settings-back-btn` or clicking outside the panel.
 - Resize the browser window to `<= 768px` width and tap `#mobile-menu-btn` or `#mobile-info-btn` to open left/right drawers, then tap the mask to close.
 
-## Driving it with verify-nodecrypt
+## Driving it with verify-veilroom
 
 Preconditions:
 
-- NodeCrypt passes `verify-e2e.mjs --doctor-only` and Alice has joined an initial room (`RoomA`).
+- VeilRoom passes `verify-e2e.mjs --doctor-only` and Alice has joined an initial room (`RoomA`).
 
 - **Join a second room via modal.** Click `.join-room` in `#sidebar`, confirm `#login-form-modal` appears with `#togglePasswordBtn-modal` and `#randomNodeBtn-modal`, fill `#userName-modal`, `#roomName-modal` (`RoomB`), and `#password-modal`, and click `.login-modal .login-btn`. Confirm `#room-list` shows two `.room` items (`#RoomA` and `#RoomB`) and `#main-header .group-title` switches to `#RoomB`.
 - **Trigger duplicate-room guard.** Click `.join-room`, enter `RoomA` (case-insensitive) in `#roomName-modal`, and submit. Confirm submission is rejected with `Room already exists` and `#room-list` still has two rooms. Close `.login-modal-close`.

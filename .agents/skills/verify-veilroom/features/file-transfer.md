@@ -21,7 +21,7 @@ Encrypted file transfer lets a user compress, split into 96 KB volumes, encrypt,
 - Inside `.file-upload-modal`, click `.file-browse-btn` (backed by `<input type="file" id="file-upload-input" multiple>`) or drop files onto `#file-drop-zone`, then click `.file-upload-send-btn`.
 - On the receiver side, wait for the transfer progress bar (`.file-progress-container`) to fade out and click the orange download icon button (`.file-download-btn`) inside the `.file-message` card.
 
-## Driving it with verify-nodecrypt
+## Driving it with verify-veilroom
 
 Preconditions:
 
@@ -29,7 +29,7 @@ Preconditions:
 - Alice and Bob are both secured in the same room and visible in each other's `#member-list`.
 - Bob's Chrome `BrowserContext` has `Browser.setDownloadBehavior` set to `allow` pointing to a disposable download directory.
 
-- **Run automated small + multi-volume proof.** Execute `node .agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs --evidence-dir /tmp/verify-nodecrypt-proof`. Confirm both `checks.smallFileTransfer.matched === true` (2048 B, 1 volume) and `checks.multiVolumeFileTransfer.matched === true` (358,400 B incompressible, 4 volumes).
+- **Run automated small + multi-volume proof.** Execute `node .agents/skills/verify-veilroom/scripts/verify-e2e.mjs --evidence-dir /tmp/verify-veilroom-proof`. Confirm both `checks.smallFileTransfer.matched === true` (2048 B, 1 volume) and `checks.multiVolumeFileTransfer.matched === true` (358,400 B incompressible, 4 volumes).
 - **Open upload modal and queue file.** Click `.chat-attach-btn` in Alice's tab and wait for `#file-upload-input`. Attach a real local file using CDP `DOM.setFileInputFiles` on `#file-upload-input`. Confirm `.file-item-name` displays the filename and `.file-upload-send-btn` transitions from disabled to enabled.
 - **Cancel check (optional manual/extended check).** Queue a file and press `Escape` or click `.file-upload-cancel-btn`; confirm `.file-upload-modal` unmounts and no `.file-message` bubble is added to `#chat-area`.
 - **Send and relay.** Click `.file-upload-send-btn`. Confirm Alice's `#chat-area` renders `.file-message` with matching `.file-name` (and NO visible download button for the sender) while Bob's `#chat-area` receives the `.file-message` card and unlocks `.file-download-btn` (`display !== 'none'` and `!disabled`).

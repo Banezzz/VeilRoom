@@ -1,4 +1,4 @@
-// Post-Quantum Hybrid E2EE v2 cryptographic core for NodeCrypt
+// Post-Quantum Hybrid E2EE v2 cryptographic core for VeilRoom
 // X25519 (RFC 7748) + ML-KEM-768 (FIPS 203) + PBKDF2-SHA256 + HKDF-SHA256 + AES-256-GCM (NIST SP 800-38D)
 
 import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';

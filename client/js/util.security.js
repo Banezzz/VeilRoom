@@ -1,5 +1,5 @@
 /**
- * NodeCrypt Security Utilities
+ * VeilRoom Security Utilities
  * 安全工具模块 - 截图保护与隐私增强
  *
  * Note: True screenshot prevention is technically impossible on web platforms.

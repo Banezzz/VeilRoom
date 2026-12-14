@@ -4,7 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-NodeCrypt (`v2.1.0`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
+VeilRoom (`v2.1.0`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
+
+## Project identity and compatibility
+
+[VeilRoom](https://github.com/Banezzz/VeilRoom) is a standalone repository. Use `banezzz` for product attribution. Preserve Git history, the original ISC notice and third-party notices. The production origin is https://privacy.curvlabs.xyz/.
+
+The existing Worker name (`nodecrypt`), Durable Object bindings and identifiers, browser preference and trust keys, and `NodeCrypt` protocol domains are compatibility values. Do not rebrand those strings. Changing them can split room state, invalidate tickets or break key derivation. Keep the manifest ID and scope at `/`.
 
 ## Common Commands
 
@@ -64,7 +70,7 @@ SERVER (two deployment options)
 
 ### Security Model (Full-Stack Post-Quantum v2.1.0)
 
-NodeCrypt strictly separates peer-to-peer content encryption from relay signaling, using audited `@noble/*` pure-JS cryptography on both layers:
+VeilRoom strictly separates peer-to-peer content encryption from relay signaling, using audited `@noble/*` pure-JS cryptography on both layers:
 
 1. **Peer-to-Peer E2EE (Post-Quantum Hybrid v2 — `client/js/crypto.pq.js`)**:
    - **Hybrid Key Exchange**: `X25519 + ML-KEM-768 (FIPS 203)` ephemeral key agreement protects against both classical and harvest-now-decrypt-later quantum adversaries.
@@ -138,7 +144,7 @@ In a default, direct-only checkout with Node 22 and current Chrome, build once a
 npm test
 npm run verify:contract
 npm run build
-npm run verify:e2e -- --evidence-dir /tmp/verify-nodecrypt-proof
+npm run verify:e2e -- --evidence-dir /tmp/verify-veilroom-proof
 ```
 
 ```bash
@@ -147,7 +153,7 @@ npm run verify:e2e -- --voice --calls
 
 GitHub Actions CI (`.github/workflows/ci.yml`, Node 22 via `.nvmrc`) runs on `pull_request` and `push` to `main`: `npm ci`, `npm run verify:contract`, `npm run lint`, `npx eslint shared tests/unit/crypto.pq.test.js tests/unit/fileTransfer.test.js tests/unit/room.test.js tests/unit/worker.test.js`, `npm test`, `npm run build`, and `cd server && npm ci && node --check server.js`.
 
-For full real-browser verification procedures and user-POV journeys (including `--url <deployed-url>`, `--ignore-cf-jsd`, and `--doctor-only`), use the project-local skill in `.agents/skills/verify-nodecrypt/SKILL.md` and its feature map in `.agents/skills/verify-nodecrypt/features/README.md`.
+For full real-browser verification procedures and user-POV journeys (including `--url <deployed-url>`, `--ignore-cf-jsd`, and `--doctor-only`), use the project-local skill in `.agents/skills/verify-veilroom/SKILL.md` and its feature map in `.agents/skills/verify-veilroom/features/README.md`.
 
 ### Rule ↔ Gate Enforcement Table
 
@@ -159,7 +165,7 @@ For full real-browser verification procedures and user-POV journeys (including `
 | Full-stack post-quantum enforced (`@noble/*` in `package.json`; `client/js/crypto.pq.js` imports `ml_kem768`/`x25519`/`gcm`/`hkdf`; `shared/relay-crypto.js` imports `ml_dsa65`/`ml_kem768`/`x25519`/`gcm`/`hkdf`/`sha256`; wired into `client/js/NodeCrypt.js` and `worker/index.js`) and legacy `elliptic` / `js-chacha20` / `aes-js` / `js-sha256` banned across `package.json`, `client/js/`, `worker/`, `shared/` | `npm run verify:contract` — Gate D (`scripts/check-worker-contract.mjs`) |
 | Durable Object WebSocket Hibernation (`ChatRoom` defines `webSocketMessage`, `webSocketClose`, `webSocketError`; worker calls `acceptWebSocket` and `serializeAttachment`) and per-room sharding via `?r=<32-hex>` | `npm run verify:contract` — Gate E (`scripts/check-worker-contract.mjs`), `tests/unit/worker.test.js` |
 | Durable Object cold-start serialized via `blockConcurrencyWhile`, WebSocket `Origin` checked, malformed handshakes/oversized frames rejected without logging secrets | `npm test` (`tests/unit/worker.test.js`) |
-| End-to-end room join, PQ Safety Number parity (`checks.pqSafetyNumberParity`), encrypted messaging, small + multi-volume (350 KB random) file relay & SHA-256 download integrity with 0 app CSP/runtime errors (optional `--ignore-cf-jsd` for live CF Edge root-document inline script audit) | `npm run verify:e2e` (`.agents/skills/verify-nodecrypt/scripts/verify-e2e.mjs`) |
+| End-to-end room join, PQ Safety Number parity (`checks.pqSafetyNumberParity`), encrypted messaging, small + multi-volume (350 KB random) file relay & SHA-256 download integrity with 0 app CSP/runtime errors (optional `--ignore-cf-jsd` for live CF Edge root-document inline script audit) | `npm run verify:e2e` (`.agents/skills/verify-veilroom/scripts/verify-e2e.mjs`) |
 | Host recovery, concurrent starts, admitted initiation, capacity, one or two presenters and ticket revocation | `tests/unit/meeting.test.js`, `tests/unit/worker.test.js`, `tests/unit/call-api.test.js` |
 | Call consent, device cancellation, independent tracks, ICE restart and subscription recovery | `tests/unit/room-call.test.js`, `tests/unit/call-network.test.js`, optional `tests/unit/call-mesh-browser.js` and `tests/unit/call-sfu-browser.js` |
 | Operator authentication, UTC cycle, budget policy and issuance guards | `tests/unit/usage.test.js`, `tests/unit/call-api.test.js` |
@@ -174,8 +180,8 @@ For full real-browser verification procedures and user-POV journeys (including `
 - Client is vanilla ES6+ JavaScript (no framework)
 - Both peer-to-peer E2EE (`client/js/crypto.pq.js`) and relay signaling (`shared/relay-crypto.js`) use audited `@noble/*` pure-JS packages (`@noble/post-quantum`, `@noble/curves`, `@noble/ciphers`, `@noble/hashes`); `elliptic`, `js-chacha20`, `aes-js`, and `js-sha256` are banned
 - HTML sanitization via DOMPurify
-- User-facing terminology is unified on **"Room / 房间"** (`Enter a Room` / `进入新的房间`, `Room Name` / `房间名称`, `Room Password` / `房间密码`, `Generate Random Room` / `随机生成安全房间`, generated prefix `room-xxxxxx`), while the brand name `NodeCrypt` and existing i18n keys (`ui.enter_node`, `ui.node_name`, etc.) remain stable for compatibility
+- User-facing terminology is unified on **"Room / 房间"** (`Enter a Room` / `进入新的房间`, `Room Name` / `房间名称`, `Room Password` / `房间密码`, `Generate Random Room` / `随机生成安全房间`, generated prefix `room-xxxxxx`), while the brand name `VeilRoom` and existing i18n keys (`ui.enter_node`, `ui.node_name`, etc.) remain stable for compatibility
 - Login and join-room password visibility buttons must follow `<label class="floating-label">` to preserve `input + .floating-label`. `#randomNodeBtn` reveals generated passwords. Keep legacy locked fields masked with the toggle hidden. New invitations use a separate redemption dialog. Never log, persist or screenshot real invitation fragments or QR codes.
 - `server/server.js` uses ESM (`"type": "module"`), `ws@^8`, and `../shared/relay-crypto-core.js` (resolving `@noble/*` directly from `server/node_modules`), emitting `clientId` on `server-hello` and `s: member` on member lists (`a: 'l'`) for full PQ v3 / v2 parity with `worker/index.js`
 - Global config available at `window.config = { wsAddress, debug }`
-- Unit tests use Vitest (`tests/unit/*.test.js`); real-browser E2E checks live in `.agents/skills/verify-nodecrypt/`
+- Unit tests use Vitest (`tests/unit/*.test.js`); real-browser E2E checks live in `.agents/skills/verify-veilroom/`
