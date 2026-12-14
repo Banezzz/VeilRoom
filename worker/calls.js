@@ -1,3 +1,4 @@
+import { liveTraffic } from './traffic.js';
 import { monitoringEnabled, usageReport } from './usage.js';
 import { Buffer } from 'node:buffer';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
@@ -291,12 +292,7 @@ async function turnCredentials(env, ttl) {
 }
 
 function configuredMonitor(env) {
-	return (
-		validCode(env, env.CALL_USAGE_CODE) &&
-		env.CALL_USAGE_CODE !== env.CALL_ACCESS_CODE &&
-		typeof env.CALL_STATS_HOST === 'string' &&
-		env.CALL_STATS_HOST.length > 0
-	);
+	return validCode(env, env.CALL_USAGE_CODE) && env.CALL_USAGE_CODE !== env.CALL_ACCESS_CODE;
 }
 
 async function handleUsage(request, env) {
@@ -307,7 +303,8 @@ async function handleUsage(request, env) {
 	if (!fields(await readBody(request, 0))) return fail(400);
 	try {
 		if (!(await withinLimit(env, 'report'))) return fail(429);
-		return json(await usageReport(env));
+		const [usage, traffic] = await Promise.all([usageReport(env), liveTraffic(env)]);
+		return json({ ...usage, traffic });
 	} catch {
 		return fail(503);
 	}
@@ -319,12 +316,15 @@ export async function handleCallRequest(request, env, url, room) {
 	if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
 		return fail(403);
 	if (url.search || request.headers.has('Upgrade')) return fail(400);
-	if (url.pathname === '/api/calls/usage') {
-		if (!env.CALL_STATS_HOST || url.hostname !== env.CALL_STATS_HOST) return fail(404);
+	if (url.pathname === '/stats/api/usage') {
 		return handleUsage(request, env);
 	}
 	const available = features(env);
-	if (url.pathname === '/api/calls') return request.method === 'GET' ? json(available) : fail(405);
+	if (url.pathname === '/api/calls') {
+		if (['low', 'standard', 'high', 'auto'].includes(env.CALL_DEFAULT_QUALITY))
+			available.quality = env.CALL_DEFAULT_QUALITY;
+		return request.method === 'GET' ? json(available) : fail(405);
+	}
 	const target = route(url.pathname);
 	if (!target) return fail(404);
 	const { action, method, sessionId } = target;
@@ -361,7 +361,9 @@ export async function handleCallRequest(request, env, url, room) {
 			try {
 				if (Number(env.CALL_STOP_GB) === 0) return json({ error: 'call_budget_reached' }, 429);
 				if (!configuredMonitor(env)) return json({ error: 'call_usage_unavailable' }, 503);
-				if ((await usageReport(env)).blocked) return json({ error: 'call_budget_reached' }, 429);
+				const usage = await usageReport(env);
+				if (usage.blocked || (usage.videoBlocked && !ticket.mode.startsWith('voice-')))
+					return json({ error: 'call_budget_reached' }, 429);
 			} catch {
 				return json({ error: 'call_usage_unavailable' }, 503);
 			}

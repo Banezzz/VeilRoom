@@ -1,3 +1,4 @@
+import { isMeter, createMeter, recordTraffic } from './traffic.js';
 import { Buffer } from 'node:buffer';
 import { handleCallRequest, meetingAccess } from './calls.js';
 import { MeetingDirectory } from '../shared/meeting.js';
@@ -103,21 +104,27 @@ export function resolveShardName(url) {
 	return 'chat-room';
 }
 
-// The operator console shares a build, never a browser origin, with chat.
+// Keep the unlisted operator page and its assets under a separate path and stricter CSP.
 const STATS_ASSET = /^\/assets\/(?:usage-[\w-]+\.(?:js|css)|modulepreload-polyfill-[\w-]+\.js|favicon-[\w-]+\.svg)$/;
 
 async function statsResponse(request, env, url) {
 	let response;
-	if (url.pathname === '/api/calls/usage') {
+	if (url.pathname === '/stats/api/usage') {
 		response = await handleCallRequest(request, env, url);
 	} else if (
 		(request.method === 'GET' || request.method === 'HEAD') &&
 		!request.headers.has('Upgrade') &&
-		(url.pathname === '/' || STATS_ASSET.test(url.pathname))
+		(url.pathname === '/stats' || url.pathname === '/stats/' || STATS_ASSET.test(url.pathname.slice(6)))
 	) {
-		const entry = url.pathname === '/';
-		if (entry) url.pathname = '/usage/';
+		const entry = url.pathname === '/stats' || url.pathname === '/stats/';
+		url.pathname = entry ? '/usage/' : url.pathname.slice(6);
 		response = await env.ASSETS.fetch(new Request(url, { method: request.method }));
+		if (entry && response.ok && request.method === 'GET') {
+			const html = await response.text();
+			response = new Response(html.replaceAll('../assets/', '/stats/assets/'), {
+				headers: { 'Content-Type': 'text/html; charset=utf-8' }
+			});
+		}
 		// Reject the chat SPA fallback if a requested asset is absent.
 		if (!entry && response.headers.get('Content-Type')?.includes('text/html')) {
 			response = new Response(null, { status: 404 });
@@ -139,9 +146,12 @@ export default {
 	async fetch(request, env, _ctx) {
 		const url = new URL(request.url);
 		if (env.CALL_STATS_HOST && url.hostname === env.CALL_STATS_HOST) {
+			return withSecurityHeaders(new Response(null, { status: 410 }));
+		}
+		if (url.pathname === '/stats' || url.pathname.startsWith('/stats/')) {
 			return statsResponse(request, env, url);
 		}
-		// Keep the console, its assets and its API off every chat hostname.
+		// Block the build-time entry and the previous operator endpoint.
 		let path;
 		try {
 			path = decodeURIComponent(url.pathname).replace(/\/{2,}/g, '/');
@@ -179,7 +189,12 @@ export default {
 
 		// Serve static assets (supports hashed filenames and SPA fallback)
 		const assetResponse = await env.ASSETS.fetch(request);
-		return withSecurityHeaders(assetResponse);
+		const result = withSecurityHeaders(assetResponse);
+		if (url.pathname === '/effects/blur-engine.js') {
+			// WebAssembly is only enabled in the local segmentation worker.
+			result.headers.set('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'");
+		}
+		return result;
 	}
 };
 
@@ -188,6 +203,10 @@ export class ChatRoom {
 		this.state = state;
 		this.env = env;
 		this.objectId = state?.id?.toString();
+		if (isMeter(state, env)) {
+			this.collect = createMeter();
+			return;
+		}
 		this.meetings = new MeetingDirectory({
 			...meetingAccess(env, this.objectId),
 			send: (id, frame) => this._sendEncryptedToClient(id, frame)
@@ -459,6 +478,7 @@ export class ChatRoom {
 	}
 
 	async fetch(request) {
+		if (this.collect) return this.collect(request);
 		const url = new URL(request.url);
 		if (url.pathname.startsWith('/api/calls/')) {
 			if (this.initPromise) await this.initPromise;
@@ -764,7 +784,11 @@ export class ChatRoom {
 			if (action === 'j') {
 				this.handleJoinChannel(clientId, decrypted);
 			} else if (action === 'meeting') {
-				this.meetings.command(client.channel, clientId, decrypted);
+				if (decrypted.op === 'traffic') {
+					const member = this.meetings.rooms.get(client.channel)?.members.get(clientId);
+					const task = recordTraffic(this.env, member, decrypted.bytes);
+					if (task) this.state.waitUntil(task.catch(() => {}));
+				} else this.meetings.command(client.channel, clientId, decrypted);
 			} else if (action === 'c') {
 				this.handleClientMessage(clientId, decrypted);
 			} else if (action === 'w') {

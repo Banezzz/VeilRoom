@@ -11,7 +11,7 @@ const id = (value) => typeof value === 'string' && /^[0-9a-f]{32}$/i.test(value)
 
 export function monitoringEnabled(env) {
 	return [
-		env.CALL_STATS_HOST,
+		env.CALL_VIDEO_STOP_GB,
 		env.CALL_STOP_GB,
 		env.CALL_CYCLE_DAY,
 		env.CALL_USAGE_CODE,
@@ -90,6 +90,10 @@ async function read(env, now, start, end) {
 		throw new Error('Invalid usage threshold');
 	}
 	const stopGB = Number(rawLimit);
+	const videoLimit = String(env.CALL_VIDEO_STOP_GB ?? stopGB);
+	if (!/^\d{1,4}(?:\.\d{1,3})?$/.test(videoLimit) || Number(videoLimit) > includedGB)
+		throw new Error('Invalid video threshold');
+	const videoStopGB = Math.min(stopGB, Number(videoLimit));
 	const query = reportQuery(env, start, now);
 	const response = await fetch('https://api.cloudflare.com/client/v4/graphql', {
 		method: 'POST',
@@ -128,6 +132,8 @@ async function read(env, now, start, end) {
 		includedGB,
 		pricePerGB,
 		stopGB,
+		videoStopGB,
+		videoBlocked: account.turnBytes + account.sfuBytes >= Math.round(videoStopGB * GB),
 		blocked: account.turnBytes + account.sfuBytes >= Math.round(stopGB * GB),
 		account,
 		site,

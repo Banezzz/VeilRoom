@@ -339,7 +339,7 @@ async function load() {
 	const timeout = setTimeout(() => current.abort(), 15000);
 	render();
 	try {
-		const response = await fetch('/api/calls/usage', {
+		const response = await fetch('/stats/api/usage', {
 			method: 'POST',
 			headers: { Authorization: 'Bearer ' + accessCode },
 			mode: 'same-origin',
