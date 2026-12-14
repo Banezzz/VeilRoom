@@ -67,6 +67,7 @@ function snapshot(room) {
 		locked,
 		presenter: presenters[0] || null,
 		presenters: [...presenters],
+		directOnly: !!room.meta.directOnly,
 		inviteUntil: room.meta.invite?.e || 0,
 		authorized,
 		admitted: [],
@@ -154,8 +155,8 @@ function start(room, mode, backend) {
 	const { policy, authorized } = room.meta;
 	const choices = ['direct', 'relay', 'sfu'];
 	const connection = choices.find((c) => mode === (policy.voiceOnly ? 'voice-' : '') + c);
-	if (!connection || (policy.connection !== 'auto' && connection !== policy.connection))
-		return 'policy';
+	const transport = room.meta.directOnly ? 'direct' : policy.connection;
+	if (!connection || (transport !== 'auto' && connection !== transport)) return 'policy';
 	if (connection !== 'direct') {
 		if (!backend.available(connection)) return 'unavailable';
 		if (!authorized && !backend.publicHosts) return 'access_code';
@@ -170,7 +171,7 @@ function admitParticipant(room, id, msg, backend) {
 	if (meta.policy.chatOnly) return { error: 'policy' };
 	if (!accepted(member)) return { error: 'approval' };
 	if (!meta.meetingId) {
-		if (meta.owner !== id) return { error: 'not_started' };
+		if (meta.locked && meta.owner !== id) return { error: 'locked' };
 		if (msg.meetingId) return { error: 'stale' };
 		const error = start(room, msg.mode, backend);
 		if (error) return { error };
@@ -303,13 +304,14 @@ export class MeetingDirectory {
 	constructor({
 		send,
 		publicHosts = false,
+		metered = false,
 		authorize = () => false,
 		available = () => false,
 		issue = () => undefined,
 	}) {
 		this.rooms = new Map();
 		this.send = send;
-		this.backend = { publicHosts, authorize, available, issue };
+		this.backend = { publicHosts, metered, authorize, available, issue };
 	}
 
 	// Store bounded public metadata and this socket's own seat only. No room
@@ -376,6 +378,17 @@ export class MeetingDirectory {
 		this.notify(room, { ...maintain(room, Date.now()), changed: true });
 	}
 
+	// Only the server's metering path may change the room transport guard.
+	// A direct meeting is never restarted or switched behind a user's back.
+	setDirectOnly(channel, limited) {
+		const room = this.rooms.get(channel);
+		if (!room || Boolean(room.meta.directOnly) === limited) return;
+		room.meta.directOnly = limited;
+		const ended = limited && room.meta.mode && !room.meta.mode.endsWith('direct');
+		if (ended) stop(room);
+		this.notify(room, { changed: true, event: ended ? 'budget' : undefined });
+	}
+
 	redeem(id, msg) {
 		const room = typeof msg.channel === 'string' && this.rooms.get(msg.channel);
 		const grant = room?.meta.invite;
@@ -419,6 +432,7 @@ export class MeetingDirectory {
 		const state = snapshot(room);
 		// Public host access is deployment policy. Never persist this grant in a room.
 		if (this.backend.publicHosts) state.authorized = true;
+		if (this.backend.metered) state.metered = true;
 		for (const id of room.members.keys()) {
 			const direct = id === requester;
 			const notice = expired.includes(id)

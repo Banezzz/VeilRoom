@@ -1,6 +1,7 @@
 // This namespace key cannot be reached through the public, hex-only shard router.
 // The aggregate is advisory and never feeds authorization or the spending limit.
 const lastReports = new WeakMap();
+import { usageReport } from './usage.js';
 const bucketName = 'nodecrypt-live-traffic';
 const endpoint = 'https://meter.internal/';
 const minute = 60000;
@@ -36,9 +37,39 @@ export async function liveTraffic(env) {
 		return null;
 	}
 }
-export function createMeter() {
+// The operator's site-wide limit is the only new persisted value. Do not
+// combine it with meeting state, user identifiers or the volatile counters.
+export async function budgetSnapshot(env, limit) {
+	if (!env.CHAT_ROOM?.idFromName) return usageReport(env);
+	const options = limit === undefined ? {} : { method: 'PUT', body: JSON.stringify(limit) };
+	const res = await meter(env).fetch(endpoint + 'budget', options);
+	if (!res.ok) throw new Error('Budget unavailable');
+	return res.json();
+}
+
+export function createMeter(env, storage) {
 	const buckets = new Map();
 	return async (request) => {
+		if (request.url === endpoint + 'budget') {
+			const report = await usageReport(env);
+			const ceiling = report.stopGB;
+			const editing = request.method === 'PUT';
+			const setting = editing ? await request.json() : await storage.get('operatorStopGB');
+			if (editing && (!Number.isInteger(setting) || setting < 0 || setting > ceiling))
+				return new Response(null, { status: 400 });
+			if (editing) await storage.put('operatorStopGB', setting);
+			const stopGB = Number.isInteger(setting) ? Math.min(ceiling, setting) : ceiling;
+			const videoStopGB = Math.min(stopGB, report.videoStopGB);
+			const used = report.account.turnBytes + report.account.sfuBytes;
+			return Response.json({
+				...report,
+				ceilingGB: ceiling,
+				stopGB,
+				videoStopGB,
+				blocked: used >= Math.round(stopGB * 1e9),
+				videoBlocked: used >= Math.round(videoStopGB * 1e9),
+			});
+		}
 		if (request.url !== endpoint) return new Response(null, { status: 404 });
 		const now = Math.floor(Date.now() / minute);
 		for (const time of buckets.keys()) if (time <= now - 5) buckets.delete(time);

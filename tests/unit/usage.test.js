@@ -10,6 +10,7 @@ const auth = 'q'.repeat(48);
 const access = 'p'.repeat(48);
 const config = {
 	CALL_STATS_HOST: 'old.example.org',
+	CALL_STOP_GB: '900',
 	CALL_USAGE_CODE: auth,
 	CALL_ACCESS_CODE: access,
 	CALL_ACCOUNT_ID: 'a'.repeat(32),
@@ -201,6 +202,46 @@ describe('isolated operator dashboard and account budget', () => {
 		api.mockResolvedValueOnce(Response.json({ sessionId: 'd'.repeat(64) }));
 		expect((await request(env, main, endpoint, voice.token)).status).toBe(200);
 		expect(api).toHaveBeenCalledTimes(2);
+	});
+
+	it('requires the independent operator code and caps the selected global limit', async () => {
+		const env = { ...config };
+		const apply = (code, stopGB) =>
+			worker.fetch(
+				new Request('https://' + main + '/stats/api/policy', {
+					method: 'POST',
+					headers: {
+						Origin: 'https://' + main,
+						'Content-Type': 'application/json',
+						Authorization: 'Bearer ' + code,
+					},
+					body: JSON.stringify({ stopGB }),
+				}),
+				env
+			);
+		expect((await apply(access, 800)).status).toBe(401);
+		expect((await apply(auth, 901)).status).toBe(400);
+		expect((await apply(auth, -1)).status).toBe(400);
+		expect(api).not.toHaveBeenCalled();
+		const { createMeter } = await import('../../worker/traffic.js');
+		const values = new Map();
+		const collect = createMeter(env, {
+			get: (k) => values.get(k),
+			put: (k, v) => values.set(k, v),
+		});
+		env.CHAT_ROOM = {
+			idFromName: () => 0,
+			get: () => ({ fetch: (url, init) => collect(new Request(url, init)) }),
+		};
+		api.mockResolvedValueOnce(result({ ...empty, turn: [row('2026-03-01', 810e9)] }));
+		expect(await (await apply(auth, 800)).json()).toMatchObject({
+			stopGB: 800,
+			blocked: true,
+			ceilingGB: 900,
+		});
+		expect(await (await request(env)).json()).toMatchObject({ stopGB: 800, blocked: true });
+		expect(await (await apply(auth, 900)).json()).toMatchObject({ stopGB: 900, blocked: false });
+		expect([...values.values()]).toEqual([900]);
 	});
 
 	it('refreshes at midnight even inside the cache window', async () => {

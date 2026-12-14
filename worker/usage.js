@@ -85,7 +85,7 @@ async function read(env, now, start, end) {
 	const token = env.CALL_ANALYTICS_TOKEN;
 	if (typeof token !== 'string' || !/^[!-~]{16,512}$/.test(token))
 		throw new Error('Missing analytics token');
-	const rawLimit = String(env.CALL_STOP_GB ?? 900);
+	const rawLimit = String(env.CALL_STOP_GB ?? 950);
 	if (!/^\d{1,4}(?:\.\d{1,3})?$/.test(rawLimit) || Number(rawLimit) > includedGB) {
 		throw new Error('Invalid usage threshold');
 	}

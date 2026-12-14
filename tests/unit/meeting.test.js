@@ -51,7 +51,7 @@ describe('one authoritative meeting per encrypted channel', () => {
 			'owner'
 		);
 		expect(cmd(alice, 'admit', { target: bob }).ok).toBe(true);
-		expect(cmd(bob, 'join', { ...forged, mode: 'sfu' }).error).toBe('not_started');
+		expect(cmd(bob, 'join', { ...forged, mode: 'sfu' }).error).toBe('policy');
 		expect(cmd(alice, 'join', { mode: 'voice-direct' }).error).toBe('policy');
 		expect(cmd(alice, 'join', { mode: 'sfu' }).error).toBe('policy');
 		const { meetingId } = cmd(alice, 'join', { mode: 'direct' }).state;
@@ -193,8 +193,9 @@ it('admits public hosts without receiving any room password or second site code'
 	const { connect, cmd, directory } = fixture(config);
 	expect(connect(alice).state.authorized).toBe(true);
 	connect(bob);
+	expect(cmd(bob, 'join', { mode: 'sfu' }).error).toBe('approval');
 	cmd(alice, 'admit', { target: bob });
-	expect(cmd(bob, 'join', { mode: 'sfu' }).error).toBe('not_started');
+	expect(cmd(bob, 'configure', { policy: { voiceOnly: true } }).error).toBe('owner');
 	const { token, state } = cmd(alice, 'join', { mode: 'sfu' });
 	expect(readMeetingTicket(config, 'Bearer ' + token).memberId).toBe(alice);
 	const guest = cmd(bob, 'join', { meetingId: state.meetingId });
@@ -246,4 +247,28 @@ it('allows two independent presentations only by host policy and removes a depar
 	expect(cmd(bob, 'leave').state.presenters).toEqual([carol]);
 	expect(cmd(alice, 'share').state.presenters).toEqual([carol, alice]);
 	expect(cmd(alice, 'unshare').state.presenters).toEqual([carol]);
+});
+
+it('lets an admitted guest start exactly one meeting and retires managed seats on a budget stop', () => {
+	const { connect, cmd, directory } = fixture({ ...env, CALL_HOST_ACCESS: 'public' });
+	connect(alice, { policy: { connection: 'sfu' } });
+	connect(bob);
+	expect(cmd(bob, 'join', { mode: 'sfu' }).error).toBe('approval');
+	cmd(alice, 'admit', { target: bob });
+	const start = cmd(bob, 'join', { mode: 'sfu' });
+	expect(start.ok).toBe(true);
+	expect(cmd(alice, 'join', { mode: 'direct' }).error).toBe('stale');
+	expect(cmd(alice, 'join', { mode: 'sfu', meetingId: start.state.meetingId }).ok).toBe(true);
+	directory.setDirectOnly('channel', true);
+	const after = cmd(bob, 'sync').state;
+	expect(after).toMatchObject({
+		meetingId: null,
+		directOnly: true,
+		owner: alice,
+		participants: [],
+	});
+	expect(cmd(bob, 'join', { mode: 'sfu' }).ok).toBe(false);
+	expect(cmd(bob, 'join', { mode: 'direct' }).ok).toBe(true);
+	directory.setDirectOnly('channel', false);
+	expect(cmd(bob, 'sync').state.mode).toBe('direct');
 });

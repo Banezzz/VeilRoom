@@ -18,7 +18,8 @@ const messages = {
 		'本站未配置所选的连接方式，请联系房主。',
 		'This transport is not configured. Contact the host.',
 	],
-	presenter: ['已有成员正在共享。', 'Someone else is already presenting.'],
+	presenter: ['已达到同时共享人数上限。','All presentation slots are in use.'],
+	budget: ['托管服务已暂停，本次会议已结束。免费直连会向参会者公开 IP，需重新确认。','Managed calls paused. This session ended. Direct calls disclose your IP and require new consent.'],
 	deny: ['房主未批准申请。', 'The host declined your request.'],
 	kick: ['你已被移出本次会议。', 'You were removed from this meeting.'],
 	expired: ['已到托管通话时限，请重新加入。', 'Your managed call expired. Rejoin to continue.'],
@@ -37,7 +38,7 @@ export function resolveProfile(state, services, count) {
 	if (!state) return null;
 	if (state.mode) return callProfile(state.mode);
 	const { connection, voiceOnly } = state.policy;
-	let mode = connection;
+	let mode = state.directOnly ? 'direct' : connection;
 	if (mode === 'auto') {
 		if (services.sfu && (!services.relay || count >= (voiceOnly ? 5 : 3))) mode = 'sfu';
 		else mode = services.relay ? 'relay' : 'direct';
@@ -50,6 +51,7 @@ export function meetingControl(room, changed) {
 	const admitting = new Set();
 	let state = null;
 	let electionTimer;
+	let budgetTimer;
 
 	function command(op, fields = {}) {
 		const requestId = crypto.randomUUID();
@@ -92,10 +94,18 @@ export function meetingControl(room, changed) {
 				.finally(() => admitting.delete(target));
 		}
 	}
+	function checkBudget() {
+		if (!state) return;
+		room.chat?.sendMeeting?.('budget', crypto.randomUUID());
+	}
 	function update(msg) {
 		const before = state;
 		if (msg.state && (!state || msg.state.revision >= state.revision)) {
 			state = msg.state;
+			if (state.metered && !budgetTimer) {
+				checkBudget();
+				budgetTimer = setInterval(checkBudget, 60000);
+			}
 			clearTimeout(electionTimer);
 			if (!state.owner) electionTimer = setTimeout(() => command('sync').catch(() => {}), 5000);
 			admitPeers();
@@ -104,6 +114,8 @@ export function meetingControl(room, changed) {
 		changed(before, msg.event?.type);
 	}
 	function reset() {
+		clearInterval(budgetTimer);
+		budgetTimer=null;
 		clearTimeout(electionTimer);
 		state = null;
 		admitting.clear();
@@ -114,6 +126,7 @@ export function meetingControl(room, changed) {
 			return state;
 		},
 		command,
+		checkBudget,
 		update,
 		reset,
 		admitPeers,
