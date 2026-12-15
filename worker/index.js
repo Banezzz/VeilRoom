@@ -1,3 +1,4 @@
+import { observeRoutes } from './activity.js';
 import { providers, inspectNode, eligible, releaseSeat, chooseRoute } from './providers.js';
 import { isMeter, createMeter, recordTraffic, budgetSnapshot } from './traffic.js';
 import { Buffer } from 'node:buffer';
@@ -221,6 +222,7 @@ export class ChatRoom {
 			send: (id, frame) => this._sendEncryptedToClient(id, frame),
 		});
 
+		observeRoutes(env, this.meetings, (task) => state.waitUntil(task));
 		this.clients = Object.create(null);
 		this.channels = Object.create(null);
 		this.socketToClientId = new WeakMap();
@@ -470,6 +472,7 @@ export class ChatRoom {
 
 	persistMedia(ticket) {
 		const channel = this.clients[ticket.memberId]?.channel;
+		this.meetings.observe?.(this.meetings.rooms.get(channel));
 		for (const id of this.meetings.rooms.get(channel)?.members.keys() || [])
 			this._persistAttachment(id);
 	}
@@ -485,8 +488,14 @@ export class ChatRoom {
 
 	async checkLimit(channel) {
 		const room = this.meetings.rooms.get(channel);
-		if (!room || !this.meetings.backend.metered || room.checkedAt > Date.now() - (room.meta.mediaRoute ? 7000 : 20000)) return;
+		if (
+			!room ||
+			!this.meetings.backend.metered ||
+			room.checkedAt > Date.now() - (room.meta.mediaRoute ? 7000 : 20000)
+		)
+			return;
 		room.checkedAt = Date.now();
+		this.meetings.observe?.(room);
 		const pool = providers(this.env);
 		if (pool.nodes.length) {
 			const { mediaRoute, meetingId, mode } = room.meta;
@@ -507,14 +516,21 @@ export class ChatRoom {
 			}
 			if (!mediaRoute || !meetingId) return;
 			const replace = async (reason) => {
- const next = await chooseRoute(this.env, mode, Boolean(mode.endsWith('sfu')?this.env.SFU_APP_SECRET:this.env.TURN_KEY_API_TOKEN),meetingId,mediaRoute,Array.from(room.members.values()).filter(m=>m.lease).length);
- this.meetings.migrate(channel,meetingId,mediaRoute,next,reason);
- };
- if (mediaRoute === 'cloud') {
+				const next = await chooseRoute(
+					this.env,
+					mode,
+					Boolean(mode.endsWith('sfu') ? this.env.SFU_APP_SECRET : this.env.TURN_KEY_API_TOKEN),
+					meetingId,
+					mediaRoute,
+					Array.from(room.members.values()).filter((m) => m.lease).length
+				);
+				this.meetings.migrate(channel, meetingId, mediaRoute, next, reason);
+			};
+			if (mediaRoute === 'cloud') {
 				try {
 					const r = await budgetSnapshot(this.env);
 					if (r.blocked || r.account.turnBytes + r.account.sfuBytes >= 900e9)
-						await replace("budget");
+						await replace('budget');
 				} catch {
 					/* Missing analytics never enables issuance. */
 				}
@@ -530,7 +546,9 @@ export class ChatRoom {
 					health?.exhausted ||
 					(room.failures = (room.failures || 0) + 1) >= 2
 				)
-					await replace(health?.state==="off"?"off":health?.exhausted?"limit":"unreachable");
+					await replace(
+						health?.state === 'off' ? 'off' : health?.exhausted ? 'limit' : 'unreachable'
+					);
 			}
 			return;
 		}

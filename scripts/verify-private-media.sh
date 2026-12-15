@@ -3,13 +3,15 @@ set -eo pipefail
 cd "$(dirname "$0")/.."
 prefix="veil-lab-$(openssl rand -hex 5)"
 cleanup(){
- for id in qa web udp1 turn1 edge1 origin1 udp2 turn2 edge2 origin2;do
+ for id in qa web meter1 meter2 udp1 turn1 edge1 origin1 udp2 turn2 edge2 origin2;do
   docker stop -t 1 "$prefix-$id" >/dev/null 2>&1 || true
  done
  for net in front back1 back2; do docker network rm "$prefix-$net" >/dev/null 2>&1 || true;done
- for image in media web browser;do docker image rm "$prefix-$image" >/dev/null 2>&1 || true;done
+ for i in 1 2;do docker volume rm "$prefix-counters$i" >/dev/null 2>&1 || true;done
+ for image in media web browser meter;do docker image rm "$prefix-$image" >/dev/null 2>&1 || true;done
 }
 trap cleanup EXIT
+docker build -q -t "$prefix-meter" -f deploy/Meter.Dockerfile .
 docker build -q -t "$prefix-media" -f media/Dockerfile .
 docker build -q -t "$prefix-web" --build-arg MEDIA_BUILD=managed .
 docker build -q -t "$prefix-browser" -f deploy/Browser.Dockerfile .
@@ -26,8 +28,9 @@ function send(){
 pool=""
 for i in 1 2; do
   launch origin$i --network "$prefix-back$i" "$prefix-media"
-  launch edge$i --network "$prefix-front" --network-alias media-edge-$i "$prefix-media"
+  launch edge$i -v "$prefix-counters$i:/run/veilroom:ro" --network "$prefix-front" --network-alias media-edge-$i "$prefix-media"
   docker network connect "$prefix-back$i" "$prefix-edge$i"
+  docker run --rm -d --name "$prefix-meter$i" --network "container:$prefix-edge$i" -v "$prefix-counters$i:/run/veilroom" --cap-drop ALL --cap-add NET_ADMIN --security-opt no-new-privileges:true "$prefix-meter" >/dev/null
   launch turn$i --cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges:true --network "container:$prefix-edge$i" coturn/coturn:4.7.0
   launch udp$i --network "container:$prefix-edge$i" nginx:alpine
   front=$(docker inspect "$prefix-edge$i" --format "{{(index .NetworkSettings.Networks \"$prefix-front\").IPAddress}}")
@@ -89,3 +92,4 @@ check policy.cjs n2 drain
 handover sfu
 check browser.cjs sfu 3 backup
 docker exec "$prefix-qa" tc -s qdisc show dev eth0
+check stats.cjs results

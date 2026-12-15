@@ -54,10 +54,44 @@ export function providers(env) {
 	}
 }
 const finite = (v) => Number.isFinite(v) && v >= 0;
-export async function inspectNode(node, edit) {
+function numbers(row, fields) {
+	return Object.fromEntries(
+		fields
+			.filter((k) => finite(row?.[k]) && row[k] <= Number.MAX_SAFE_INTEGER)
+			.map((k) => [k, row[k]])
+	);
+}
+function history(input, size, count) {
+	const now = Math.floor(Date.now() / size);
+	const out = {};
+	for (let i = now - count + 1; i <= now; i++) {
+		if (input?.[i])
+			out[i] = numbers(input[i], [
+				'rx',
+				'tx',
+				'turn',
+				'sfu',
+				'originTx',
+				'originRx',
+				'checks',
+				'up',
+				'turnUp',
+				'faults',
+				'turnFaults',
+				'metered',
+				'intervals',
+			]);
+	}
+	return out;
+}
+export async function inspectNode(node, edit, details = false) {
 	const start = Date.now();
 	try {
-		const r = await control(node, edit ? { op: 'policy', ...edit } : { op: 'health' }, 2500);
+		const r = await control(
+			node,
+			edit ? { ...edit, op: edit.origin ? 'originPolicy' : 'policy' } : { op: 'health', details },
+			2500
+		);
 		const keys = [
 			'load',
 			'mbps',
@@ -85,6 +119,35 @@ export async function inspectNode(node, edit) {
 		return {
 			id: node.id,
 			ok: true,
+			combined: r.combined === true,
+			originState: ['active', 'drain', 'off'].includes(r.originState) ? r.originState : 'active',
+			originExhausted: r.originExhausted === true,
+			...numbers(r, ['originUsedGB', 'originLimitGB', 'people', 'turnLeases']),
+			current: {
+				...numbers(r.current, [
+					'cpu',
+					'memory',
+					'ramMB',
+					'inMbps',
+					'outMbps',
+					'originCpu',
+					'originMemory',
+					'originRamMB',
+					'originInMbps',
+					'originOutMbps',
+					'turnMbps',
+					'sfuMbps',
+				]),
+				measured: r.current?.measured === true,
+			},
+			...(details && r.history
+				? {
+						history: {
+							hours: history(r.history.hours, 3600000, 24),
+							days: history(r.history.days, 86400000, 32),
+						},
+					}
+				: {}),
 			ms: Date.now() - start,
 			state: r.state,
 			privateMs: finite(r.ms) ? r.ms : 0,
@@ -98,12 +161,13 @@ export async function inspectNode(node, edit) {
 	}
 }
 export function score(n, kind = 'sfu') {
-	const rtt = n.ms + (kind === 'sfu' ? n.privateMs || 0 : 0);
+	// Health checks already include the private probe. TURN never traverses the SFU.
+	const rtt = kind === 'sfu' ? n.ms : Math.max(0, n.ms - (n.privateMs || 0));
 	return (
 		(30 * Math.min(1, rtt / 600) +
 			20 * Math.min(1, n.loss / 10) +
 			15 * Math.min(1, n.jitter / 100) +
-			10 * Math.min(1, n.load) +
+			10 * Math.min(1, Math.max(n.load, (n.current?.cpu || 0) / 100)) +
 			15 * Math.min(1, n.mbps / n.capacity) +
 			10 * Math.min(1, n.sessions / n.maxSessions)) /
 		n.weight
@@ -124,6 +188,8 @@ export function eligible(n, kind, current = false) {
 		n.ok &&
 		!n.exhausted &&
 		n[kind] &&
+		(kind !== 'sfu' ||
+			(!n.originExhausted && n.originState !== 'off' && (current || n.originState !== 'drain'))) &&
 		n.state !== 'off' &&
 		(!n.limitGB || n.usedGB < n.limitGB) &&
 		(current ||

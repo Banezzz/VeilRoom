@@ -2,6 +2,14 @@ const { chromium } = require('playwright-core'),
 	fs = require('node:fs'),
 	{ randomBytes } = require('node:crypto'),
 	assert = require('node:assert/strict');
+async function untilVerified(page, verify, arg, timeout = 26000) {
+	const until = Date.now() + timeout;
+	while (Date.now() < until) {
+		if ((await page.evaluate(verify, arg)) === true) return;
+		await new Promise((resolve) => setTimeout(resolve, 300));
+	}
+	throw Error('No verified media after ' + timeout + ' ms');
+}
 const mode = process.argv[2],
 	count = Number(process.argv[3] || 2);
 const [primary, backup, ...origins] = fs.readFileSync('/tmp/lab-net', 'utf8').trim().split('\n');
@@ -70,7 +78,8 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 					(v) => v.videoWidth > 0 && v.currentTime > 0.5
 				)
 			);
-			await p.waitForFunction(
+			await untilVerified(
+				p,
 				async (n) => (await checkMedia.audio()).filter((x) => x > 0).length >= n,
 				count - 1
 			);
@@ -112,14 +121,23 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 		);
 		if (process.argv[4] === 'handover') {
 			ingress = backup;
+			assert.notEqual(primary, backup);
 			fs.writeFileSync('/tmp/ready-' + mode, 'ready');
 			for (const page of pages)
-				await page.waitForFunction(
+				await untilVerified(
+					page,
 					async (addr) => {
 						const connected = checkMedia.peers.filter((pc) => pc.connectionState === 'connected');
 						if (!connected.length) return false;
+						let incoming = false;
 						for (const pc of connected) {
 							const stats = await pc.getStats();
+							if (
+								[...stats.values()].some(
+									(x) => x.type === 'inbound-rtp' && x.kind === 'audio' && x.totalAudioEnergy > 0
+								)
+							)
+								incoming = true;
 							const pair = [...stats.values()].find(
 								(v) => v.type === 'transport' && v.selectedCandidatePairId
 							);
@@ -130,14 +148,14 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 								return false;
 						}
 						return (
-							(await checkMedia.audio()).some((x) => x > 0) &&
+							incoming &&
 							Array.from(document.querySelectorAll('.call-tile[data-local=false] video')).some(
 								(v) => v.videoWidth > 0 && v.currentTime > 0.5
 							)
 						);
 					},
 					backup,
-					{ timeout: 49000 }
+					49000
 				);
 			await z.waitForFunction(
 				() => document.querySelector('#call-content video')?.videoWidth === 640
@@ -168,7 +186,25 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 		}
 		console.log('PASS', mode, count);
 	} catch (e) {
-		console.error('Media verification failed:', mode, count, e.name, bad.length, errors.length);
+		console.error(
+			'Media verification failed:',
+			mode,
+			count,
+			e.name,
+			bad.length,
+			errors.length,
+			e.stack?.split('\n').find((l) => l.includes('browser.cjs'))
+		);
+		for (const page of pages)
+			console.error(
+				await page
+					.evaluate(() => [
+						document.querySelector('#call-panel')?.dataset.phase,
+						checkMedia.peers.map((p) => p.connectionState),
+						document.querySelector('#call-reconnect')?.hidden,
+					])
+					.catch(() => null)
+			);
 		process.exitCode = 1;
 	} finally {
 		await b.close();

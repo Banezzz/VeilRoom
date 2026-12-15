@@ -52,8 +52,9 @@
 				</div>
 			</div>
 			<p role="alert" id="error" hidden></p>
-			<section id="node-panel" class="card" hidden></section>
-			<div id="cloud-report">
+			<section id="ops" class="card" hidden></section>
+<section id="node-panel" class="card" hidden></section>
+			<div id="cloud-report"><h2 data-en="Cloudflare account and site allowance">Cloudflare 账号和本站额度</h2>
 			<div class="card overview">
 				<div class="row">
 					<h2 data-en="Shared account allowance">账号共享额度</h2>
@@ -83,11 +84,11 @@
 					<h2 id="policy-title" data-en="Site admission limit">本站保护策略</h2>
 					<strong id="policy-limit"></strong>
 				</div>
-				<p data-en="When the shared account reaches this threshold, this site stops issuing new TURN credentials and SFU sessions for both voice and video.">账号共享用量达到保护线后，本站同时停止新发 TURN 凭据和新建 SFU 会话，语音、视频统一生效。</p>
+				<p data-en="When the shared account reaches this threshold, this site stops issuing new Cloudflare TURN credentials and SFU sessions for both voice and video.">账号共享用量达到保护线后，本站同时停止新发 Cloudflare TURN 凭据和新建 SFU 会话，语音、视频统一生效。</p>
 				<form id="policy-form" class="fields" autocomplete="off">
 					<label><span data-en="Policy">使用策略</span>
 						<select id="policy-mode">
-							<option value="0" data-en="Pause managed calls · 0 GB">暂停托管 · 0 GB</option>
+							<option value="0" data-en="Pause cloud calls · 0 GB">暂停云端 · 0 GB</option>
 							<option value="800" data-en="Conservative · 800 GB">严格免费优先 · 800 GB</option>
 							<option value="900" data-en="Balanced · 900 GB">平衡使用 · 900 GB</option>
 							<option value="950" data-en="Maximize usage · 950 GB">充分使用 · 950 GB</option>
@@ -102,12 +103,12 @@
 				<p id="policy-feedback" role="status"></p>
 				<small data-en="Current calls and other apps may still use data. Changes can take a refresh cycle to appear. No automatic upgrades or direct fallback. Users must explicitly accept IP exposure before starting P2P.">已有连接与其他应用仍可能消耗额度，刷新后生效情况可能有延迟。不会自动开通付费套餐或切换到直连。若改用 P2P，所有参与者都需重新同意公开 IP。</small>
 				<dialog id="policy-dialog" aria-labelledby="policy-dialog-title">
-					<h2 id="policy-dialog-title" data-en="Change the limit for this site?">确认修改全站保护线？</h2>
+					<h2 id="policy-dialog-title" data-en="Change the limit for this site?">确认修改云端保护线？</h2>
 					<p id="policy-change"></p>
 					<p id="policy-impact"></p>
 					<div class="actions">
 						<button type="button" id="policy-cancel" data-en="Cancel" autofocus>取消</button>
-						<button type="button" id="policy-save" class="primary" data-en="Apply site-wide">全站生效</button>
+						<button type="button" id="policy-save" class="primary" data-en="Apply site-wide">云端生效</button>
 					</div>
 				</dialog>
 			</section>

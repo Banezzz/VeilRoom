@@ -1,3 +1,4 @@
+import { activity, observeRoutes } from '../worker/activity.js';
 // The standalone process owns its live seats. No network request can define an actor.
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -23,11 +24,15 @@ export function managedBackend(clients, send) {
 		release: (meta, lease) => releaseSeat(env, meta, lease),
 		...meetingAccess(env, objectId),
 	});
+	env.localRoutes = activity();
+	observeRoutes(env, meetings, () => {});
 	const seat = (t) => meetings.attachment(clients[t.memberId]?.channel, t.memberId);
 	const api = {
 		noRoute: (t) => meetings.unavailable(clients[t.memberId]?.channel, t),
 		mediaMeta: (t) => seat(t)?.meta,
-		persistMedia() {},
+		persistMedia(t) {
+			meetings.observe?.(meetings.rooms.get(clients[t.memberId]?.channel));
+		},
 		savePermit() {},
 		activePermit(t) {
 			const a = seat(t),
@@ -56,6 +61,7 @@ export function managedBackend(clients, send) {
 		},
 	};
 	const poll = setInterval(async () => {
+		for (const r of meetings.rooms.values()) meetings.observe?.(r);
 		const active = [...meetings.rooms].filter(
 			([, r]) => r.meta.mediaRoute || r.meta.unavailableMode
 		);

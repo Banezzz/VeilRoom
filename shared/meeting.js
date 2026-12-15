@@ -409,6 +409,7 @@ export class MeetingDirectory {
 		)
 			return false;
 		if (!to || (m.moves || 0) >= 5) {
+			this.observe?.(r,{from,to:from,reason:'ended'});
 			this.retireRoute(channel, expected);
 			return false;
 		}
