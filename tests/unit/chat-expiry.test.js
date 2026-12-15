@@ -7,11 +7,12 @@ import {
 	exitRoom,
 	getNewRoomData,
 	handleClientMessage,
+	handleClientList,
 	pushMessage,
 	roomsData,
 	switchRoom,
 } from '../../client/js/room.js';
-import { addMsg, addOtherMsg, setupImagePreview } from '../../client/js/chat.js';
+import { addMsg, addOtherMsg, addSystemMsg, setupImagePreview } from '../../client/js/chat.js';
 import { dismissChatNotifications } from '../../client/js/chat-expiry.js';
 import { notifyMessage } from '../../client/js/util.settings.js';
 import { sendVolumes } from '../../client/js/util.file.js';
@@ -57,6 +58,22 @@ afterEach(() => {
 });
 
 describe('ephemeral room payloads', () => {
+	it('keeps the reading position on notices and trims mounted system history with its records', () => {
+		const room = createRoom('off');
+		const area = document.getElementById('chat-area');
+		Object.defineProperties(area, { clientHeight: { value: 200 }, scrollHeight: { value: 1000 } });
+		area.scrollTop = 40;
+		addSystemMsg('first notice');
+		expect(area.scrollTop).toBe(40);
+		const other = createRoom('off');
+		switchRoom(roomsData.indexOf(room));
+		expect(area.textContent).toContain('first notice');
+		for (let i = 0; i < 500; i++) addSystemMsg('new notice ' + i);
+		expect(area.childElementCount).toBe(room.messages.length);
+		expect(area.textContent).not.toContain('first notice');
+		expect(other.messages).toEqual([]);
+	});
+
 	it('uses the authenticated send timestamp, caps future timestamps and never renders expired traffic', () => {
 		const room = createRoom('sent300');
 		receive(room, 'text_private', 'almost expired', Date.now() - 299000);
@@ -167,6 +184,48 @@ describe('ephemeral room payloads', () => {
 		await expect(pending).resolves.toBe(false);
 		expect(send).not.toHaveBeenCalled();
 		expect([...window.fileTransfers.keys()]).toEqual(['different']);
+	});
+
+	it('releases partial bytes on sender departure and starts the read clock for a visible incomplete file', () => {
+		const room = createRoom('read10');
+		room.call.drop = vi.fn();
+		handleClientList(0, [{ clientId: 'Bob', username: 'Bob' }]);
+		const fileId = 'partial';
+		receive(room, 'file_start_private', { type: 'file_start', fileId, fileName: 'one.bin', totalVolumes: 2 });
+		receive(room, 'file_volume_private', { type: 'file_volume', fileId, volumeIndex: 0, volumeData: 'AQ==' });
+		const area = document.getElementById('chat-area');
+		const bubble = area.firstElementChild;
+		const bounds = { top: 10, bottom: 50, left: 10, right: 250, height: 40 };
+		area.getBoundingClientRect = bubble.getBoundingClientRect = () => bounds;
+		vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+		vi.spyOn(document, 'elementFromPoint').mockReturnValue(bubble);
+		vi.advanceTimersByTime(12000);
+		expect(bubble.isConnected).toBe(true);
+		handleClientList(0, []);
+		expect(bubble.querySelector('.file-message').dataset.status).toBe('incomplete');
+		expect(window.fileTransfers.get(fileId).volumeData).toEqual([]);
+		vi.advanceTimersByTime(11000);
+		expect(bubble.isConnected).toBe(false);
+		expect(window.fileTransfers.has(fileId)).toBe(false);
+	});
+
+	it('extends a stalled transfer only for new chunks and never revives expired partial archives', () => {
+		const room = createRoom('off');
+		const fileId = 'archive';
+		receive(room, 'file_start', { type: 'file_start', fileId, fileName: 'archive.zip', isArchive: true, fileCount: 2, totalVolumes: 2 });
+		vi.advanceTimersByTime(90000);
+		const first = { type: 'file_volume', fileId, volumeIndex: 0, volumeData: 'AQ==' };
+		receive(room, 'file_volume', first);
+		vi.advanceTimersByTime(90000);
+		const transfer = window.fileTransfers.get(fileId);
+		expect(transfer.status).toBe('receiving');
+		receive(room, 'file_volume', first);
+		vi.advanceTimersByTime(31000);
+		receive(room, 'file_volume', { ...first, volumeIndex: 1 });
+		receive(room, 'file_complete', { type: 'file_complete', fileId });
+		expect(transfer.status).toBe('incomplete');
+		expect(transfer.volumeData).toEqual([]);
+		expect(document.querySelector('.file-status').textContent).toContain('1/2');
 	});
 
 	it('discards expired background file volumes, badge and cached metadata before switching back', () => {

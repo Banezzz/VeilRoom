@@ -50,7 +50,7 @@ export function renderChatArea() {
 	chatArea.innerHTML = '';
 	roomsData[activeRoomIndex].messages.forEach(m => {
 		if (m.type === 'me') addMsg(m.text, true, m.msgType || 'text', m.timestamp, m);
-		else if (m.type === 'system') addSystemMsg(m.text, true, m.timestamp);
+		else if (m.type === 'system') addSystemMsg(m.text, true, m.timestamp, m);
 		else addOtherMsg(m.text, m.userName, m.avatar, true, m.msgType || 'text', m.timestamp, m)
 	});
 	chatArea.scrollTop = chatArea.scrollHeight;
@@ -134,6 +134,10 @@ export function addMsg(text, isHistory = false, msgType = 'text', timestamp = nu
 	if (className.includes('file-bubble') && window.fileTransfers?.get(text.fileId)?.retry) updateFileProgress(text.fileId);
 	bindActions(roomsData.at(activeRoomIndex), record, div);
 	if (!isHistory) afterMessage(chatArea, true);
+}
+
+function nearBottom(area) {
+	return area.clientHeight > 0 && area.scrollHeight - area.scrollTop - area.clientHeight < 76;
 }
 
 // Add a message from another user to the chat area
@@ -220,7 +224,7 @@ export function addOtherMsg(msg, userName = '', _avatar = '', isHistory = false,
 		const cleanSvg = svg.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
 		avatarEl.innerHTML = cleanSvg
 	}
-	const follow = chatArea.clientHeight > 0 && chatArea.scrollHeight - chatArea.scrollTop - chatArea.clientHeight < 76;
+	const follow = !isHistory && nearBottom(chatArea);
 	chatArea.appendChild(bubbleWrap);
 	bindBubble(record, bubbleWrap);
 	bindActions(roomsData.at(activeRoomIndex), record, bubbleWrap);
@@ -229,10 +233,10 @@ export function addOtherMsg(msg, userName = '', _avatar = '', isHistory = false,
 
 // Add a system message to the chat area
 // 添加系统消息到聊天区域
-export function addSystemMsg(text, isHistory = false, timestamp = null) {
+export function addSystemMsg(text, isHistory = false, timestamp = null, record = null) {
 	if (!isHistory && activeRoomIndex >= 0) {
 		const ts = timestamp || Date.now();
-		pushMessage(roomsData[activeRoomIndex], {
+		record = pushMessage(roomsData[activeRoomIndex], {
 			type: 'system',
 			text,
 			timestamp: ts
@@ -244,8 +248,10 @@ export function addSystemMsg(text, isHistory = false, timestamp = null) {
 	const div = createElement('div', {
 		class: 'bubble system'
 	}, `<span class="bubble-content">${safeText}</span>`);
+	const follow = nearBottom(chatArea);
 	chatArea.appendChild(div);
-	chatArea.scrollTop = chatArea.scrollHeight
+	bindBubble(record, div);
+	if (follow) chatArea.scrollTop = chatArea.scrollHeight;
 }
 
 // Update the style of the chat input area
