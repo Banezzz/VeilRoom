@@ -2,7 +2,7 @@
 // playwright-core in .wrangler/proof as in call-sfu-browser.js.
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { browserOptions } from '../../scripts/browser-test-options.mjs';
 import { resolve } from 'node:path';
@@ -15,6 +15,9 @@ assert(['chromium', 'firefox', 'webkit'].includes(engine));
 const security =
 	"default-src 'self'; script-src 'self'; worker-src 'self'; connect-src 'self'; media-src 'self' blob:";
 const runtime = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
+const groups = readdirSync('dist/bundles');
+assert.equal(groups.length, 1);
+const effectsRoot = 'dist/bundles/' + groups[0];
 const server = createServer((request, response) => {
 	const url = request.url;
 	response.setHeader(
@@ -43,7 +46,7 @@ const server = createServer((request, response) => {
 					? 'application/wasm'
 					: 'application/octet-stream'
 		);
-		return response.end(readFileSync((url.startsWith('/effects/') ? 'dist' : 'client') + url));
+		return response.end(readFileSync((url.startsWith('/effects/') ? effectsRoot : 'client') + url));
 	}
 	response.writeHead(404);
 	response.end();

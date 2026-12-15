@@ -1,8 +1,26 @@
 import { buildProof } from './scripts/build-proof.mjs';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
 import {
 	defineConfig
 } from 'vite';
+// The workers, worklets and model files reference one another. Address the
+// complete set by content so a running call never imports a newer processor.
+const effects = new Map([
+	['rnnoise.wasm', '@sapphi-red/web-noise-suppressor/dist/rnnoise.wasm'],
+	['vision.js', '@mediapipe/tasks-vision/vision_bundle.mjs'],
+	['engine.js', '@mediapipe/tasks-vision/wasm/vision_wasm_module_internal.js'],
+	['engine.wasm', '@mediapipe/tasks-vision/wasm/vision_wasm_module_internal.wasm'],
+].map(([name, file]) => [name, readFileSync(new URL('./node_modules/' + file, import.meta.url))]));
+const digest = createHash('sha256');
+function include(name, bytes) {
+	digest.update(JSON.stringify([name, bytes.length])).update(bytes);
+}
+const sourceDir = new URL('./client/public/effects/', import.meta.url);
+for (const name of readdirSync(sourceDir).sort()) include(name, readFileSync(new URL(name, sourceDir)));
+for (const [name, bytes] of effects) include(name, bytes);
+const group = digest.digest('hex').slice(0, 32);
+
 export default defineConfig(({ mode }) => ({
 	// Root directory
 	// 根目录
@@ -12,7 +30,7 @@ export default defineConfig(({ mode }) => ({
 	base: './',
 	// Plugins
 	// 插件
-	plugins: [buildProof(mode), {
+	plugins: [buildProof(mode, group), {
 		name: 'bundled-resources',
 		apply: 'build',
 		generateBundle() {
@@ -21,19 +39,8 @@ export default defineConfig(({ mode }) => ({
 				fileName: 'LICENSE.txt',
 				source: readFileSync(new URL('./LICENSE', import.meta.url))
 			});
-			this.emitFile({
-				type: 'asset',
-				fileName: 'effects/rnnoise.wasm',
-				source: readFileSync(new URL('./node_modules/@sapphi-red/web-noise-suppressor/dist/rnnoise.wasm', import.meta.url))
-			});
-			for (const [fileName, source] of [
-				['vision.js', 'vision_bundle.mjs'],
-				['engine.js', 'wasm/vision_wasm_module_internal.js'],
-				['engine.wasm', 'wasm/vision_wasm_module_internal.wasm']
-			]) {
-				const file = new URL('./node_modules/@mediapipe/tasks-vision/' + source, import.meta.url);
-				this.emitFile({type:'asset',fileName:'effects/' + fileName,source:readFileSync(file)});
-			}
+			for (const [name, source] of effects)
+				this.emitFile({ type: 'asset', fileName: 'effects/' + name, source });
 		}
 	}],
 	// Build options

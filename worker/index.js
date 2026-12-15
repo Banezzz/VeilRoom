@@ -206,15 +206,25 @@ export default {
 
 		// Serve static assets (supports hashed filenames and SPA fallback)
 		const assetResponse = await env.ASSETS.fetch(request);
+		// SPA fallback must never masquerade as a retired script, model or stylesheet.
+		if (/^\/(assets|bundles|effects)\//.test(path) &&
+			assetResponse.headers.get('Content-Type')?.includes('text/html')) {
+			const missing = withSecurityHeaders(new Response(null, { status: 404 }));
+			const release = assetResponse.headers.get('X-VeilRoom-Build');
+			if (release) missing.headers.set('X-VeilRoom-Build', release);
+			missing.headers.set('Cache-Control', 'no-store');
+			return missing;
+		}
 		const result = withSecurityHeaders(assetResponse);
 		// Keep the published entry byte-identical to CI, including across edge optimizers.
 		if (result.headers.get('Content-Type')?.includes('text/html') || url.pathname === '/build-proof.json') {
 			result.headers.set('Cache-Control', 'no-store, no-transform');
 		}
-		if (url.pathname === '/effects/noise-engine.js') {
+		const resource = url.pathname.replace(/^\/bundles\/[0-9a-f]{32}\//, '/');
+		if (resource === '/effects/noise-engine.js') {
 			// No imports or network access in the worker receiving local audio frames.
 			result.headers.set('Content-Security-Policy', "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'none'");
-		} else if (url.pathname === '/effects/blur-engine.js') {
+		} else if (resource === '/effects/blur-engine.js') {
 			// Segmentation loads its model from this origin.
 			result.headers.set('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'");
 		}
