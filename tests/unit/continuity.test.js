@@ -113,3 +113,61 @@ it('cancels renewal when leaving and retries a lost reply with the authenticated
 	expect(expire).not.toHaveBeenCalled();
 	expect(fetch).toHaveBeenCalledOnce();
 });
+
+it('renews TURN independently of a stopped SFU, without bypassing edge guards or revocation', async () => {
+	vi.useFakeTimers();
+	const env = { ...config(), TURN_KEY_API_TOKEN: 'T'.repeat(40) };
+	const { room, tickets, command } = managedFixture(env);
+	const r = room.meetings.rooms.get('room-relay');
+	r.meta.mediaRoute = 'n1';
+	const health = {
+		ingress: '192.0.2.2',
+		turn: true,
+		sfu: false,
+		originState: 'off',
+		originExhausted: true,
+		state: 'active',
+		weight: 1,
+		load: 0,
+		mbps: 1,
+		capacity: 100,
+		usedGB: 1,
+		limitGB: 500,
+		rooms: 0,
+		sessions: 1,
+		maxSessions: 32,
+		uptime: 42,
+		loss: 0,
+		jitter: 0,
+	};
+	let status = health;
+	const requests = [];
+	const fetchEdge = vi.fn(async (_url, opts) => {
+		const { payload } = JSON.parse(opts.body);
+		requests.push(payload.op);
+		return payload.op === 'health' ? Response.json(status) : Response.json({}, { status: 503 });
+	});
+	vi.stubGlobal('fetch', fetchEdge);
+	vi.advanceTimersByTime(46 * 60000);
+	const token = tickets.relay[0];
+	for (const guard of [
+		{ maintenance: true },
+		{ state: 'off' },
+		{ exhausted: true },
+		{ turn: false },
+		{ usedGB: 500 },
+	]) {
+		status = { ...health, ...guard };
+		expect((await renew(env, token)).ok).toBe(false);
+	}
+	status = health;
+	const response = await renew(env, token);
+	expect(response.status).toBe(200);
+	expect(requests.every((op) => op === 'health')).toBe(true);
+	expect((await renew(env, token)).status).toBe(403);
+	fetchEdge.mockImplementationOnce(async () => {
+		command('relay', 1, 'leave', { meetingId: r.meta.meetingId });
+		return Response.json(health);
+	});
+	expect((await renew(env, tickets.relay[1])).status).toBe(403);
+});
