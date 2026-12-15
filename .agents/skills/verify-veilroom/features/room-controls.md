@@ -67,6 +67,9 @@ Preconditions:
 
 - **Optional pool.** Drain a selected gateway and check the existing meeting stays bound. Start a new meeting on another healthy gateway. Disable the old path and verify both endpoints renegotiate on the other ingress without reopening capture. Assert actual selected ICE addresses, new decoded audio, ongoing presentation, route event and no direct downgrade. Confirm the site still rejects unauthorized `/stats/api/nodes` requests. Do not send real deployment credentials.
 
+- **Preflight privacy.** Set a guest to muted or listen-only before another participant starts. Require the guest to retain the setting, consent again to direct connections, and verify no speech reaches the other end. Run `node scripts/verify-microphone.mjs` with an isolated Playwright installation. Exercise changing levels, a short burst followed by silence, suspended input and a frozen running clock on both WebKit and Chromium. On a real iPhone, check the quick meter independently of the settings dialog.
+- **Repeated camera use.** Keep a listener in the room and toggle the only publishing camera more than six times. Confirm fresh encrypted playback each time and no additional session grant for each cycle.
+
 ## Gotchas
 
 - Closing the camera does not change call type. Test capacity with a fresh call after all participants leave. A local usage fixture tests admission policy only. Billing and the shared free allowance span the whole Cloudflare account.
