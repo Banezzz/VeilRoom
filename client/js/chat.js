@@ -606,6 +606,19 @@ export function setupInputPlaceholder() {
 		input.setAttribute('aria-label', t('ui.message', 'Message'));
 		input.tabIndex = 0;
 		input.spellcheck = false;
+		const viewport = window.visualViewport;
+		if (viewport) {
+			const sync = () => {
+				const container = $id('chat-container');
+				if (!container) return;
+				if (document.activeElement === input && window.innerWidth <= 768 && viewport.scale === 1)
+					container.style.setProperty('--chat-viewport', viewport.height + 'px');
+				else container.style.removeProperty('--chat-viewport');
+			};
+			viewport.addEventListener('resize', sync);
+			on(input, 'focus', sync);
+			on(input, 'blur', sync);
+		}
 	}
 	const placeholder = $('.input-field-placeholder');
 	if (!input || !placeholder) return;

@@ -349,3 +349,9 @@
 		min-height: 40px;
 	}
 }
+@media (max-width: 768px) {
+	#chat-container:focus-within,
+	#chat-container:focus-within .main {
+		max-height: var(--chat-viewport, 100dvh);
+	}
+}
