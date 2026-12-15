@@ -1,3 +1,6 @@
+import { MEDIA_DIGEST } from '../shared/media-release.js';
+import { bridgeTracks } from './topology.js';
+import { LEASE_MS } from '../shared/meeting.js';
 import { probeNodes, startProbes, saveMeasurements } from './probes.js';
 import { routeSnapshot } from './activity.js';
 import { providers, inspectNode, selectRoute, nodeRequest } from './providers.js';
@@ -9,6 +12,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 const REALTIME = 'https://rtc.live.cloudflare.com/v1';
 const MAX_SFU_SESSIONS = 6;
 const issuing = new WeakMap();
+const proofs = new WeakMap();
 const MAX_BODY_BYTES = 256 * 1024;
 const SESSION_PATH =
 	/^\/api\/calls\/sfu\/sessions\/([a-fA-F0-9]{32}(?:[a-fA-F0-9]{32})?)\/(tracks\/new|renegotiate|tracks\/close)$/;
@@ -75,6 +79,18 @@ const fail = (status) => json({ error: 'call_request_failed' }, status);
 // No user, IP or room identifier is retained. Isolate limits reset on eviction
 // and are a burst guard, not a global usage budget.
 const bursts = new Map();
+const controlBursts = new WeakMap();
+function localControlLimit(lease) {
+	const minute = Math.floor(Date.now() / 60000);
+	let bucket = controlBursts.get(lease);
+	if (!bucket || bucket.minute !== minute) {
+		bucket = { minute, count: 0 };
+		controlBursts.set(lease, bucket);
+	}
+	// One roster change can require close + subscribe + answer per receiver.
+	return ++bucket.count <= 160;
+}
+
 async function withinLimit(env, bucket, recovering = false) {
 	const scope = recovering && ['session', 'turn'].includes(bucket) ? 'recovery-' + bucket : bucket;
 	const minute = Math.floor(Date.now() / 60000);
@@ -280,6 +296,7 @@ function validBody(action, body) {
 function route(path) {
 	if (path === '/api/calls/probe') return { action: 'probe', method: 'POST' };
 	if (path === '/api/calls/probe/report') return { action: 'reportProbe', method: 'POST' };
+	if (path === '/api/calls/renew') return { action: 'renew', method: 'POST' };
 	if (path === '/api/calls/turn') return { action: 'turn', method: 'POST' };
 	if (path === '/api/calls/sfu/sessions/new') return { action: 'session', method: 'POST' };
 	const match = SESSION_PATH.exec(path);
@@ -432,6 +449,22 @@ export async function handleCallRequest(request, env, url, room) {
 	if (['/stats/api/usage', '/stats/api/policy'].includes(url.pathname)) {
 		return handleUsage(request, env, url.pathname.endsWith('/policy'));
 	}
+	if (url.pathname === '/api/calls/release') {
+		if (request.method !== 'GET') return fail(405);
+		const prev = proofs.get(env);
+		if (prev && Date.now() - prev.at < 30000) return json(prev);
+		if (!(await withinLimit(env, 'reportProof'))) return fail(429);
+		const nodes = providers(env).nodes;
+		const states = await Promise.all(nodes.map((n) => inspectNode(n)));
+		const result = {
+			digest: MEDIA_DIGEST,
+			total: nodes.length,
+			matching: states.filter((n) => n.verified && n.ok).length,
+			at: Date.now(),
+		};
+		proofs.set(env, result);
+		return json(result);
+	}
 	const available = features(env);
 	if (url.pathname === '/api/calls') {
 		if (['low', 'standard', 'high', 'auto'].includes(env.CALL_DEFAULT_QUALITY))
@@ -445,10 +478,13 @@ export async function handleCallRequest(request, env, url, room) {
 	const { action, method, sessionId } = target;
 	if (request.method !== method) return fail(405);
 	const probing = action === 'probe' || action === 'reportProbe';
-	if (!probing && !(action === 'turn' ? available.relay : available.sfu)) return fail(404);
+	const renewing = action === 'renew';
+	if (!probing && !renewing && !(action === 'turn' ? available.relay : available.sfu))
+		return fail(404);
 	const ticket = readMeetingTicket(env, request.headers.get('Authorization'));
 	if (!ticket) return fail(401);
-	if (!probing && ticket.mode.endsWith('relay') !== (action === 'turn')) return fail(403);
+	if (!probing && !renewing && ticket.mode.endsWith('relay') !== (action === 'turn'))
+		return fail(403);
 	// Route through the owning DO for live revocation and per-room SFU scope.
 	// The DO repeats the validation rather than accepting a forwarded identity.
 	if (!room) {
@@ -489,8 +525,16 @@ export async function handleCallRequest(request, env, url, room) {
 			return json({ ok: true });
 		}
 		const body = await readBody(request, sessionId ? MAX_BODY_BYTES : 256);
-		if (!validBody(action, body)) return fail(400);
-		if (!(await withinLimit(env, sessionId ? 'control' : action, lease.recoveryUntil > Date.now())))
+		if (renewing) {
+			if (!fields(body) || room.activePermit(ticket) !== lease) return fail(403);
+			if (lease.until - Date.now() > 12 * 60000) return fail(409);
+		} else if (!validBody(action, body)) return fail(400);
+		const privateSeat = sessionId && (lease.route || room.mediaMeta(ticket)?.mediaRoute);
+		if (privateSeat && privateSeat !== 'cloud') {
+			if (!localControlLimit(lease)) return fail(429);
+		} else if (
+			!(await withinLimit(env, sessionId ? 'control' : action, lease.recoveryUntil > Date.now()))
+		)
 			return fail(429);
 		const cfg = providers(env);
 		const cloud = cloudFeatures(env);
@@ -507,7 +551,7 @@ export async function handleCallRequest(request, env, url, room) {
 		if (
 			!node &&
 			monitoringEnabled(env) &&
-			(action === 'turn' || action === 'session' || action === 'tracks/new')
+			(renewing || action === 'turn' || action === 'session' || action === 'tracks/new')
 		) {
 			try {
 				if (Number(env.CALL_STOP_GB) === 0) return json({ error: 'call_budget_reached' }, 429);
@@ -524,6 +568,22 @@ export async function handleCallRequest(request, env, url, room) {
 			}
 		}
 		if (room.activePermit(ticket) !== lease) return fail(403);
+		if (renewing) {
+			const until = Date.now() + LEASE_MS;
+			if (node) {
+				const ack = await nodeRequest(node, ticket, 'renew', undefined, { until });
+				if (ack.until !== until) return fail(503);
+			}
+			if (room.activePermit(ticket) !== lease) return fail(403);
+			const token = meetingAccess(env, ticket.objectId).issue(ticket.memberId, ticket, {
+				...lease,
+				until,
+			});
+			lease.until = until;
+			lease.turns = 0;
+			room.savePermit(ticket);
+			return json({ token, remaining: until - Date.now() });
+		}
 		const remaining = Math.ceil((ticket.expires - Date.now()) / 1000);
 		if (action === 'turn') {
 			if (remaining < 60 || lease.turns >= 3) return fail(429);
@@ -543,6 +603,8 @@ export async function handleCallRequest(request, env, url, room) {
 		const path =
 			'/apps/' + env.SFU_APP_ID + '/sessions/' + (sessionId ? sessionId + '/' + action : 'new');
 		if (sessionId) {
+			if (node && action === 'tracks/new' && body.tracks[0].location === 'remote')
+				body.tracks = bridgeTracks(cfg.nodes, room, ticket, node, body.tracks);
 			const result = node
 				? await nodeRequest(node, ticket, action, sessionId, body)
 				: await upstream(path, method, env.SFU_APP_SECRET, body);
@@ -563,7 +625,7 @@ export async function handleCallRequest(request, env, url, room) {
 			room.savePermit(ticket);
 			return json({
 				sessionId: data.sessionId,
-				...(node ? { selfHosted: true } : {}),
+				...(node ? { selfHosted: true, cameraLayers: data.cameraLayers } : {}),
 				ownerToken: ownerMac(env, ticket, data.sessionId).toString('hex'),
 			});
 		} finally {

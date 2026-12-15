@@ -54,3 +54,7 @@
 	width: 100%;
 	margin: 0 0 8px;
 }
+
+#media-build-result {font-size:13px;line-height:1.5;margin-block:10px;}
+#media-build-result:empty {display:none}
+#media-build-result code {display:block;overflow-wrap:anywhere;font-size:11px;opacity:.8;margin-top:5px}

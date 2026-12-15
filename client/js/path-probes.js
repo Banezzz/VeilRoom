@@ -70,7 +70,7 @@ export async function measurePaths(count, token, parent) {
 				body: JSON.stringify({ values }),
 				mode: 'same-origin',
 				cache: 'no-store',
-				referrerPolicy: 'no-referrer',
+				referrerPolicy: 'strict-origin',
 				redirect: 'error',
 				signal: abort,
 			});

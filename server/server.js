@@ -439,29 +439,8 @@ const removeClient = (clientId, { closeSocket = false, terminateSocket = false }
 	return true;
 };
 
-const logEvent = (source, message, level) => {
-	if (level !== 'debug' || config.debug) {
-		const date = new Date();
-		const dateString =
-			date.getFullYear() +
-			'-' +
-			('0' + (date.getMonth() + 1)).slice(-2) +
-			'-' +
-			('0' + date.getDate()).slice(-2) +
-			' ' +
-			('0' + date.getHours()).slice(-2) +
-			':' +
-			('0' + date.getMinutes()).slice(-2) +
-			':' +
-			('0' + date.getSeconds()).slice(-2);
-
-		console.log(
-			'[' + dateString + ']',
-			level ? level.toUpperCase() : 'INFO',
-			source + (message ? ':' : ''),
-			message ? message : ''
-		);
-	}
+const logEvent = (_source, _message, level) => {
+ if (level === 'error') console.error('VeilRoom relay error');
 };
 
 const generateClientId = () => {

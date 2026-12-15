@@ -1,3 +1,4 @@
+import { forecast, incidents } from './forecast.js';
 const DAY = 86400000;
 const gb = 1e9;
 const sum = (rows, key) => rows.reduce((s, r) => s + (r?.[key] || 0), 0);
@@ -163,6 +164,11 @@ export function operations(root, data, t) {
 	const act = data.activity;
 	const routes = act?.routes || [];
 	item(root, 'h2', t('本周期媒体流量', 'Media egress this cycle'));
+	const alerts = incidents(nodes, t);
+	if (alerts.length) {
+		const el = item(root, 'p', alerts.join(' · '), 'ops-warning');
+		el.setAttribute('role', 'status');
+	}
 	const days = Object.entries(act?.days || {})
 		.filter(([d]) => Number(d) >= first)
 		.map(([, r]) => r);
@@ -346,6 +352,49 @@ export function operations(root, data, t) {
 			'UTC. Dedicated nodes use service interfaces. Combined nodes count public media ports. Do not add infrastructure hops to delivery totals.'
 		)
 	);
+	item(root, 'h2', t('节点运行版本与月末预测', 'Node builds and month-end forecast'));
+	const estimates = nodes
+		.filter((n) => n.ok)
+		.map((n) => {
+			const p = forecast(n);
+			const traffic = Object.entries(n.history?.days || {})
+				.filter(([d]) => Number(d) >= start)
+				.map(([, v]) => v);
+			return [
+				n.id,
+				n.verified ? t('摘要匹配', 'Matched') : t('未核实', 'Unverified'),
+				n.maintenance ? t('维护', 'Maintenance') : n.state,
+				n.bridges?.incoming ?? '—',
+				n.bridges?.outgoing ?? '—',
+				bytes(sum(traffic, 'bridge')),
+				p.estimate == null ? '—' : bytes(p.estimate * gb) + (p.provisional ? ' *' : ''),
+				p.daysLeft == null ? '—' : pretty(p.daysLeft),
+			];
+		});
+	table(
+		root,
+		[
+			t('线路', 'Path'),
+			t('媒体版本', 'Release'),
+			t('接入', 'Admission'),
+			t('级联入站', 'Imports'),
+			t('级联出站', 'Exports'),
+			t('本月级联', 'Bridge traffic'),
+			t('预计月末', 'Projection'),
+			t('剩余天数', 'Days left'),
+		],
+		estimates
+	);
+	item(
+		root,
+		'small',
+		t('当前级联会议 ', 'Cascaded meetings ') +
+			(act?.cascaded ?? '—') +
+			t(
+				' · 级联流量单列，不重复计入参会端交付量。预测结合近 7 天和近 24 小时。* 完整样本不足三天。',
+				' · Bridge traffic excludes duplicate delivery. Forecasts use recent days and hours. * Fewer than three full days.'
+			)
+	);
 	chart(root, nodes, t);
 	item(root, 'h2', t('线路健康与可用容量', 'Health and spare capacity'));
 	const rows = nodes
@@ -371,7 +420,7 @@ export function operations(root, data, t) {
 						)
 					)
 				: 0;
-			const r = routes.filter((r) => r.path === n.id);
+			const r = act?.nodes?.[n.id] ? [act.nodes[n.id]] : routes.filter((r) => r.path === n.id);
 			return [
 				n.id,
 				n.turn ? '✓' : '×',
@@ -417,8 +466,12 @@ export function operations(root, data, t) {
 		)
 	);
 	const labels = {
-		quality:t('参会端实测改善','Better participant path'),
- unreachable: t('健康检查失败', 'Health check'),
+		cascade: t('启用跨区级联', 'Cascade started'),
+		consolidate: t('合并到单节点', 'Consolidated'),
+		bridge: t('级联回退', 'Bridge fallback'),
+		maintenance: t('滚动维护', 'Maintenance'),
+		quality: t('参会端实测改善', 'Better participant path'),
+		unreachable: t('健康检查失败', 'Health check'),
 		off: t('人工停用', 'Disabled'),
 		limit: t('流量上限', 'Traffic limit'),
 		budget: t('云端保护线', 'Cloud cutoff'),

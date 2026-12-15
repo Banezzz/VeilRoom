@@ -104,7 +104,7 @@ sequenceDiagram
 | --- | ---: | ---: | --- |
 | Direct P2P | 12 | 4 | Browsers send to each peer. [Cloudflare’s free STUN service](https://developers.cloudflare.com/realtime/turn/faq/) helps discover addresses. Callers may see one another's public IPs. Restrictive networks can block direct connections. |
 | TURN relay | 12 | 4 | Each pair exchanges media through a relay. Peers see the relay address. The relay sees IPs and timing. Useful for small groups that need IP privacy or cannot connect directly. |
-| SFU forwarding | 16 | 16 | Each publisher uploads one copy of each track. The SFU forwards it to subscribers. Peers do not need to exchange IPs. The service sees connection and track metadata. Suitable for larger meetings. |
+| SFU forwarding | 16 | 16 | Self-hosted publishers can encode two independently encrypted camera layers. The SFU forwards it to subscribers. Peers do not need to exchange IPs. The service sees connection and track metadata. Suitable for larger meetings. |
 
 Limits include the initiator and apply to the call only. In a ten-person call each P2P or TURN client uploads nine copies of its audio. An SFU client uploads one. Actual capacity depends on devices, upload bandwidth and network conditions.
 
@@ -116,7 +116,15 @@ Limits include the initiator and apply to the call only. In a ten-person call ea
 4. **Manage.** The host can lock the meeting, request a mute, remove participants, transfer the role or end the call for everyone. A mute request requires the recipient's agreement. Locking, denying or removing a participant does not remove them from chat.
 5. **Leave.** An admitted member can take over after an explicit host departure. A disconnected host can recover within 20 seconds using a one-time proof held in the same page's memory. Reloading or closing the page loses that proof. The relay handles succession on the next synchronization after the grace period. Empty rooms lose their settings.
 
-**Automatic selection** prefers SFU, then TURN. Direct calls require consent. When enabled, the optional **Test routes on join** control sends short parallel WebRTC probes. Candidate gateways see the connecting IP. Chat and direct calls do not probe. Each meeting uses one route. The server re-evaluates the actual roster as people join or leave. A substantial improvement can trigger a coordinated change for everyone. No headcount input is required.
+**Automatic selection** prefers SFU, then TURN. Direct calls require consent. When enabled, the optional **Test on join and during calls** control sends short parallel WebRTC probes. Candidate gateways see the connecting IP. Chat and direct calls do not probe. The room shares a controller decision. Non-cascaded calls use one path. The server re-evaluates the actual roster as people join or leave. A substantial improvement can trigger a coordinated change for everyone. No headcount input is required.
+
+### Call continuity and multi-region meetings
+
+- An enabled probe can run again as quality degrades or periodically during the call. Live diagnostics include round-trip time, loss, jitter, resolution and probable bottlenecks. Automatic layouts follow the active speaker while respecting explicit pins.
+- Compatible self-hosted nodes receive two independently encrypted VP8 camera tracks, each with its own key and counter. Gallery tiles, document mode and constrained paths can select the smaller stream. Audio and presentations take priority over cameras.
+- Short managed-call interruptions suspend media for up to 20 seconds. Recovery requires admission to the same meeting. Direct calls need fresh consent. Reloading discards credentials and requires signing into the room again. A recent reload can reopen preflight for confirmation. A newly available microphone recovers muted. Camera restart requires confirmation.
+- With cascading enabled, different regions can subscribe to encrypted RTP across SFUs. Browser keys remain in the authenticated peer channels. Planned changes prepare parallel connections before participants commit together. Hard failures or insufficient capacity can interrupt calls.
+- Build verification also compares reported self-hosted media digests. This relies on honest server reporting and cannot attest host memory. The operator dashboard displays bridge traffic, forecasts and health alerts. Browser notifications require permission and an open dashboard.
 
 ### Invitations and message lifetime
 
@@ -164,7 +172,7 @@ Direct calls work on Workers, Docker and standalone Node.js without managed cred
 | `TURN_KEY_ID`, `TURN_KEY_API_TOKEN` | The `uid` and `secret` returned when you [create a TURN key](https://developers.cloudflare.com/realtime/turn/generate-credentials/). |
 | `SFU_APP_ID`, `SFU_APP_SECRET` | The App ID and App Secret from [SFU app setup](https://developers.cloudflare.com/realtime/sfu/get-started/connection-patterns/). |
 
-[The hosted instance](https://privacy.curvlabs.xyz/) uses public access. New deployments default to restricted access. Both policies require admission and short-lived, member-, meeting- and transport-scoped tickets. Each managed join lasts up to 55 minutes. Leaving or removal revokes site authorization for that ticket. Already issued TURN credentials can remain valid at the provider until expiry. Keep long-lived credentials out of clients, invitations and Git. Check `relay` and `sfu` at `/api/calls` and verify actual connectivity between devices.
+[The hosted instance](https://privacy.curvlabs.xyz/) uses public access. New deployments default to restricted access. Both policies require admission and short-lived, member-, meeting- and transport-scoped tickets. Each managed ticket lasts 55 minutes. Active authorized seats renew it before expiry and rotate sending keys. Expired seats cannot use the previous grant. Leaving or removal revokes site authorization for that ticket. Already issued TURN credentials can remain valid at the provider until expiry. Keep long-lived credentials out of clients, invitations and Git. Check `relay` and `sfu` at `/api/calls` and verify actual connectivity between devices.
 
 ### Cost and usage
 

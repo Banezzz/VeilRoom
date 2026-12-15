@@ -5,6 +5,8 @@ services:
       args:
         MEDIA_BUILD: managed
     restart: unless-stopped
+    mem_limit: 768m
+    memswap_limit: 768m
     ports: ["127.0.0.1:8080:80"]
     environment:
       MEDIA_PROVIDER: self-hosted

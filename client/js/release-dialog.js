@@ -1,3 +1,4 @@
+import { MEDIA_DIGEST } from '../../shared/media-release.js';
 import { getCurrentLanguage } from './util.i18n.js';
 import { knownBuild, verifyRelease } from './release-proof.js';
 import '../css/private-dialog.css';
@@ -50,9 +51,11 @@ function openVerification() {
  <p class="build-consent"></p>
  <button type="button" class="primary"></button>
  <div class="build-result" role="status" aria-live="polite"></div>
+ <div id="media-build-result" role="status"></div>
  <div class="build-links"></div>
  <details><summary>${t('这能证明什么？', 'What does this prove?')}</summary>
  <p>${t('核验会重新下载本站的聊天与会议前端文件，并与 GitHub Actions 为该提交发布的 SHA-256 摘要比对。还会检查本页脚本和样式引用。', 'The check downloads fresh copies of the chat and meeting client, compares them to the SHA-256 record published by GitHub Actions for this commit and checks this page’s script and style references.')}</p>
+ <p>${t('媒体核验比对自建入口和 SFU 启动时报告的运行源码与依赖清单摘要。它不覆盖云端媒体、系统配置、安装包实际内容或内存状态，无法排除服务端伪报。', 'Media checks compare startup reports from self-hosted gateways and SFUs with the source and dependency manifest digest. They cannot verify cloud providers, host configuration, installed dependencies, in-memory behavior or an operator’s honesty.')}</p>
  <p>${t('页面本身也可能被修改。结果无法证明内存中的全部代码、服务端行为或对方设备安全。重要会议请从独立设备打开可信仓库，按 README 复核，并与对方核对身份验证码。', 'This page could itself be altered. The check cannot attest all running code, the server or other devices. For sensitive meetings, verify independently from the trusted repository using the README and compare safety numbers with peers.')}</p>
  </details>`;
 	const find = (selector) => view.querySelector(selector);
@@ -60,7 +63,9 @@ function openVerification() {
 		status = find('.build-result'),
 		links = find('.build-links');
 	const valid = knownBuild(build);
-	find('strong').textContent = valid ? build.repository + ' · v' + build.version : t('来源未知', 'Unknown source');
+	find('strong').textContent = valid
+		? build.repository + ' · v' + build.version
+		: t('来源未知', 'Unknown source');
 	find('code').textContent = valid
 		? build.commit
 		: t('构建未提供可核验的提交。', 'No verifiable commit was provided.');
@@ -147,6 +152,39 @@ function openVerification() {
 	action.onclick = async () => {
 		if (action.disabled) return;
 		controller = new AbortController();
+		const info = find('#media-build-result');
+		info.textContent = t('正在核验自建媒体程序…', 'Checking media services…');
+		const media = fetch('/api/calls/release', {
+			mode: 'same-origin',
+			cache: 'no-store',
+			redirect: 'error',
+			signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6500)]),
+		})
+			.then((r) => (r.ok ? r.json() : null))
+			.then((r) => {
+				if (
+					!r ||
+					!Number.isInteger(r.total) ||
+					!Number.isInteger(r.matching) ||
+					r.digest !== MEDIA_DIGEST
+				)
+					throw Error();
+				if (!r.total) {
+					info.textContent = t('本站未配置自建媒体。', 'No self-hosted media configured.');
+					return;
+				}
+				info.textContent =
+					t('自建媒体程序摘要匹配 ', 'Media digests matched ') + r.matching + '/' + r.total;
+				if (r.matching !== r.total)
+					info.textContent += t(' · 有节点离线或版本不同', ' · unavailable or different build');
+				const code = document.createElement('code');
+				code.textContent = 'SHA-256 · ' + MEDIA_DIGEST;
+				info.append(code);
+			})
+			.catch(() => {
+				info.textContent = t('未能核验自建媒体程序', 'Media verification unavailable');
+			});
+
 		publishStatus('checking');
 		const timer = setTimeout(() => controller.abort(), 90000);
 		action.disabled = true;
@@ -163,6 +201,7 @@ function openVerification() {
 				},
 				pageMatches
 			);
+			await media;
 			if (view.open) showResult(controller.signal.aborted ? { state: 'unavailable' } : result);
 		} catch {
 			showResult({ state: 'unavailable' });

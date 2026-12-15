@@ -1,10 +1,12 @@
+import {deflateSync,inflateSync} from 'fflate';
+import {findSource,topology,routeSet,maintenanceTarget} from './topology.js';
 import { groupScores, reconsider } from './probes.js';
 import { observeRoutes } from './activity.js';
 import { groupUpgrade, providers, inspectNode, eligible, releaseSeat, chooseRoute } from './providers.js';
 import { isMeter, createMeter, recordTraffic, budgetSnapshot } from './traffic.js';
 import { Buffer } from 'node:buffer';
 import { handleCallRequest, meetingAccess } from './calls.js';
-import { MeetingDirectory } from '../shared/meeting.js';
+import { MeetingDirectory,mediaSeat } from '../shared/meeting.js';
 import {
 	RELAY_PROTOCOL_VERSION,
 	RELAY_AES_KEY_BYTES,
@@ -27,6 +29,18 @@ import {
 	getTime
 } from './utils.js';
 
+// Two sets of session capabilities can coexist briefly during a handover.
+// Keep ordinary attachments unchanged and compress large server-owned metadata.
+function packMeeting(value){
+ if(!value)return value;
+ const raw=JSON.stringify(value);
+ if(raw.length<1050)return value;
+ return {compressed:deflateSync(new TextEncoder().encode(raw),{level:1})};
+}
+function unpackMeeting(value){
+ if(!value?.compressed)return value;
+ return JSON.parse(new TextDecoder().decode(inflateSync(value.compressed)));
+}
 const IDENTITY_STORAGE_KEY = 'mlDsaKeyPair';
 const KEY_ROTATION_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const MAX_CLIENT_HELLO_BYTES = 4096;
@@ -310,7 +324,7 @@ export class ChatRoom {
 				}
 			}
 		} catch (error) {
-			console.error('Error initializing ML-DSA-65 identity:', error);
+			logEvent('identity', null, 'error');
 			throw error;
 		}
 	}
@@ -378,7 +392,7 @@ export class ChatRoom {
 				};
 				this.socketToClientId.set(ws, clientId);
 				if (channel) {
-					this.meetings.restore(channel, clientId, attachment.meeting);
+					this.meetings.restore(channel, clientId, unpackMeeting(attachment.meeting));
 					if (!this.channels[channel]) {
 						this.channels[channel] = [clientId];
 					} else {
@@ -437,7 +451,7 @@ export class ChatRoom {
 					clientId,
 					seen: client.seen,
 					channel: client.channel,
-					meeting: this.meetings.attachment(client.channel, clientId),
+					meeting: packMeeting(this.meetings.attachment(client.channel, clientId)),
 					c2sKeyB64: bytesToBase64(client.c2sKey),
 					s2cKeyB64: bytesToBase64(client.s2cKey),
 					sendSeq: client.sendSeq,
@@ -472,7 +486,7 @@ export class ChatRoom {
 
 	mediaMeta(ticket) {
 		const channel = this.clients[ticket.memberId]?.channel;
-		return this.meetings.rooms.get(channel)?.meta;
+		return mediaSeat(this.meetings.rooms.get(channel),ticket)?.meta;
 	}
 
 	persistMedia(ticket) {
@@ -500,6 +514,7 @@ export class ChatRoom {
 		)
 			return;
 		room.checkedAt = Date.now();
+ if(this.meetings.planActive(room))return;
 		this.meetings.observe?.(room);
 		const pool = providers(this.env);
 		if (pool.nodes.length) {
@@ -542,9 +557,23 @@ export class ChatRoom {
 				}
 			} else {
 				const node = pool.nodes.find((n) => n.id === mediaRoute);
-				const health = node && (await inspectNode(node));
+				const split=routeSet(room);
+ const all=split.size>1?await Promise.all(pool.nodes.map(n=>inspectNode(n,undefined,false,meetingId))):null;
+ const health = all?all.find(r=>r.id===mediaRoute):node && (await inspectNode(node));
 				if (this.meetings.rooms.get(channel)?.meta.meetingId !== meetingId) return;
-				if (health && eligible(health, mode.endsWith('sfu') ? 'sfu' : 'turn', true)) {
+				if(health?.maintenance||all?.some(n=>n.maintenance)){
+ const reports=all||await Promise.all(pool.nodes.map(n=>inspectNode(n)));
+ const destination=maintenanceTarget(room,reports);
+ if(destination){this.meetings.migrate(channel,meetingId,mediaRoute,destination,'maintenance',new Map());return;}
+ }
+ if(all&&all.some(n=>split.has(n.id)&&(!eligible(n,'sfu',true)||n.bridgeFailure))){
+ if((room.failures=(room.failures||0)+1)<2)return;
+ const healthy=all.filter(n=>eligible(n,'sfu')&&n.sessions+room.members.size*2<=n.maxSessions);
+ if(healthy.length)this.meetings.migrate(channel,meetingId,mediaRoute,healthy[0].id,'bridge',new Map());
+ else await replace('unreachable');
+ return;
+ }
+ if (health && eligible(health, mode.endsWith('sfu') ? 'sfu' : 'turn', true)) {
 					room.failures = 0;
 					const group = groupScores(room);
 					if (reconsider(room, group)) {
@@ -552,7 +581,10 @@ export class ChatRoom {
 							pool.nodes.map((n) => (n.id === mediaRoute ? health : inspectNode(n)))
 						);
 						if (this.meetings.rooms.get(channel) !== room || room.meta.meetingId !== meetingId || room.meta.checkedSamples !== group.count) return;
-      const preferred = groupUpgrade(reports, room, group);
+      const plan=topology(pool.nodes,reports,room);
+ if(plan){this.meetings.migrate(channel,meetingId,mediaRoute,plan.primary,plan.reason,plan.routes);return;}
+ if(split.size>1)return;
+ const preferred = groupUpgrade(reports, room, group);
 						if (preferred)
 							this.meetings.migrate(channel, meetingId, mediaRoute, preferred, 'quality');
 					}
@@ -582,8 +614,8 @@ export class ChatRoom {
 		const client = this.clients[ticket.memberId];
 		if (ticket.objectId !== this.objectId || ticket.expires <= Date.now() || client?.connection?.readyState !== 1)
 			return null;
-		const seat = this.meetings.attachment(client.channel, ticket.memberId);
-		const lease = seat?.member.lease;
+		const seat=mediaSeat(this.meetings.rooms.get(client.channel),ticket);
+ const lease=seat?.lease;
 		if (!lease || lease.epoch !== ticket.epoch || lease.until !== ticket.expires ||
 			seat.meta.meetingId !== ticket.meetingId || seat.meta.mode !== ticket.mode ||
 			(!seat.meta.authorized && this.env.CALL_HOST_ACCESS !== 'public')) return null;
@@ -594,16 +626,12 @@ export class ChatRoom {
 		this._persistAttachment(ticket.memberId);
 	}
 
-	isRoomSession(ticket, sessionId) {
-		const channel = this.clients[ticket.memberId]?.channel;
-		const members = this.meetings.rooms.get(channel)?.members;
-		if (!members) return false;
-		for (const [id, member] of members) {
-			if (id !== ticket.memberId && this.clients[id]?.connection?.readyState === 1 &&
-				member.lease?.until > Date.now() && member.lease.sessions.includes(sessionId)) return true;
-		}
-		return false;
-	}
+	sourceRoute(ticket,sid){
+ const src=findSource(this.meetings.rooms.get(this.clients[ticket.memberId]?.channel),ticket,sid);return src&&this.clients[src.member]?.connection.readyState===1?src:null;
+ }
+isRoomSession(ticket,sessionId){
+ return !!this.sourceRoute(ticket,sessionId);
+ }
 
 	async fetch(request) {
 		if (this.collect) return this.collect(request);

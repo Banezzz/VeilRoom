@@ -1,0 +1,142 @@
+// Only compute a split when every seat has fresh measurements and the operator
+// supplied a link cost for each pair. No client can select a relay address.
+import { signedRequest } from '../shared/media-gateway.js';
+import { eligible, score } from './providers.js';
+
+export function topology(nodes, reports, room, now = Date.now()) {
+	const m = room.meta;
+	if (
+		!m.mode?.endsWith('sfu') ||
+		m.mediaRoute === 'cloud' ||
+		(m.moves || 0) >= 3 ||
+		m.cascadeBlocked
+	)
+		return;
+	const seats = Array.from(room.members, ([id, member]) => ({ id, lease: member.lease })).filter(
+		(x) => x.lease
+	);
+	if (!seats.length) return;
+	const options = reports.filter(
+		(r) => r.bridgeReady && eligible(r, 'sfu') && nodes.find((n) => n.id === r.id)?.links
+	);
+	if (!options.length) return;
+	const current = seats.map((s) => s.lease.route || m.mediaRoute);
+	const different = new Set(current).size > 1;
+	if (seats.length < 3 || seats.some((s) => !s.lease.paths || now - s.lease.sampledAt > 180000)) {
+		if (!different || seats.length >= 3) return;
+		const direct = options.find((n) => n.sessions + seats.length * 2 <= n.maxSessions);
+		return direct && { primary: direct.id, routes: new Map(), reason: 'consolidate' };
+	}
+	const map = new Map(nodes.map((n) => [n.id, n.links]));
+	function cost(i, id) {
+		const a = seats.at(i).lease.paths[id];
+		const report = options.find((r) => r.id === id);
+		return a === undefined || !report ? Infinity : a + Math.min(80, score(report) * 1.4);
+	}
+	function cross(x, y) {
+		if (x === y) return 0;
+		const ab = map.get(x)?.[y],
+			ba = map.get(y)?.[x];
+		return [ab, ba].every((ms) => Number.isFinite(ms) && ms > 0 && ms <= 2000)
+			? Math.max(ab, ba) + 16
+			: Infinity;
+	}
+	function estimated(paths) {
+		let total = 0,
+			peak = 0,
+			pairs = 0;
+		for (let i = 0; i < paths.length; i++)
+			for (let j = i + 1; j < paths.length; j++) {
+				const x = paths.at(i),
+					y = paths.at(j);
+				const ms = (cost(i, x) + cost(j, y) + cross(x, y)) / 2;
+				total += ms;
+				peak = Math.max(ms, peak);
+				pairs++;
+			}
+		return (total / pairs) * 0.8 + peak * 0.2;
+	}
+	const plans = options.map((r) => seats.map(() => r.id));
+	const split = seats.map(
+		(_, i) => options.slice().sort((a, b) => cost(i, a.id) - cost(i, b.id))[0].id
+	);
+	if (new Set(split).size > 1) plans.push(split);
+	const feasible = plans.filter((plan) =>
+		options.every((r) => {
+			const count = plan.filter((id) => id === r.id).length;
+			return (
+				!count || (r.sessions + count * 2 <= r.maxSessions && r.mbps + count * 3 <= r.capacity)
+			);
+		})
+	);
+	const best = feasible.sort((a, b) => estimated(a) - estimated(b))[0];
+	if (!best || !Number.isFinite(estimated(best)) || estimated(current) - estimated(best) < 15)
+		return;
+	const routes = new Map();
+	for (const [i, seat] of seats.entries()) routes.set(seat.id, best.at(i));
+	return { primary: best[0], routes, reason: new Set(best).size > 1 ? 'cascade' : 'consolidate' };
+}
+
+export function bridgeTracks(nodes, room, ticket, destination, tracks) {
+	return tracks.map((t) => {
+		const source = room.sourceRoute?.(ticket, t.sessionId);
+		if (!source || source.id === destination.id) return t;
+		const n = nodes.find((x) => x.id === source.id);
+		if (!n?.links?.[destination.id] || !destination.links?.[source.id])
+			throw Error('Unknown bridge');
+		return {
+			...t,
+			grant: signedRequest(n, {
+				op: 'pipe',
+				scope: ticket.meetingId,
+				owner: source.owner,
+				expires: source.until,
+				sessionId: t.sessionId,
+				trackName: t.trackName,
+			}),
+		};
+	});
+}
+export function findSource(room, ticket, sid) {
+	if (!room || !ticket.meetingId) return;
+	const staged =
+		room.meta.preparing?.id === ticket.meetingId && room.meta.preparing.until > Date.now();
+	if (!staged && room.meta.meetingId !== ticket.meetingId) return;
+	for (const [id, m] of room.members) {
+		const l = staged ? m.next : m.lease;
+		if (id !== ticket.memberId && l?.until > Date.now() && l.sessions.includes(sid))
+			return {
+				id: l.route || room.meta.mediaRoute || 'cloud',
+				owner: l.epoch,
+				until: l.until,
+				member: id,
+			};
+	}
+}
+export function routeSet(room) {
+	return new Set([
+		room.meta.mediaRoute,
+		...Array.from(room.members.values(), (m) => m.lease?.route).filter(Boolean),
+	]);
+}
+
+export function maintenanceTarget(room, reports) {
+	const paths = routeSet(room);
+	const seats = [...room.members.values()].filter((m) => m.lease);
+	if (
+		!room.meta.mode?.endsWith('sfu') ||
+		!seats.length ||
+		!seats.every((m) => m.lease.warm && m.lease.until > Date.now() + 120000)
+	)
+		return;
+	if ((room.meta.moves || 0) >= 4 || room.meta.lastMove > Date.now() - 30000) return;
+	if (!reports.some((n) => paths.has(n.id) && n.maintenance)) return;
+	const choices = reports.filter(
+		(n) =>
+			!n.maintenance &&
+			eligible(n, 'sfu') &&
+			n.sessions + 2 * seats.length <= n.maxSessions &&
+			n.capacity - n.mbps >= seats.length * 3
+	);
+	return choices.sort((a, b) => score(a) - score(b))[0]?.id;
+}

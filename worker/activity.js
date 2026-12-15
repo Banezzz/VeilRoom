@@ -2,7 +2,19 @@
 import { randomBytes } from 'node:crypto';
 const day = 86400000;
 const route = /^(direct|cloud|n[1-9][0-9]{0,3})$/;
-const reasons = ['unreachable', 'limit', 'off', 'budget', 'fallback', 'quality', 'ended'];
+const reasons = [
+	'unreachable',
+	'limit',
+	'off',
+	'budget',
+	'fallback',
+	'quality',
+	'cascade',
+	'consolidate',
+	'bridge',
+	'maintenance',
+	'ended',
+];
 const id = 'https://meter.internal/routes';
 export function activity(storage) {
 	const live = new Map();
@@ -57,7 +69,10 @@ export function activity(storage) {
 				if (reason === 'ended') row.missed++;
 				dirty = true;
 			}
-			if (people) live.set(key, { path, kind, people, at: now });
+			const distribution = Object.entries(msg.distribution || {}).filter(
+				([p, c]) => route.test(p) && Number.isInteger(c) && c > 0 && c <= 16
+			);
+			if (people) live.set(key, { path, kind, people, at: now, distribution });
 			else live.delete(key);
 			if (dirty) {
 				for (const k of Object.keys(totals.days)) if (Number(k) < d - 30) delete totals.days[k];
@@ -71,8 +86,17 @@ export function activity(storage) {
 			if (saved) totals = saved;
 			totals.loaded = true;
 		}
-		const routes = [];
-		for (const { path, kind, people } of live.values()) {
+		const routes = [],
+			nodes = {};
+		let cascaded = 0;
+		for (const { path, kind, people, distribution } of live.values()) {
+			if (distribution.length > 1) cascaded++;
+			for (const [name, n] of distribution) {
+				const row = (nodes[name] ??= { rooms: 0, people: 0 });
+				row.rooms++;
+				row.people += n;
+			}
+
 			let row = routes.find((r) => r.path === path && r.kind === kind);
 			if (!row) {
 				row = { path, kind, people: 0, rooms: 0 };
@@ -81,7 +105,7 @@ export function activity(storage) {
 			row.rooms++;
 			row.people += people;
 		}
-		return { routes, days: totals.days, events: totals.events };
+		return { routes, nodes, cascaded, days: totals.days, events: totals.events };
 	}
 	return (msg) => {
 		const task = serial.then(() => update(msg));
@@ -119,7 +143,22 @@ export function observeRoutes(env, directory, wait) {
 			now - monitor.at < 24000
 		)
 			return;
-		const msg = { key: monitor.key, path, kind: monitor.kind, people, started, ...change };
+		const distribution = {};
+		if (active)
+			for (const member of room.members.values()) {
+				if (!member.lease) continue;
+				const n = member.lease.route || path;
+				distribution[n] = (distribution[n] || 0) + 1;
+			}
+		const msg = {
+			key: monitor.key,
+			path,
+			kind: monitor.kind,
+			people,
+			started,
+			distribution,
+			...change,
+		};
 		if (!active) msg.seconds = (now - monitor.since) / 1000;
 		if (!monitor.path && path === 'cloud' && env.MEDIA_PROVIDER === 'hybrid')
 			Object.assign(msg, { reason: 'fallback', from: 'cloud', to: 'cloud' });

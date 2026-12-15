@@ -117,6 +117,7 @@ const toolbar = `
 const settings = `
 	${deviceSettings}
 	<div id="call-active-settings">
+ <p id="call-live-summary" class="call-live-summary"></p>
 		<div class="call-options">
 			<label class="call-field">
 				<span data-call-label="quality"></span>

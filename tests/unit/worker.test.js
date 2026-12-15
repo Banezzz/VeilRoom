@@ -200,7 +200,8 @@ describe('worker/utils.js', () => {
 		logEvent('message-decrypted', { secret: 'channel-alpha' }, 'debug');
 		expect(spy).not.toHaveBeenCalled();
 
-		logEvent('worker-error', 'boom', 'error');
+		logEvent('worker-error', ['private-id',new Error('private chat')], 'error');
+  expect(spy).toHaveBeenCalledWith('VeilRoom relay error');
 		expect(spy).toHaveBeenCalledTimes(1);
 	});
 
@@ -954,7 +955,8 @@ describe('ChatRoom & Worker WebSocket security, sharding, and PQ v3 signaling', 
 			owner: alice.clientId, presenter: bob.clientId, meetingId, authorized: true,
 			participants: [alice.clientId, bob.clientId]
 		});
-		expect(room.isRoomSession({ memberId: alice.clientId }, sessions.at(-1))).toBe(true);
+		expect(room.isRoomSession({ memberId: alice.clientId,meetingId }, sessions.at(-1))).toBe(true);
+  expect(room.isRoomSession({ memberId: alice.clientId,meetingId:'wrong' }, sessions.at(-1))).toBe(false);
 		await room.webSocketClose(alice.socket, 1000, '', true);
 		room = new ChatRoom(state, env);
 		await Promise.all(state.barriers);

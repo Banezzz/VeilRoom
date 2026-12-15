@@ -16,6 +16,7 @@ export function serve({ key, processRequest, host = '127.0.0.1', port }) {
 		res.setHeader('Cache-Control', 'no-store');
 		res.setHeader('Content-Type', 'application/json');
 		function fail(status) {
+			if (res.headersSent || res.destroyed) return res.destroy();
 			res.writeHead(status);
 			res.end('{}');
 		}
@@ -48,7 +49,13 @@ export function serve({ key, processRequest, host = '127.0.0.1', port }) {
 				return fail(403);
 			seen.set(nonce, now + 61000);
 			const result = await processRequest(payload);
-			res.end(JSON.stringify(result));
+			if (typeof result === 'function') await result(res);
+			else {
+				const raw = JSON.stringify(result);
+				if (payload.op === 'health')
+					res.setHeader('x-veil-response', mac(key, 'reply:' + nonce + ':' + raw));
+				res.end(raw);
+			}
 		} catch {
 			fail(503);
 		}

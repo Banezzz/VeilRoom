@@ -72,6 +72,8 @@ export function meshPeer({
 	let receivedDescription = false;
 	let chain = Promise.resolve();
 	let closed = false;
+	let rotation = 0,
+		receivedRotation = 0;
 	let candidates = 0;
 	let generation = 0;
 	let restarting = false;
@@ -305,6 +307,29 @@ export function meshPeer({
 	function receive(data) {
 		if (!data || closed) return;
 		const { description, candidate, sources, demand, keys } = data;
+		if (data.rotate) {
+			if (
+				!receivedDescription ||
+				!Number.isSafeInteger(data.rotate) ||
+				data.rotate <= receivedRotation
+			)
+				return;
+			const next = new Map(Object.entries(data.rotateKeys || {}));
+			if (
+				next.size !== slots.length ||
+				new Set(next.values()).size !== slots.length ||
+				slots.some((role) => typeof next.get(role) !== 'string' || !KEY.test(next.get(role)))
+			)
+				return;
+			receivedRotation = data.rotate;
+			for (const role of slots)
+				worker.postMessage({
+					tag: tag(remoteSession, localSession, role),
+					secret: next.get(role),
+					encrypt: false,
+				});
+			return;
+		}
 		if (data.restart && offerer && data.generation === generation) return reconnect();
 		if (description) {
 			if (
@@ -394,6 +419,26 @@ export function meshPeer({
 		close,
 		receive,
 		restart: reconnect,
+		renew(next) {
+			if (closed) return;
+			if (next?.iceTransportPolicy !== 'relay' || config.iceTransportPolicy !== 'relay')
+				throw Error('Relay required');
+			pc.setConfiguration({
+				...pc.getConfiguration(),
+				iceServers: next.iceServers,
+				iceTransportPolicy: 'relay',
+			});
+			if (!sentDescription || !receivedDescription) return;
+			const rotateKeys = Object.fromEntries(slots.map((role) => [role, newSecret()]));
+			send({ rotate: ++rotation, rotateKeys });
+			for (const role of slots)
+				worker.postMessage({
+					tag: tag(localSession, remoteSession, role),
+					secret: Reflect.get(rotateKeys, role),
+					encrypt: true,
+				});
+			if (offerer) reconnect();
+		},
 		setQuality: monitor.setQuality,
 		setAudio: (track) => replace('mic', track),
 		setVideo: (track) => replace('camera', track),

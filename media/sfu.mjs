@@ -1,3 +1,4 @@
+import { links, publishPipe } from './bridge.mjs';
 import { RTCPeerConnection } from 'werift';
 import { randomBytes } from 'node:crypto';
 import { edgeSDP } from '../shared/media-gateway.js';
@@ -24,6 +25,7 @@ function browserDescription(d) {
 
 export function forwarding({ ingress, bind, first = 51000, last = 51126, max = 64 }) {
 	const sessions = new Map();
+	const bridges = links();
 	function drop(s) {
 		if (!sessions.delete(s.id)) return;
 		for (const sub of sessions.values())
@@ -31,6 +33,7 @@ export function forwarding({ ingress, bind, first = 51000, last = 51126, max = 6
 				if (link.source === s) unlink(sub, mid);
 			}
 		for (const mid of s.sources.keys()) unlink(s, mid);
+		for (const end of s.pipes) end();
 		s.published.clear();
 		s.pc.close().catch(() => {});
 	}
@@ -60,7 +63,7 @@ export function forwarding({ ingress, bind, first = 51000, last = 51126, max = 6
 		if (op === 'tracks/close' || sessionDescription) {
 			if (sessionDescription?.type !== 'offer') throw Error();
 			if (op === 'tracks/new') {
-				if (s.direction === 'subscribe' || s.published.size + tracks.length > 4) throw Error();
+				if (s.direction === 'subscribe' || s.published.size + tracks.length > 5) throw Error();
 				s.direction = 'publish';
 			} else if (op === 'tracks/close') {
 				for (const { mid } of tracks) {
@@ -87,44 +90,64 @@ export function forwarding({ ingress, bind, first = 51000, last = 51126, max = 6
 		if (op !== 'tracks/new' || s.direction === 'publish' || s.sources.size + tracks.length > 64)
 			throw Error();
 		s.direction = 'subscribe';
-		const added = tracks.map(({ sessionId, trackName }) => {
-			const source = sessions.get(sessionId);
-			if (
-				!source ||
-				source.scope !== s.scope ||
-				source.owner === s.owner ||
-				source.expires <= Date.now()
+		const remote = await Promise.all(
+			tracks.map(async (t) =>
+				t.grant ? bridges.acquire(s, t.sessionId, t.trackName, t.grant) : null
 			)
-				throw Error();
-			const pub = source.published.get(trackName);
-			if (!pub) return { sessionId, trackName, errorCode: 'not_found_track_error' };
-			const tx = pc.addTransceiver(pub.receiver.track, { direction: 'sendonly' });
-			const unsubscribe =
-				pub.kind === 'video'
-					? tx.sender.onPictureLossIndication.subscribe(() => {
-							const ssrc = pub.receiver.track.ssrc;
-							if (ssrc) pub.receiver.sendRtcpPLI(ssrc).catch(() => {});
-						}).unSubscribe
-					: null;
-			return { source, tx, unsubscribe, name: trackName, sessionId, trackName };
-		});
-		const active = added.filter((x) => x.tx);
-		if (!active.length) return { tracks: added };
-		await pc.setLocalDescription(await pc.createOffer());
-		for (const link of active) {
-			if (link.source.published.get(link.name) == null) throw Error();
-			s.sources.set(link.tx.mid, link);
+		);
+		if (!sessions.has(s.id)) {
+			for (const link of remote) link?.release();
+			throw Error();
 		}
-		return {
-			tracks: added.map(({ tx, sessionId, trackName, errorCode }) => ({
-				mid: tx?.mid,
-				sessionId,
-				trackName,
-				errorCode,
-			})),
-			sessionDescription: edgeSDP(pc.localDescription, ingress, first, last),
-			requiresImmediateRenegotiation: true,
-		};
+		let added;
+		try {
+			added = tracks.map(({ sessionId, trackName, grant }, index) => {
+				if (grant) {
+					const feed = remote.at(index);
+					if (!feed) return { sessionId, trackName, errorCode: 'not_found_track_error' };
+					const tx = pc.addTransceiver(feed.track, { direction: 'sendonly' });
+					return { tx, unsubscribe: feed.release, name: trackName, sessionId, trackName };
+				}
+
+				const source = sessions.get(sessionId);
+				if (!source || source.expires <= Date.now())
+					return { sessionId, trackName, errorCode: 'not_found_track_error' };
+				if (source.scope !== s.scope || source.owner === s.owner) throw Error();
+				const pub = source.published.get(trackName);
+				if (!pub) return { sessionId, trackName, errorCode: 'not_found_track_error' };
+				const tx = pc.addTransceiver(pub.receiver.track, { direction: 'sendonly' });
+				const unsubscribe =
+					pub.kind === 'video'
+						? tx.sender.onPictureLossIndication.subscribe(() => {
+								const ssrc = pub.receiver.track.ssrc;
+								if (ssrc) pub.receiver.sendRtcpPLI(ssrc).catch(() => {});
+							}).unSubscribe
+						: null;
+				return { source, tx, unsubscribe, name: trackName, sessionId, trackName };
+			});
+			const active = added.filter((x) => x.tx);
+			if (!active.length) return { tracks: added };
+			await pc.setLocalDescription(await pc.createOffer());
+			for (const link of active) {
+				// A removed track can race the offer. It no longer emits data. Keep
+				// the offered section until the subscriber answers and closes it.
+				if (link.source && !link.source.published.has(link.name)) link.unsubscribe?.();
+				s.sources.set(link.tx.mid, link);
+			}
+			return {
+				tracks: added.map(({ tx, sessionId, trackName, errorCode }) => ({
+					mid: tx?.mid,
+					sessionId,
+					trackName,
+					errorCode,
+				})),
+				sessionDescription: edgeSDP(pc.localDescription, ingress, first, last),
+				requiresImmediateRenegotiation: true,
+			};
+		} catch (error) {
+			for (const link of remote) link?.release();
+			throw error;
+		}
 	}
 	async function handle(msg) {
 		sweep();
@@ -137,6 +160,21 @@ export function forwarding({ ingress, bind, first = 51000, last = 51126, max = 6
 			expires > Date.now() + 3600000
 		)
 			throw Error();
+		if (op === 'pipe') {
+			const src = sessions.get(sessionId);
+			if (!src || src.scope !== scope || src.owner !== owner || src.expires < Date.now())
+				throw Error();
+			return publishPipe(src, src.published.get(msg.trackName), msg.trackName, bridges.metrics);
+		}
+		if (op === 'renew') {
+			const until = msg.body?.until;
+			if (!Number.isSafeInteger(until) || until <= expires || until > Date.now() + 3600000)
+				throw Error();
+			for (const peer of sessions.values())
+				if (peer.scope === scope && peer.owner === owner && peer.expires >= expires)
+					peer.expires = Math.max(peer.expires, until);
+			return { until };
+		}
 		if (op === 'release') {
 			for (const peer of sessions.values())
 				if (peer.scope === scope && peer.owner === owner) drop(peer);
@@ -164,6 +202,7 @@ export function forwarding({ ingress, bind, first = 51000, last = 51126, max = 6
 				owner,
 				expires,
 				deadline: Date.now() + 45000,
+				pipes: new Set(),
 				published: new Map(),
 				sources: new Map(),
 			};
@@ -173,10 +212,10 @@ export function forwarding({ ingress, bind, first = 51000, last = 51126, max = 6
 				if (state === 'connected') s.deadline = Infinity;
 				if (state === 'disconnected') s.deadline = Date.now() + 15000;
 			});
-			return { sessionId: id };
+			return { sessionId: id, cameraLayers: 2 };
 		}
 		const s = sessions.get(sessionId);
-		if (!s || s.scope !== scope || s.owner !== owner || s.expires !== expires || s.busy)
+		if (!s || s.scope !== scope || s.owner !== owner || s.expires < expires || s.busy)
 			throw Error();
 		s.busy = true;
 		try {
@@ -190,6 +229,11 @@ export function forwarding({ ingress, bind, first = 51000, last = 51126, max = 6
 	}
 	return {
 		handle,
+		bridge: (scope) => ({
+			...bridges.metrics,
+			incoming: bridges.count(),
+			failed: bridges.failure(scope),
+		}),
 		count: () => sessions.size,
 		people: () => new Set([...sessions.values()].map((s) => s.owner)).size,
 		rooms: () => new Set([...sessions.values()].map((s) => s.scope)).size,

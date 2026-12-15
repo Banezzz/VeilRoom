@@ -1,3 +1,4 @@
+import { diagnosis } from './call-insights.js';
 import { tileGestures } from './meeting-view-gestures.js';
 import { createInk } from './meeting-tools-ink.js';
 import { getCurrentLanguage } from './util.i18n.js';
@@ -82,6 +83,8 @@ function qualityText(q) {
 	if (!q) return '';
 	const parts = [tr(q.quality)];
 	const zh = getCurrentLanguage() === 'zh';
+	parts.push(diagnosis(q, zh));
+	if (q.layer === 'preview') parts.push(zh ? '低带宽画面' : 'Preview layer');
 	if (q.width && q.height) parts.push((zh ? '摄像头 ' : 'Camera ') + q.width + ' × ' + q.height);
 	if (q.fps) parts.push(Math.round(q.fps) + ' fps');
 	if (q.screenWidth && q.screenHeight)
