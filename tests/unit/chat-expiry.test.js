@@ -72,6 +72,36 @@ describe('ephemeral room payloads', () => {
 		expect(document.querySelector('.message-expiry')).toBeNull();
 	});
 
+	it('shares unread state between the meeting badge and chat while preserving offscreen messages', () => {
+		document.body.insertAdjacentHTML('beforeend',
+			'<span id="call-unread" hidden></span><div class="chat-input-area"></div>');
+		const room = createRoom('sent300');
+		receive(room, 'text', 'offscreen', Date.now() - 299000);
+		receive(room, 'text', 'in view');
+		const area = document.getElementById('chat-area');
+		const badge = document.getElementById('call-unread');
+		const visible = area.lastElementChild;
+		const bounds = { top: 10, bottom: 50, left: 10, right: 250, height: 40 };
+		area.getBoundingClientRect = () => bounds;
+		visible.getBoundingClientRect = () => bounds;
+		vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+		vi.spyOn(document, 'elementFromPoint').mockReturnValue(document.body);
+		vi.advanceTimersByTime(100);
+		expect(badge.textContent).toBe('2');
+		expect(document.querySelector('.note-unread').textContent).toContain('2');
+		document.elementFromPoint.mockReturnValue(visible);
+		area.dispatchEvent(new Event('scroll'));
+		vi.advanceTimersByTime(100);
+		expect(room.unreadCount).toBe(1);
+		expect(badge.textContent).toBe('1');
+		expect(document.querySelector('.note-unread').textContent).toContain('1');
+		vi.advanceTimersByTime(1000);
+		expect(room.messages.map(m => m.text)).toEqual(['in view']);
+		expect(room.unreadCount).toBe(0);
+		expect(badge.hidden).toBe(true);
+		expect(document.querySelector('.note-unread')).toBeNull();
+	});
+
 	it('keeps unread messages in another room, begins on local visibility and continues after a switch', () => {
 		const source = createRoom('read60');
 		const other = createRoom('off');

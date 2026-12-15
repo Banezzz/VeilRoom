@@ -133,7 +133,7 @@ export function addMsg(text, isHistory = false, msgType = 'text', timestamp = nu
 	bindBubble(record, div);
 	if (className.includes('file-bubble') && window.fileTransfers?.get(text.fileId)?.retry) updateFileProgress(text.fileId);
 	bindActions(roomsData.at(activeRoomIndex), record, div);
-	if (!isHistory) afterMessage(chatArea, true, record);
+	if (!isHistory) afterMessage(chatArea, true);
 }
 
 // Add a message from another user to the chat area
@@ -224,7 +224,7 @@ export function addOtherMsg(msg, userName = '', _avatar = '', isHistory = false,
 	chatArea.appendChild(bubbleWrap);
 	bindBubble(record, bubbleWrap);
 	bindActions(roomsData.at(activeRoomIndex), record, bubbleWrap);
-	if (!isHistory) afterMessage(chatArea, follow, record);
+	if (!isHistory) afterMessage(chatArea, follow);
 }
 
 // Add a system message to the chat area
