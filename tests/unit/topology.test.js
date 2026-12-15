@@ -135,3 +135,19 @@ it('binds a one-use bridge request to exactly the admitted publication', () => {
 		bridgeTracks(nodes, { sourceRoute }, { meetingId: 'room' }, { ...nodes[1], links: {} }, [input])
 	).toThrow();
 });
+
+it('keeps the current placement when its baseline is unknown, including a draining path', () => {
+	const { r } = fixture();
+	for (const m of r.members.values()) m.lease.paths = { n1: 100, n2: 105 };
+	const first = r.members.get('0').lease;
+	delete first.paths.n1;
+	expect(topology(nodes, reports, r)).toBeUndefined();
+	first.paths.n1 = 100;
+	const drain = reports.map((n) => (n.id === 'n1' ? { ...n, state: 'drain' } : n));
+	expect(topology(nodes, drain, r)).toBeUndefined();
+	for (const m of r.members.values()) m.lease.paths.n1 = 300;
+	delete first.sampledAt;
+	expect(topology(nodes, reports, r)).toBeUndefined();
+	first.sampledAt = Date.now();
+	expect(topology(nodes, reports, r)?.primary).toBe('n2');
+});

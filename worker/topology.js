@@ -22,7 +22,13 @@ export function topology(nodes, reports, room, now = Date.now()) {
 	if (!options.length) return;
 	const current = seats.map((s) => s.lease.route || m.mediaRoute);
 	const different = new Set(current).size > 1;
-	if (seats.length < 3 || seats.some((s) => !s.lease.paths || now - s.lease.sampledAt > 180000)) {
+	if (
+		seats.length < 3 ||
+		seats.some(
+			(s) =>
+				!s.lease.paths || !Number.isFinite(s.lease.sampledAt) || now - s.lease.sampledAt > 180000
+		)
+	) {
 		if (!different || seats.length >= 3) return;
 		const direct = options.find((n) => n.sessions + seats.length * 2 <= n.maxSessions);
 		return direct && { primary: direct.id, routes: new Map(), reason: 'consolidate' };
@@ -56,6 +62,10 @@ export function topology(nodes, reports, room, now = Date.now()) {
 			}
 		return (total / pairs) * 0.8 + peak * 0.2;
 	}
+	// Unmeasured paths have infinite cost for candidate ranking. They must
+	// never turn an unknown baseline into an apparently unlimited saving.
+	const baseline = estimated(current);
+	if (!Number.isFinite(baseline)) return;
 	const plans = options.map((r) => seats.map(() => r.id));
 	const split = seats.map(
 		(_, i) => options.slice().sort((a, b) => cost(i, a.id) - cost(i, b.id))[0].id
@@ -70,8 +80,7 @@ export function topology(nodes, reports, room, now = Date.now()) {
 		})
 	);
 	const best = feasible.sort((a, b) => estimated(a) - estimated(b))[0];
-	if (!best || !Number.isFinite(estimated(best)) || estimated(current) - estimated(best) < 15)
-		return;
+	if (!best || !Number.isFinite(estimated(best)) || baseline - estimated(best) < 15) return;
 	const routes = new Map();
 	for (const [i, seat] of seats.entries()) routes.set(seat.id, best.at(i));
 	return { primary: best[0], routes, reason: new Set(best).size > 1 ? 'cascade' : 'consolidate' };

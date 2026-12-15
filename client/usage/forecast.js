@@ -37,11 +37,15 @@ export function incidents(nodes, t, now = Date.now()) {
 			continue;
 		}
 		if (n.maintenance || n.state === 'off') continue;
-		if (!n.turn || !n.sfu) add('媒体探测失败', 'Media probe failed');
+		// Reports from older deployments omit capabilities. Keep those warnings conservative.
+		if ((n.turnEnabled !== false && !n.turn) || (n.sfuEnabled !== false && !n.sfu))
+			add('媒体探测失败', 'Media probe failed');
 		if (!n.verified) add('运行版本未核实', 'Unverified media release');
 		if (!n.current?.measured) add('出站计数中断', 'Egress counters stale');
-		if (n.exhausted || n.originExhausted) add('已达保护线', 'Usage limit reached');
-		if (n.loss >= 5 || n.jitter >= 60) add('链路丢包或抖动异常', 'Elevated loss or jitter');
+		if (n.exhausted || (n.sfuEnabled !== false && n.originExhausted))
+			add('已达保护线', 'Usage limit reached');
+		if (n.sfuEnabled !== false && (n.loss >= 5 || n.jitter >= 60))
+			add('链路丢包或抖动异常', 'Elevated loss or jitter');
 		if (n.sessions >= n.maxSessions || n.mbps >= n.capacity * 0.9)
 			add('接近接入上限', 'Capacity pressure');
 		const prediction = forecast(n, now);

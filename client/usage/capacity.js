@@ -29,12 +29,19 @@ export function meetingRate(transport, people, scenario, rates) {
 	return kbps * GB_PER_KBPS_HOUR * (1 + rates.overhead / 100);
 }
 
+// Screen shares and camera layouts both require a video-capable seat.
+export function cloudLimitGB(data, scenario) {
+	const total = data.mode === 'hybrid' ? Math.min(900, data.stopGB) : data.stopGB;
+	return scenario === 'audio' ? total : Math.min(total, data.videoStopGB ?? total);
+}
+
 export function estimate(data, transport, people, scenario, rates, sessions, minutes) {
 	const rate = meetingRate(transport, people, scenario, rates);
 	if (rate === null) return null;
 	const account = (data.account.turnBytes + data.account.sfuBytes) / 1e9;
 	const site = (data.site.turnBytes + data.site.sfuBytes) / 1e9;
-	const safe = Math.max(0, data.stopGB - account);
+	const paused = data.blocked || (scenario !== 'audio' && data.videoBlocked);
+	const safe = paused ? 0 : Math.max(0, cloudLimitGB(data, scenario) - account);
 	const free = Math.max(0, data.includedGB - account);
 	const additional = (rate * sessions * minutes) / 60;
 	return {
@@ -47,6 +54,6 @@ export function estimate(data, transport, people, scenario, rates, sessions, min
 		complete: rate === 0 ? Infinity : Math.floor((safe * 60) / (rate * minutes)),
 		siteAfter: site + additional,
 		accountAfter: account + additional,
-		exceeds: rate > 0 && (additional > safe || data.blocked),
+		exceeds: rate > 0 && (additional > safe || safe === 0),
 	};
 }

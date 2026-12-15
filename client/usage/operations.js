@@ -1,3 +1,4 @@
+import { cloudLimitGB } from './capacity.js';
 import { forecast, incidents } from './forecast.js';
 const DAY = 86400000;
 const gb = 1e9;
@@ -245,17 +246,23 @@ export function operations(root, data, t) {
 			root,
 			'p',
 			t(
-				'自建无可用路径时才考虑云端。云端本周期可用至保护线',
-				'Cloud only when self-hosted paths are unavailable. Room below cloud cutoff'
+				'自建无可用路径时才考虑云端。距保护线余量（纯语音 / 视频和共享）',
+				'Cloud only when self-hosted paths are unavailable. Margin to cutoff (voice / video and sharing)'
 			) +
 				' · ' +
 				(data.account
-					? bytes(
-							Math.max(
-								0,
-								Math.min(900, data.stopGB) * gb - data.account.turnBytes - data.account.sfuBytes
+					? ['audio', 'gallery']
+							.map((scenario) =>
+								bytes(
+									Math.max(
+										0,
+										cloudLimitGB(data, scenario) * gb -
+											data.account.turnBytes -
+											data.account.sfuBytes
+									)
+								)
 							)
-						)
+							.join(' / ')
 					: '—')
 		);
 	if (data.siteDaily?.length) {
@@ -404,6 +411,8 @@ export function operations(root, data, t) {
 				.filter(([d]) => Number(d) >= start)
 				.map(([, v]) => v);
 			const checks = sum(history, 'checks');
+			const availability = (enabled, key) =>
+				enabled !== false && checks ? pretty((sum(history, key) / checks) * 100) + '%' : '—';
 			const available =
 				n.state === 'active' &&
 				!n.exhausted &&
@@ -423,20 +432,16 @@ export function operations(root, data, t) {
 			const r = act?.nodes?.[n.id] ? [act.nodes[n.id]] : routes.filter((r) => r.path === n.id);
 			return [
 				n.id,
-				n.turn ? '✓' : '×',
-				n.sfu ? '✓' : '×',
+				n.turnEnabled === false ? '—' : n.turn ? '✓' : '×',
+				n.sfuEnabled === false ? '—' : n.sfu ? '✓' : '×',
 				act ? sum(r, 'rooms') : '—',
 				act ? sum(r, 'people') : '—',
 				Math.round(n.ms) + ' / ' + Math.round(n.privateMs || 0),
 				pretty(n.jitter),
 				pretty(n.loss) + '%',
-				checks
-					? pretty((sum(history, 'up') / checks) * 100) +
-						'% / ' +
-						pretty((sum(history, 'turnUp') / checks) * 100) +
-						'%'
-					: '—',
-				sum(history, 'faults') + sum(history, 'turnFaults'),
+				availability(n.sfuEnabled, 'up') + ' / ' + availability(n.turnEnabled, 'turnUp'),
+				(n.sfuEnabled !== false ? sum(history, 'faults') : 0) +
+					(n.turnEnabled !== false ? sum(history, 'turnFaults') : 0),
 				seats,
 			];
 		});

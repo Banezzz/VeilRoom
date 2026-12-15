@@ -46,3 +46,40 @@ it('enforces capacity per meeting and leaves direct traffic outside the Realtime
 	expect(meetingRate('sfu', 17, 'audio', rates)).toBeNull();
 	expect(meetingRate('sfu', 16, 'screen', rates)).toBeGreaterThan(0);
 });
+
+it('uses the lower video threshold for cameras and sharing while preserving voice and direct calls', () => {
+	const data = {
+		...usage,
+		account: { turnBytes: 810e9, sfuBytes: 0 },
+		videoStopGB: 800,
+		videoBlocked: true,
+		blocked: false,
+	};
+	for (const method of ['relay', 'sfu']) {
+		for (const scenario of ['gallery', 'screen', 'dual', 'combined', 'speaker', 'presenter']) {
+			const plan = estimate(data, method, 2, scenario, rates, 1, 60);
+			expect(plan).toMatchObject({ safe: 0, safeHours: 0, complete: 0, exceeds: true });
+			expect(plan.freeHours).toBeGreaterThan(0);
+		}
+		expect(estimate(data, method, 2, 'audio', rates, 1, 60)).toMatchObject({
+			safe: 140,
+			exceeds: false,
+		});
+	}
+	expect(estimate(data, 'direct', 2, 'gallery', rates, 1, 60)).toMatchObject({
+		safeHours: Infinity,
+		exceeds: false,
+	});
+});
+
+it('caps the hybrid fallback at 900 GB and honors tighter site and video limits', () => {
+	const data = { ...usage, mode: 'hybrid', account: { turnBytes: 780e9, sfuBytes: 10e9 } };
+	const plan = (opts, scenario = 'screen') =>
+		estimate({ ...data, ...opts }, 'sfu', 2, scenario, rates, 1, 60);
+	expect(plan({}).safe).toBe(110);
+	expect(plan({ videoStopGB: 800 }).safe).toBe(10);
+	expect(plan({ videoStopGB: 800 }, 'audio').safe).toBe(110);
+	expect(plan({ stopGB: 810, videoStopGB: 830 }).safe).toBe(20);
+	expect(plan({ videoStopGB: 0 }).safe).toBe(0);
+	expect(plan({ videoBlocked: true }).safeHours).toBe(0);
+});
