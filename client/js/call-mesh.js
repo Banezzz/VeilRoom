@@ -137,7 +137,14 @@ export function meshPeer({
 
 	function reconnect() {
 		if (closed || restarting || !sentDescription || !receivedDescription) return;
-		if (Date.now() < retryAt) return expired();
+		const remaining = retryAt - Date.now();
+		if (remaining > 0) {
+			// Throttle a second restart without tearing down a working call.
+			// A peer can request recovery even when our own ICE still looks healthy.
+			clearTimeout(timeout);
+			timeout = setTimeout(reconnect, remaining);
+			return;
+		}
 		retryAt = Date.now() + 15000;
 		restarting = true;
 		clearTimeout(timeout);
@@ -418,7 +425,11 @@ export function meshPeer({
 	return {
 		close,
 		receive,
-		restart: reconnect,
+		restart() {
+			// A network-change notification is advisory and can arrive in bursts.
+			if (pc.connectionState === 'connected' && Date.now() < retryAt) return;
+			reconnect();
+		},
 		renew(next) {
 			if (closed) return;
 			if (next?.iceTransportPolicy !== 'relay' || config.iceTransportPolicy !== 'relay')

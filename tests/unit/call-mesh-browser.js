@@ -212,7 +212,15 @@ try {
 					.every((transform, i) => transform && transform === oldTransforms[i])
 			)
 				throw Error('Replaced crypto transform');
-			console.log('ICE restarted, all sender transforms retained');
+			// NetworkInformation can emit another change once a healthy path
+			// settles. This must not close an already recovered connection.
+			const resumedAt = b.currentTime;
+			right.restart();
+			await until(
+				() => b.currentTime > resumedAt + 0.5 && pcs.every((pc) => pc.connectionState === 'connected'),
+				'duplicate network change after recovery'
+			);
+			console.log('ICE restarted, repeat change handled, all sender transforms retained');
 			presentationAllowed = false;
 			right.refreshSubscriptions();
 			if (presentation.srcObject?.getTracks().length) throw Error('Presenter revocation ignored');
