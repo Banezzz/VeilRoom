@@ -84,8 +84,8 @@ export function meetingPip(get, actions, notify) {
 			if (track) refs.video.play().catch(() => {});
 		}
 		refs.camera.hidden = state.voiceOnly;
-		refs.camera.disabled = state.busy || state.reconnecting;
-		refs.mute.disabled = state.reconnecting;
+		refs.camera.disabled = !state.video && (state.busy || state.reconnecting);
+		refs.mute.disabled = (state.busy && state.listenOnly) || (state.reconnecting && state.muted);
 		refs.share.hidden = !state.screen;
 		setText(
 			refs.mute,

@@ -20,8 +20,21 @@ function example(policy = { connection: 'direct' }) {
 	vi.stubGlobal(
 		'MediaStream',
 		class {
+			tracks = [];
+			addTrack(track) {
+				this.tracks.push(track);
+			}
+			removeTrack(track) {
+				this.tracks = this.tracks.filter((t) => t !== track);
+			}
 			getTracks() {
-				return [];
+				return this.tracks;
+			}
+			getAudioTracks() {
+				return this.tracks.filter((t) => t.kind === 'audio');
+			}
+			getVideoTracks() {
+				return this.tracks.filter((t) => t.kind === 'video');
 			}
 		}
 	);
@@ -69,6 +82,21 @@ function example(policy = { connection: 'direct' }) {
 		});
 	}
 	return { call, capture, api, chat, add, join, directory };
+}
+
+function source(...kinds) {
+	const stream = new MediaStream();
+	for (const kind of kinds)
+		stream.addTrack({
+			kind,
+			enabled: true,
+			readyState: 'live',
+			clone: () => source(kind).getTracks()[0],
+			stop() {
+				this.readyState = 'ended';
+			},
+		});
+	return stream;
 }
 
 afterEach(() => {
@@ -123,6 +151,133 @@ describe('room call privacy boundaries', () => {
 		expect(track.stop).toHaveBeenCalledOnce();
 		expect(chat.sendCallSignal).not.toHaveBeenCalled();
 		expect(call.state().phase).toBe('idle');
+	});
+
+	it('stops the current camera while switching and discards a late permission grant', async () => {
+		const { call, capture } = example();
+		const first = source('video');
+		const camera = first.getVideoTracks()[0];
+		const replacement = source('video');
+		const grant = Promise.withResolvers();
+		capture.mockResolvedValueOnce(first).mockReturnValueOnce(grant.promise);
+		try {
+			await call.actions.join({ ...direct, listenOnly: true, video: true });
+			expect(call.state().video).toBe(true);
+			const flip = call.actions.device('facing', 'environment');
+			expect(call.state().busy).toBe(true);
+			await call.actions.camera();
+			expect(camera.readyState).toBe('ended');
+			expect(call.state().video).toBe(false);
+			grant.resolve(replacement);
+			await flip;
+			expect(replacement.getVideoTracks()[0].readyState).toBe('ended');
+			expect(call.state()).toMatchObject({ phase: 'active', busy: false, video: false });
+		} finally {
+			call.actions.leave();
+		}
+	});
+
+	it.each(['browser', 'toolbar'])('honors %s stop during source replacement', async (origin) => {
+		const { call } = example();
+		const first = source('video');
+		const replacement = source('video', 'audio');
+		const grant = Promise.withResolvers();
+		navigator.mediaDevices.getDisplayMedia = vi
+			.fn()
+			.mockResolvedValueOnce(first)
+			.mockReturnValueOnce(grant.promise);
+		try {
+			await call.actions.join({ ...direct, listenOnly: true });
+			await call.actions.share();
+			expect(call.state().screen).toBe(true);
+			const change = call.actions.share({ replace: true, audio: true });
+			if (origin === 'browser') first.getVideoTracks()[0].onended();
+			else await call.actions.share();
+			expect(call.state().screen).toBe(false);
+			grant.resolve(replacement);
+			await change;
+			expect(replacement.getTracks().every((t) => t.readyState === 'ended')).toBe(true);
+			expect(call.state()).toMatchObject({ phase: 'active', screen: false, busy: false });
+			expect(call.state().meeting.presenters).toEqual([]);
+		} finally {
+			call.actions.leave();
+		}
+	});
+
+	it('releases a picked screen immediately when stopped before presenter confirmation', async () => {
+		const { call, chat } = example();
+		const replacement = source('video', 'audio');
+		navigator.mediaDevices.getDisplayMedia = vi
+			.fn()
+			.mockResolvedValueOnce(source('video'))
+			.mockResolvedValueOnce(replacement);
+		try {
+			await call.actions.join({ ...direct, listenOnly: true });
+			await call.actions.share();
+			let requestId;
+			chat.sendMeeting.mockImplementationOnce((op, id) => {
+				if (op === 'share') requestId = id;
+				return true;
+			});
+			const change = call.actions.share({ replace: true, audio: true });
+			await vi.waitFor(() => expect(requestId).toBeTruthy());
+			await call.actions.share();
+			expect(replacement.getTracks().every((t) => t.readyState === 'ended')).toBe(true);
+			call.update({ requestId, ok: true, state: call.state().meeting });
+			await change;
+			expect(call.state()).toMatchObject({ phase: 'active', screen: false, busy: false });
+		} finally {
+			call.actions.leave();
+		}
+	});
+
+	it('keeps a replacement display and its audio private until explicit resume', async () => {
+		const { call } = example();
+		const first = source('video');
+		const second = source('video', 'audio');
+		navigator.mediaDevices.getDisplayMedia = vi
+			.fn()
+			.mockResolvedValueOnce(first)
+			.mockResolvedValueOnce(second);
+		try {
+			await call.actions.join({ ...direct, listenOnly: true });
+			await call.actions.share();
+			call.actions.sharePause();
+			expect(call.state().screenPaused).toBe(true);
+			await call.actions.share({ replace: true, audio: true });
+			expect(call.state().screenPaused).toBe(true);
+			expect(second.getTracks().every((t) => !t.enabled)).toBe(true);
+			call.actions.sharePause();
+			expect(second.getTracks().every((t) => t.enabled)).toBe(true);
+		} finally {
+			call.actions.leave();
+		}
+	});
+
+	it('rejects a late microphone grant and honors mute during relay interruption', async () => {
+		const { call, capture, api } = example({ connection: 'relay' });
+		api.mockResolvedValue({ ok: true, json: async () => ({ iceServers: [{}] }) });
+		const first = source('audio');
+		const replacement = source('audio');
+		const grant = Promise.withResolvers();
+		capture.mockResolvedValueOnce(first).mockReturnValueOnce(grant.promise);
+		try {
+			await call.actions.join({ mode: 'relay', accessCode: 'deployment-only' });
+			expect(call.state().inputLive).toBe(true);
+			const change = call.actions.device('audio', 'new-mic');
+			call.interrupt();
+			expect(call.state()).toMatchObject({ reconnecting: true, inputLive: false, muted: false });
+			call.actions.mute();
+			grant.resolve(replacement);
+			await change;
+			expect(replacement.getAudioTracks()[0].readyState).toBe('ended');
+			expect(call.state()).toMatchObject({ inputLive: false, muted: true });
+			call.resume();
+			await vi.waitFor(() => expect(call.state().reconnecting).toBe(false));
+			expect(call.state()).toMatchObject({ phase: 'active', inputLive: false, muted: true });
+		} finally {
+			call.actions.leave();
+		}
 	});
 
 	it('ignores stale hangups, blocks over-capacity joins and clears invites on disconnect', async () => {
