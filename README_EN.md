@@ -1,4 +1,4 @@
-# VeilRoom 3.0.2
+# VeilRoom 3.0.3
 
 [简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author Banezzz](https://github.com/Banezzz)
 
@@ -29,7 +29,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 - **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
 - **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` supports `fflate` workers and same-origin media encryption workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
-## Security Architecture (v3.0.2)
+## Security Architecture (v3.0.3)
 
 VeilRoom separates end-to-end content protection from the encrypted client-to-relay channel. Both use `@noble/*` for hybrid key agreement.
 
@@ -156,6 +156,14 @@ In every mode, browsers distribute independent random 256-bit sending track keys
 VeilRoom does not record calls or persist media, media keys, captions, board strokes, annotations, ballots or user-entered operator passwords. Explicit downloads and clipboard copies can remain on devices. Browser storage can retain preferences, shortcuts and the relay signing public key. The operator configures service secrets. Durable Objects persist relay identity keys and rotation state, and can store an operator-selected usage threshold. During hibernation, Durable Object WebSocket attachments retain necessary relay state, the host recovery digest and the server-side share of a timed invitation. They do not contain the full invitation or room password. OS paging, browser diagnostics and participant recordings are outside the application's control.
 
 Use HTTPS (or localhost) and a current Chrome, Edge, Firefox or Safari with [WebRTC encoded transforms](https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransform) and the relevant codecs (Opus for audio, VP8 for video). Incompatible browsers retain chat. Calls never downgrade encryption. Screen sharing requires `getDisplayMedia`.
+
+### Interruptions and recovery
+- If a script or stylesheet fails to load, use Reload. The invitation fragment stays in the URL during retry. Rooms load SFU support with the entry script so the first call can start after a release changes asset names.
+- You can mute or stop live video and sharing while awaiting device permissions or reconnecting. A late grant cannot restart a stopped source. Switching sources while paused keeps screen video and audio paused until you resume.
+- If direct audio is missing, check the other participant’s mute state. If retrying fails, the host can start another meeting with TURN or SFU when available. Connection policy never changes automatically in response to this warning.
+- Incomplete attachments release received volumes when the sender leaves, the receiving connection closes, or no new volume arrives for 120 seconds. Resend the file. System notices follow the 500-message history limit and keep the scroll position while you read older messages.
+- Concurrent usage reads retain the latest snapshot, preferring the higher total for equal timestamps. The cache is local to a Worker instance. Analytics delays can still allow usage above the guard.
+
 
 On a phone, turn on video and tap the switch-camera button next to the camera, or switch in the preview settings. Support depends on the available lenses. The toolbar and device dialog follow the visible screen when you rotate or open the keyboard. Pinch zoom remains available. If joining shows a relay retry, leave the tab open. If both paths fail, try cellular data and check whether your proxy permits WebRTC and TCP 3478.
 

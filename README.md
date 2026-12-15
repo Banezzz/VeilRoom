@@ -1,4 +1,4 @@
-# VeilRoom 3.0.2
+# VeilRoom 3.0.3
 
 [English](README_EN.md) · [打开 VeilRoom](https://privacy.curvlabs.xyz/) · [作者 Banezzz](https://github.com/Banezzz)
 
@@ -29,7 +29,7 @@ VeilRoom 是可自托管的端到端加密聊天室和会议应用。打开浏�
 - **实时连接状态与清空聊天与缓存**：房间顶栏实时展示连接状态（已连接 / 连接中 / 重连中 / 已断开），菜单提供一键「清空聊天与缓存」，立即清除当前房间内存消息与本地文件传输缓存。
 - **严格 CSP 与安全响应头**：Cloudflare Worker 统一注入严格 `Content-Security-Policy`（`script-src` 禁止 `'unsafe-inline'` 与 `blob:`，`worker-src 'self' blob:` 支持 `fflate` 异步压缩和同源媒体加密 Worker）、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Permissions-Policy`、`Strict-Transport-Security`，并强制校验 WebSocket `Origin` 及 `DOMPurify` HTML 净化。
 
-## 安全架构（v3.0.2）
+## 安全架构（v3.0.3）
 
 VeilRoom 将端到端内容加密与客户端到中继的信令加密分开。两层混合密钥协商都使用 `@noble/*`。
 
@@ -156,6 +156,14 @@ sequenceDiagram
 VeilRoom 不录制通话，不持久化媒体、通话密钥、字幕、白板、标注、投票或用户输入的管理密码。用户主动下载的文件和复制的文本可能保留在设备上。浏览器存储可保留本地偏好、快捷键和中继签名公钥。服务凭据由站长配置。Durable Object 持久化中继身份密钥及轮换状态，另可保存站长设置的额度上限。休眠期间，Durable Object 的 WebSocket 附件保留中继会话、房主恢复凭证摘要和限时邀请的服务器端密钥材料等必要信息，不保存完整邀请或房间密码。操作系统换页、浏览器诊断和参与者自行录制超出网页控制范围。
 
 请使用 HTTPS（本机 localhost 除外）和新版 Chrome、Edge、Firefox 或 Safari。通话需要 [WebRTC 编码帧变换](https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransform)及相应编解码器（音频 Opus、视频 VP8）。缺少必要能力时仍可聊天，通话不会降级加密。共享屏幕还需浏览器支持 `getDisplayMedia`。
+
+### 中断与恢复
+- 如果入口脚本或样式未能正常加载，页面会提供“重新加载”。使用邀请链接时保留链接片段。已打开的房间会随主脚本加载 SFU 功能，减少版本切换对首次通话的影响。
+- 等待设备权限或网络恢复期间仍可关闭正在发送的镜头、静音或停止共享。停止后迟到的授权不会重新发布。暂停时更换共享来源会保留暂停，需手动恢复图像和共享声音。
+- 如果直连持续收不到声音，请先核对对方是否静音。若重试无效，房主可在可用时选择 TURN 或 SFU 重新开会。应用不会擅自切换网络模式。
+- 发送者离开、接收连接断开或连续 120 秒未收到新分卷时，未完成的附件会标记为不完整，释放已收分卷。请重新发送。系统消息也遵循 500 条历史上限，阅读旧消息时不会强制滚到底部。
+- 并发额度查询以新快照为准。同一时间点保留用量较高的结果。缓存只在当前 Worker 实例有效，统计延迟仍可能导致实际使用量超过保护线。
+
 
 手机开启视频后，可点摄像头旁的翻转按钮，也可在预览设置中切换镜头，具体取决于设备支持。旋转屏幕或弹出键盘时，通话工具栏和设备弹窗会跟随可视区域调整，仍可手动双指缩放。入会时若显示中继重试，请保持页面打开。两条路径都失败时可尝试蜂窝网络，并检查代理是否允许 WebRTC 和 TCP 3478。
 
