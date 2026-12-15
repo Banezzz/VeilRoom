@@ -21,11 +21,18 @@ export function roomPolicy(form) {
 }
 
 export function selectScenario(form, key) {
+	form.dataset.scenario = key;
+	form.dataset.preflight = 'yes';
 	policies.set(form, {
-		muted:false, allowShare:true, approval:false, multiShare:false, expiry:'off',
+		allowShare: true,
+		approval: false,
+		multiShare: false,
+		expiry: 'off',
 		...policies.get(form),
-		chatOnly:key==='chat', voiceOnly:key==='voice',
-		connection:key==='group'?'sfu':'auto'
+		chatOnly: key === 'chat',
+		voiceOnly: key === 'voice',
+		connection: 'auto',
+		muted: key === 'group',
 	});
 }
 
@@ -120,6 +127,12 @@ export function installRoomPolicy(form, button) {
 					multiShare: multiShare.checked,
 					expiry: expiry.value,
 				});
+				form.dataset.scenario =
+					kind.value === 'standard'
+						? connection.value === 'sfu' || (muted.checked && form.dataset.scenario === 'group')
+							? 'group'
+							: 'call'
+						: kind.value;
 				describe();
 				form.onpolicychange?.();
 			}

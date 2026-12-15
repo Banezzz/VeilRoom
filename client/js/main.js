@@ -172,6 +172,13 @@ window.addEventListener('DOMContentLoaded', () => {
 		loginForm.addEventListener('submit', loginFormHandler(null))
 	}
 
+	for (const node of document.querySelectorAll('.join-room,#sidebar-security-btn')) {
+		node.setAttribute('role','button');
+		node.tabIndex = 0;
+		node.onkeydown = e => {
+			if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); node.click(); }
+		};
+	}
 	const joinBtn = $('.join-room'); // 加入房间按钮 / Join room button
 	if (joinBtn) {
 		joinBtn.onclick = openLoginModal; // 点击打开登录窗口 / Click to open login modal

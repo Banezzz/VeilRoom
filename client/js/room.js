@@ -225,6 +225,15 @@ export function renderRooms(activeId = 0) {
 			class: 'room' + (i === activeId ? ' active' : ''),
 			onclick: () => switchRoom(i)
 		});
+		div.setAttribute('role', 'button');
+		div.tabIndex = 0;
+		div.setAttribute('aria-current',String(i===activeId));
+		div.onkeydown = (event) => {
+			if (event.key === 'Enter' || event.key === ' ') {
+				event.preventDefault();
+				div.click();
+			}
+		};
 		const safeRoomName = escapeHTML(rd.roomName);
 		let unreadHtml = '';
 		if (rd.unreadCount && i !== activeId) {

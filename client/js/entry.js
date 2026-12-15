@@ -144,6 +144,7 @@ export function installEntryForm(form) {
 		return b;
 	};
 	name.required = false;
+	name.nextElementSibling.textContent = t('你的昵称', 'Your nickname');
 	name.autocomplete = 'off';
 	name.placeholder = t('留空使用随机昵称', 'Random if empty');
 	name.parentElement.append(
@@ -177,7 +178,7 @@ export function installEntryForm(form) {
 			? 'chat'
 			: p?.voiceOnly
 				? 'voice'
-				: p?.connection === 'sfu'
+				: form.dataset.scenario === 'group'
 					? 'group'
 					: 'call';
 		for (const b of scenes.children)
@@ -193,7 +194,8 @@ export function installEntryForm(form) {
 					sfu: t('多人转发', 'SFU'),
 				}[p?.connection || 'auto'];
 		const small = document.createElement('span');
-		small.textContent = mode + '  ›';
+		small.textContent =
+			mode + (p?.muted && !p?.chatOnly ? t(' · 入会静音', ' · Start muted') : '') + '  ›';
 		policy.append(small);
 	}
 	form.prepend(scenes);

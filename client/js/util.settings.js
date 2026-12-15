@@ -46,7 +46,7 @@ const SOUND_END_GAIN = 0.0001;              // Sound end volume
 const DEFAULT_SETTINGS = {
 	notify: false,
 	sound: false,
-	theme: 'theme1',
+	theme: 'linen',
 	colorMode: null // null means follow system preference
 	// 注意：我们不设置默认语言，让系统自动检测浏览器语言
 	// Note: We don't set a default language, let the system auto-detect browser language
