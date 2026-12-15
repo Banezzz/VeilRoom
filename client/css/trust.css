@@ -1,0 +1,217 @@
+:root {
+	--chat-linen:
+		radial-gradient(circle at 1px 1px, #c4b8a850 1px, transparent 1.1px) 0 0/21px 21px, #f6f4f0;
+}
+[data-theme='dark'] {
+	--chat-linen:
+		radial-gradient(circle at 1px 1px, #4d49463d 1px, transparent 1.1px) 0 0/21px 21px, #151619;
+}
+#sidebar {
+	background: #191a1d;
+	box-shadow: none;
+}
+#sidebar::after {
+	display: none;
+}
+#sidebar .room {
+	border: 1px solid transparent;
+	padding: 13px 14px;
+	margin: 6px 10px;
+	border-radius: 12px;
+}
+#sidebar .room.active {
+	background: #ff74411e;
+	border-color: #ff744143;
+	box-shadow: none;
+}
+#sidebar .room.active .title {
+	color: #ff996c;
+}
+#sidebar .room .title,
+#sidebar .sidebar-username {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+#sidebar .room .info {
+	min-width: 0;
+}
+#sidebar .sidebar-user {
+	padding: 16px;
+}
+#sidebar .sidebar-security-btn,
+#sidebar .join-room {
+	font-size: 14px;
+	min-height: 45px;
+}
+#sidebar .join-room {
+	border: 0;
+}
+#sidebar .join-room svg {
+	fill: #ff895c;
+}
+#chat-container .main-header {
+	box-shadow: none;
+}
+#chat-container .main-header .group-title {
+	font: 650 16px var(--font-sans);
+	letter-spacing: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+#chat-container .connection-status-badge.status-connected {
+	animation: trust-in 0.45s ease-out;
+}
+@keyframes trust-in {
+	from {
+		opacity: 0;
+		transform: translateY(3px);
+	}
+}
+#chat-container .member-verify-btn.peer-checked {
+	color: #07976c;
+	background: #1fb88722;
+}
+.safety-number-card {
+	box-sizing: border-box;
+	max-height: 88dvh;
+}
+.peer-match {
+	font: 14px/1.6 var(--font-sans);
+	text-align: left;
+	color: var(--text-primary);
+}
+.peer-match summary,
+.private-dialog summary {
+	cursor: pointer;
+	font-weight: 600;
+}
+.peer-match p {
+	font-size: 13px;
+	color: var(--text-secondary);
+}
+.peer-match canvas {
+	display: block;
+	max-width: 100%;
+	margin: 10px auto;
+	border-radius: 10px;
+}
+.peer-match canvas[hidden] {
+	display: none;
+}
+.peer-match form {
+	display: flex;
+	gap: 8px;
+}
+.peer-match input,
+.peer-match button {
+	background: var(--bg-primary);
+	color: inherit;
+	border: 1px solid var(--border-primary);
+	border-radius: 10px;
+	padding: 10px;
+	font: inherit;
+}
+.peer-match input {
+	flex: 1;
+	min-width: 0;
+}
+.peer-match button {
+	cursor: pointer;
+	color: white;
+	background: #d7440c;
+}
+.peer-match [role='status'] {
+	color: #12916d;
+}
+.privacy-center .warning,
+.peer-match .warning {
+	color: #e4573f;
+}
+.privacy-center .pending {
+	color: var(--vr-coral);
+}
+.privacy-center .trust-overview {
+	padding: 12px;
+	border-radius: 11px;
+	background: var(--bg-primary);
+	font-weight: 600;
+}
+.privacy-center .trust-overview[data-active='true'] {
+	background: #20a58115;
+	color: #098565;
+}
+[data-theme='dark'] .privacy-center .trust-overview[data-active='true'] {
+	color: #72d9b8;
+}
+.privacy-center .trust-overview::before {
+	content: '◇';
+	margin-right: 8px;
+}
+.privacy-center .trust-overview[data-active='true']::before {
+	content: '✓';
+}
+.privacy-center dl {
+	gap: 0;
+}
+.privacy-center :is(dd, dt) {
+	padding: 7px 0;
+	border-bottom: 1px solid var(--border-primary);
+}
+.privacy-center dd {
+	max-width: 55vw;
+	overflow-wrap: anywhere;
+}
+.privacy-center .last-change:not(:empty) {
+	padding: 12px;
+	background: var(--vr-tint);
+	color: var(--vr-coral);
+	border-radius: 9px;
+}
+.privacy-center .verify-release {
+	border-color: var(--border-secondary);
+	font-weight: 600;
+}
+.privacy-center .verify-release:hover {
+	background: var(--vr-soft);
+}
+.privacy-center summary {
+	padding: 4px;
+}
+@media (max-width: 768px) {
+	.private-dialog {
+		max-height: 90dvh;
+		padding: 17px;
+	}
+	.peer-match input {
+		font-size: 16px;
+	}
+	.peer-match button {
+		min-height: 44px;
+	}
+}
+dialog.safety-number-modal {
+	background: transparent;
+	border: 0;
+	margin: 0;
+	padding: 0;
+	width: 100%;
+	max-width: 100%;
+	height: 100%;
+	max-height: 100%;
+	color: var(--text-primary);
+}
+dialog.safety-number-modal::backdrop {
+	background: transparent;
+}
+.privacy-center > header {
+	position: sticky;
+	top: -22px;
+	padding-block: 10px;
+	z-index: 1;
+	background: var(--bg-elevated);
+}
+.privacy-center .capture-status[hidden] {
+	display: none;
+}

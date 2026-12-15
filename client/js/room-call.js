@@ -1,3 +1,4 @@
+import { identitySummary } from './identity-check.js';
 import { renderMediaHealth, receiptFor } from './media-health.js';
 import { maskShare } from './share-mask.js';
 import { createCollaboration } from './meeting-tools-session.js';
@@ -117,6 +118,7 @@ export function createRoomCall(room, render, available) {
 			invitation: room.invitation,
 			collab: s?.collab,
 			securityNotice,
+			identity: () => identitySummary(room),
 			protectedPeers: room.userList.filter((u) => room.chat?.isPeerSecured?.(u.clientId)).length,
 			mask: !!s?.mask,
 			inputLive:
@@ -410,6 +412,7 @@ export function createRoomCall(room, render, available) {
 			securityEvent(
 				text('成员离会，正在轮换媒体密钥。', 'A participant left. Rotating media keys.')
 			);
+		else securityEvent(text('一位成员已离开通话。', 'A participant left the call.'));
 		if (s.sfu) Promise.resolve(s.sfu.remove(id)).catch(() => fail(s, networkError()));
 		select(s);
 		render();
@@ -461,6 +464,7 @@ export function createRoomCall(room, render, available) {
 			securityEvent(
 				text('成员加入，正在轮换媒体密钥。', 'A participant joined. Rotating media keys.')
 			);
+		else securityEvent(text('新成员加入通话，可在成员列表核对身份。','A participant joined. Check their safety number in People.'));
 		if (s.sfu) Promise.resolve(s.sfu.add(id)).catch(failed);
 		else {
 			p.link = meshPeer({
