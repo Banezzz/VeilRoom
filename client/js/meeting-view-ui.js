@@ -56,8 +56,8 @@ const labels = new Map(
 		defaultMute: ['默认静音入会', 'Mute on entry'],
 		mutedStart: ['加入时静音', 'Join muted'],
 		measure: [
-			'加入时测速 · 候选媒体节点可见你的 IP',
-			'Test routes on join · candidate servers see your IP',
+			'入会和会中测速 · 候选节点可见你的 IP',
+			'Test on join and during calls · candidate servers see your IP',
 		],
 		listen: ['仅收听，不申请麦克风权限', 'Listen only · No microphone permission'],
 		listener: ['仅收听', 'Listening'],

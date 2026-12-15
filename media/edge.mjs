@@ -128,7 +128,8 @@ function probeRoute() {
 let lastProbe,
 	loss = 0,
 	jitter = 0,
-	busy = 0;
+	busy = 0,
+	reservations = 0;
 async function health(check = false, details = false, scope) {
 	const [turn, r, delta] = await Promise.all([
 		turnReady(),
@@ -250,7 +251,7 @@ serve({
 			const report = await health();
 			if (
 				blocked() ||
-				report.sessions + busy >= state.maxSessions ||
+				report.sessions + reservations >= state.maxSessions ||
 				mbps >= state.capacity ||
 				report.load >= 1 ||
 				!report[msg.op === 'turn' ? 'turn' : 'sfu']
@@ -268,11 +269,11 @@ serve({
 			};
 		}
 		if (!['session', 'tracks/new', 'renegotiate'].includes(msg.op)) throw Error();
-		busy++;
+		if (msg.op === 'session') reservations++;
 		try {
 			return await control(origin, msg, 7000);
 		} finally {
-			busy--;
+			if (msg.op === 'session') reservations--;
 		}
 	},
 });

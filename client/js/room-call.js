@@ -1,3 +1,4 @@
+import { selectSpeaker } from './call-insights.js';
 import { manageLease } from './call-renewal.js';
 import { measurePaths } from './path-probes.js';
 import { identitySummary } from './identity-check.js';
@@ -228,7 +229,7 @@ export function createRoomCall(room, render, available) {
 		}
 		controller.admitPeers();
 		const s = session;
-		if (s?.phase !== 'active' || s.reconnecting) return;
+		if (s?.phase !== 'active' || s.reconnecting || s.suspended) return;
 		const { muted, video, screen, hand, listenOnly } = s.local;
 		signal(s, id, 'hello', {
 			muted,
@@ -266,13 +267,15 @@ export function createRoomCall(room, render, available) {
 			s.abort.abort();
 
 			clearInterval(s.timer);
+			clearTimeout(s.rejoinDeadline);
+			clearTimeout(s.linkTimer);
 			clearTimeout(s.retryTimer);
 			clearTimeout(s.captionTimer);
 			stopCaption(s);
 			s.board?.destroy();
 			s.collab?.destroy();
 			s.mask?.close();
-			if (s.seated) clearOnMeetingLeave(room);
+			if (s.seated || s.suspended) clearOnMeetingLeave(room);
 			s.effect?.close();
 			s.camera?.stop();
 			stop(s.screenStream);
@@ -286,6 +289,117 @@ export function createRoomCall(room, render, available) {
 		invites.clear();
 		error = message;
 		render();
+	}
+	function setupCollaboration(s) {
+		s.collab?.destroy();
+		s.collab = createCollaboration({
+			send: (data, target) =>
+				target ? signal(s, target, 'collab', data) : notify(s, 'collab', data),
+			selfId: s.local.id,
+			hostId: () => controller.state?.owner,
+			participants: () => controller.state?.participants || [],
+			presenter: () => controller.state?.presenter,
+			presenters: () => controller.state?.presenters || [],
+			render,
+		});
+	}
+	function interrupt(resetSocket = false) {
+		const s = session;
+		if (!s || s.phase !== 'active' || s.mode.endsWith('direct')) {
+			if (resetSocket) reset();
+			else leave();
+			return;
+		}
+		if (!s.suspended) {
+			s.suspended = true;
+			s.reconnecting = true;
+			s.seated = false;
+			s.savedId = s.local.id;
+			s.audio?.setMuted(true);
+			for (const t of s.stream.getTracks()) t.enabled = false;
+			for (const t of s.screenStream.getTracks()) t.enabled = false;
+			stopCaption(s);
+			s.board?.close();
+			clearWarm(s);
+			clearTimeout(s.retryTimer);
+			clearTimeout(s.linkTimer);
+			s.sfu?.close();
+			s.sfu = null;
+			for (const p of s.peers.values()) {
+				p.link?.close();
+				p.observation?.cancel();
+				s.meter.forget(p.id);
+			}
+			s.peers.clear();
+			invites.clear();
+			s.rejoinDeadline = setTimeout(() => {
+				if (session === s && s.suspended) leave(messageFor('timeout'));
+			}, 20000);
+		}
+		if (resetSocket) controller.reset();
+		render();
+	}
+	function resume() {
+		if (session?.suspended) controller.command('sync').catch(() => {});
+	}
+	async function recoverCall(s, next) {
+		if (navigator.onLine === false || s.restoring || !self()) return;
+		if (
+			!next?.meetingId ||
+			s.meetingId !== next.meetingId ||
+			s.mode !== next.mode ||
+			next.blocked.includes(self())
+		) {
+			leave(messageFor('stale'), false);
+			return;
+		}
+		if (!next.admitted.includes(self())) return;
+		s.restoring = true;
+		try {
+			const ticket = await controller.command('join', {
+				mode: s.mode,
+				meetingId: s.meetingId,
+				warm: true,
+			});
+			if (session !== s || !s.suspended) return;
+			if (
+				!ticket.token ||
+				ticket.state.meetingId !== s.meetingId ||
+				!ticket.state.participants.includes(self())
+			)
+				throw Error();
+			s.local.id = self();
+			s.seated = true;
+			if (s.local.screen && !ticket.state.presenters.includes(self())) {
+				try {
+					await controller.command('share', { meetingId: s.meetingId });
+				} catch {
+					await stopShare(s, false);
+				}
+			}
+			if (session !== s || controller.state?.meetingId !== s.meetingId) return;
+			s.suspended = false;
+			clearTimeout(s.rejoinDeadline);
+			s.audio?.setMuted(s.local.muted);
+			for (const t of s.stream.getVideoTracks()) t.enabled = s.local.video;
+			for (const t of s.screenStream.getTracks()) t.enabled = !s.screenPaused;
+			if (s.savedId !== self()) setupCollaboration(s);
+			await reroute(s, s.meetingId, ticket);
+		} catch {
+			if (session === s) leave(messageFor('timeout'));
+		} finally {
+			s.restoring = false;
+		}
+	}
+	function networkChange() {
+		const s = active();
+		if (!s || s.suspended || s.reconnecting || s.warm) return;
+		clearTimeout(s.linkTimer);
+		s.linkTimer = setTimeout(() => {
+			if (session !== s || s.suspended) return;
+			for (const p of s.peers.values()) p.link?.restart();
+			retest(s);
+		}, 1000);
 	}
 	function reset() {
 		controller.reset();
@@ -313,6 +427,22 @@ export function createRoomCall(room, render, available) {
 		if (!s) return;
 		fanout(s, 'setVisible', visible(s)).catch(() => fail(s, networkError()));
 	}
+	function retest(s) {
+		if (
+			!s?.measure ||
+			s.retesting ||
+			s.warm ||
+			s.reconnecting ||
+			s.phase !== 'active' ||
+			Date.now() - s.lastProbe < 90000
+		)
+			return;
+		s.lastProbe = Date.now();
+		s.retesting = true;
+		measurePaths(available.probes, s.token, s.abort.signal).finally(() => {
+			s.retesting = false;
+		});
+	}
 	function qualityReport(s, id, report) {
 		if (session !== s) return;
 		s.totals?.observe(id, report.bytes);
@@ -336,11 +466,15 @@ export function createRoomCall(room, render, available) {
 			);
 		}
 		p.quality = report;
+		if (!s.warm && !s.reconnecting && s.measure) {
+			p.badSamples = degraded ? (p.badSamples || 0) + 1 : 0;
+			if (p.badSamples >= 3 || Date.now() - s.lastProbe > 135000) retest(s);
+		}
 		render();
 	}
 	// A server-authorized change replaces only the WebRTC transports. Keep local
 	// tracks, mute state, active screen and chat. Never re-open a capture device.
-	async function reroute(s, meetingId) {
+	async function reroute(s, meetingId, resumed) {
 		s.meetingId = meetingId;
 		s.reconnecting = true;
 		s.nonce = crypto.randomUUID();
@@ -364,7 +498,7 @@ export function createRoomCall(room, render, available) {
 		);
 		render();
 		try {
-			const ticket = await controller.command('join', { meetingId, mode: s.mode });
+			const ticket = resumed || (await controller.command('join', { meetingId, mode: s.mode }));
 			if (!valid()) return;
 			if (!ticket.token || ticket.state.meetingId !== meetingId || ticket.state.mode !== s.mode)
 				throw Error('stale');
@@ -471,6 +605,10 @@ export function createRoomCall(room, render, available) {
 	function changed(previous, event, detail) {
 		const next = controller.state,
 			s = session;
+		if (s?.suspended) {
+			if (next) void recoverCall(s, next);
+			return;
+		}
 		if (s?.phase === 'active' && s.seated && event === 'prepare' && detail?.token) {
 			void warmRoute(s, next.preparing, detail);
 			return;
@@ -517,14 +655,14 @@ export function createRoomCall(room, render, available) {
 	}
 	function select(s) {
 		if (!s.sfu) return;
-		const choices = [...s.peers.values()].filter((p) => p.video);
+		if (!s.manualLayout)
+			s.focus =
+				!s.profile.voiceOnly &&
+				(s.pinned || s.peers.size >= 4 || [...s.peers.values()].some((p) => p.screen))
+					? true
+					: false;
 		const selected = s.focus
-			? (
-					choices.find((p) => p.id === s.pinned) ||
-					choices.find((p) => p.speaking) ||
-					choices.find((p) => p.id === s.selected) ||
-					choices[0]
-				)?.id || null
+			? selectSpeaker(s.peers.values(), s.selected, s.pinned, Date.now())
 			: null;
 		if (s.selected === selected) return;
 		s.selected = selected;
@@ -532,13 +670,14 @@ export function createRoomCall(room, render, available) {
 		Promise.resolve(s.sfu.focus(selected)).catch(() => fail(s, networkError()));
 	}
 	function monitor(s) {
-		if (session !== s) return;
+		if (session !== s || s.suspended) return;
 		let dirty = false;
 		for (const p of [s.local, ...s.peers.values()]) {
 			if (!p.muted && s.meter.sample(p.id, p.stream)) p.lastVoice = Date.now();
 			const active = !p.muted && Date.now() - (p.lastVoice || 0) < 450;
 			if (!!p.speaking !== active) {
 				p.speaking = active;
+				p.speakingSince = active ? Date.now() : 0;
 				dirty = true;
 			}
 			if (p.reaction && Date.now() > p.reactionUntil) {
@@ -547,7 +686,7 @@ export function createRoomCall(room, render, available) {
 			}
 		}
 		const previous = s.selected;
-		if (s.focus && Date.now() - s.lastFocus > 8000) select(s);
+		if (s.focus && Date.now() - s.lastFocus > 2800) select(s);
 		if (dirty || previous !== s.selected) render();
 	}
 	function drop(id) {
@@ -602,6 +741,7 @@ export function createRoomCall(room, render, available) {
 			connected: false,
 		};
 		s.peers.set(id, p);
+		announce(id);
 		const current = () => session === s && s.peers.get(id) === p;
 		const failed = () => {
 			if (!current()) return;
@@ -790,6 +930,8 @@ export function createRoomCall(room, render, available) {
 				stopCaption(s);
 				s.stream.removeTrack(device.track);
 				s.audio = null;
+				s.micId = '';
+				s.lostMic = Date.now();
 				s.local.listenOnly = s.local.muted = true;
 				notice(
 					s,
@@ -807,6 +949,8 @@ export function createRoomCall(room, render, available) {
 	function watchCamera(s, track) {
 		track.onended = () => {
 			if (session !== s || track !== s.camera) return;
+			s.cameraId = '';
+			s.lostCamera = Date.now();
 			notice(s, text('摄像头已断开。', 'Camera disconnected.'));
 			cameraOff(s);
 		};
@@ -858,7 +1002,8 @@ export function createRoomCall(room, render, available) {
 	async function startSFU(s, w) {
 		const generation = w?.id || s.meetingId;
 		const { createSFU } = await import('./call-sfu.js');
-		const current = () => session === s && (s.meetingId === generation || (!!w && s.warm === w));
+		const current = () =>
+			session === s && !s.suspended && (s.meetingId === generation || (!!w && s.warm === w));
 		if (!current()) return;
 		const sfu = await createSFU({
 			selfId: s.local.id,
@@ -1033,6 +1178,8 @@ export function createRoomCall(room, render, available) {
 				if (!ticket.token) throw new Error('access_code');
 				s.token = ticket.token;
 				if (options.measure && available.probes) {
+					s.measure = true;
+					s.lastProbe = Date.now();
 					await measurePaths(available.probes, s.token, s.abort.signal);
 					if (aborted()) return;
 				}
@@ -1111,16 +1258,7 @@ export function createRoomCall(room, render, available) {
 			if (mode === 'sfu') await startSFU(s);
 			if (aborted()) return;
 			s.phase = 'active';
-			s.collab = createCollaboration({
-				send: (data, target) =>
-					target ? signal(s, target, 'collab', data) : notify(s, 'collab', data),
-				selfId: s.local.id,
-				hostId: () => controller.state?.owner,
-				participants: () => controller.state?.participants || [],
-				presenter: () => controller.state?.presenter,
-				presenters: () => controller.state?.presenters || [],
-				render,
-			});
+			setupCollaboration(s);
 			s.startedAt = Date.now();
 			s.board = meetingBoard({
 				send: (data) => notify(s, 'board', data),
@@ -1195,6 +1333,7 @@ export function createRoomCall(room, render, available) {
 			committed = true;
 			s.micId = deviceId;
 			s.audio = audio;
+			s.lostMic = 0;
 			s.audioPrefs = prefs;
 			s.local.listenOnly = false;
 			if (unmute) s.local.muted = false;
@@ -1271,6 +1410,7 @@ export function createRoomCall(room, render, available) {
 			if (deviceId !== undefined) s.cameraId = deviceId;
 			await fanout(s, 'setVideo', track);
 			s.local.video = true;
+			s.lostCamera = 0;
 			s.openingCamera = false;
 			broadcast(s);
 		} catch {
@@ -1514,6 +1654,27 @@ export function createRoomCall(room, render, available) {
 			if (!s || s.busy || s.local.listenOnly) return;
 			return replaceMic(s.micId, false, prefs);
 		},
+		async hotplug(devices) {
+			const s = active();
+			if (!s || s.busy || s.reconnecting) return;
+			const has = (k) => devices.some((d) => d.kind === k && d.deviceId);
+			if (s.lostMic && Date.now() - s.lostMic < 60000 && has('audioinput')) {
+				s.lostMic = 0;
+				await replaceMic('', false, { ...s.audioPrefs, mutedDetection: false });
+				if (s === session && s.audio)
+					notice(
+						s,
+						text('已切换到系统麦克风，仍保持静音。', 'System microphone ready. Still muted.')
+					);
+			}
+			if (session === s && s.lostCamera && has('videoinput')) {
+				s.lostCamera = 0;
+				notice(
+					s,
+					text('检测到可用摄像头，点击摄像头按钮恢复。', 'Camera available. Turn it on to resume.')
+				);
+			}
+		},
 		device(kind, id) {
 			if (kind === 'audio') return replaceMic(id);
 			if (kind === 'video' && session?.camera) return changeCamera('on', id);
@@ -1531,6 +1692,7 @@ export function createRoomCall(room, render, available) {
 		focus() {
 			const s = active();
 			if (!s?.sfu || s.profile.voiceOnly) return;
+			s.manualLayout = true;
 			s.focus = !s.focus;
 			select(s);
 			render();
@@ -1577,6 +1739,9 @@ export function createRoomCall(room, render, available) {
 		state,
 		invite: (op, options) => controller.command(op, options),
 		update: controller.update,
+		interrupt,
+		resume,
+		networkChange,
 		reset,
 		depart,
 		leave,

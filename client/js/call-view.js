@@ -37,6 +37,7 @@ export function createCallView(actions) {
 
 	let current;
 	const preflight = new WeakSet();
+	let reloaded = performance.getEntriesByType?.('navigation')[0]?.type === 'reload';
 	let noticeTimer, lastNotice;
 	let timer;
 	let side = '';
@@ -729,6 +730,17 @@ export function createCallView(actions) {
 		hadCamera = live && state.video;
 		if (idle) {
 			renderSetup();
+			if (reloaded && state.connected && mt?.meetingId && performance.now() < 60000) {
+				reloaded = false;
+				get('start-muted').checked = true;
+				get('video').checked = false;
+				expand(true);
+				notify(
+					getCurrentLanguage() === 'zh'
+						? '已重新进入房间，请确认后恢复通话。'
+						: 'Room reconnected. Confirm to rejoin the call.'
+				);
+			}
 			if (
 				state.connected &&
 				state.invitation &&

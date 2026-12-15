@@ -74,7 +74,8 @@ async function request(accessCode, signal, session, operation, body) {
 		throw connectionError('SFU request failed');
 	}
 	if (response.status >= 500) throw connectionError('SFU upstream failed');
-	if (!response.ok) throw new Error('SFU HTTP ' + response.status);
+	if (!response.ok)
+		throw Object.assign(new Error('SFU HTTP ' + response.status), { status: response.status });
 	const result = await response.json();
 	if (
 		result.errorCode ||
@@ -117,6 +118,7 @@ async function connect(accessCode, signal, fail) {
 		close,
 		sessionId: session.sessionId,
 		selfHosted: session.selfHosted === true,
+		dual: session.selfHosted === true && session.cameraLayers === 2,
 		ready: () =>
 			waitFor(pc, 'connectionstatechange', () => pc.connectionState === 'connected', signal, 15000),
 		api: (op, body) => request(accessCode, signal, session, op, body),
@@ -169,10 +171,19 @@ export async function createSFU({
 	let publisher,
 		subscriber,
 		focused = null;
-	let visible = true;
+	let visible = true,
+		pressure = 0,
+		quality = 'auto',
+		documentPriority = false;
 	let reconnecting = false;
 	let replacements = 0;
 	const monitor = networkMonitor({
+		onPressure(next) {
+			if (pressure !== next) {
+				pressure = next;
+				scheduleRefresh();
+			}
+		},
 		onPublishing,
 		links() {
 			const links = [];
@@ -242,7 +253,11 @@ export async function createSFU({
 			.filter((entry) => entry.live)
 			.map(({ role, trackName, secret }) => ({ role, trackName, secret }));
 		for (const id of peers.keys()) {
-			send(id, { sessionId: tracks.length ? publisher.sessionId : null, tracks });
+			send(id, {
+				sessionId: tracks.length ? publisher.sessionId : null,
+				tracks: tracks.filter((t) => t.role !== 'preview'),
+				preview: tracks.find((t) => t.role === 'preview'),
+			});
 		}
 	}
 
@@ -251,6 +266,10 @@ export async function createSFU({
 		if (!media.length) return;
 		if (!publisher) publisher = await connect(() => accessCode, signal, fail);
 		const { pc, api, sessionId } = publisher;
+		// Separate encoded senders have separate authenticated frame counters and
+		// keys. The low track always uses the already filtered camera source.
+		const camera = media.find(([role]) => role === 'camera');
+		if (camera && publisher.dual) media.push(['preview', camera[1]]);
 		const added = media.map(([role, track]) => {
 			const kind = kindOf(role);
 			if (kind !== track.kind) throw new Error('Invalid track kind');
@@ -292,6 +311,8 @@ export async function createSFU({
 	async function update(changes) {
 		const removals = [];
 		const additions = [];
+		const camera = changes.find(([role]) => role === 'camera');
+		if (camera && local.has('preview')) changes.push(['preview', camera[1]]);
 		for (const [role, track] of changes) {
 			const entry = local.get(role);
 			if (!entry) {
@@ -341,7 +362,23 @@ export async function createSFU({
 			sessionId,
 			trackName,
 		}));
-		const response = await api('tracks/new', { tracks });
+		let response;
+		try {
+			response = await api('tracks/new', { tracks });
+		} catch (error) {
+			// A remote publisher can leave between scheduling a subscription and its
+			// admission check. Never retry a denied track, only reconcile the new roster.
+			if (error.status !== 403) throw error;
+			for (let i = 0; i < 10; i++) {
+				signal.throwIfAborted();
+				if (entries.some((e) => !peers.get(e.id)?.has(e.tag))) {
+					scheduleRefresh();
+					return;
+				}
+				await new Promise((resolve) => setTimeout(resolve, 100));
+			}
+			throw error;
+		}
 		const pending = new Map();
 		let retry = false;
 		response.tracks.forEach((track, index) => {
@@ -419,20 +456,37 @@ export async function createSFU({
 		enqueue(reconcile);
 	}
 
-	async function reconcile() {
-		refreshQueued = false;
+	function desiredTracks() {
 		const desired = new Map();
+		const sharing = [...peers.entries()].some(
+			([id, t]) => canReceiveScreen(id) && [...t.values()].some((e) => e.role === 'screen')
+		);
 		for (const [id, tracks] of peers) {
-			for (const [tag, entry] of tracks) {
-				if (isScreen(entry.role) && !canReceiveScreen(id)) continue;
-				// Network quality adjusts encoding, never the set of selected cameras.
-				if (
-					kindOf(entry.role) === 'audio' ||
-					(visible && (isScreen(entry.role) || !focused || focused === id))
-				)
-					desired.set(tag, entry);
+			const small =
+				[...tracks.values()].some((t) => t.role === 'preview') &&
+				(quality === 'low' ||
+					quality === 'eco' ||
+					pressure === 2 ||
+					documentPriority ||
+					sharing ||
+					(!focused && peers.size >= 3));
+			for (const [tag, e] of tracks) {
+				if (isScreen(e.role) && !canReceiveScreen(id)) continue;
+				if (kindOf(e.role) === 'video') {
+					if (!visible) continue;
+					if (!isScreen(e.role)) {
+						if (focused && focused !== id) continue;
+						if ((e.role === 'preview') !== small) continue;
+					}
+				}
+				desired.set(tag, e);
 			}
 		}
+		return desired;
+	}
+	async function reconcile() {
+		refreshQueued = false;
+		const desired = desiredTracks();
 		const removals = Array.from(subscriptions.values()).filter((e) => !desired.has(e.tag));
 		if (removals.length) {
 			for (const entry of removals) subscriptions.delete(entry.tag);
@@ -475,9 +529,12 @@ export async function createSFU({
 			if (existing && (other === id) !== (existing.sessionId === data.sessionId)) return;
 		}
 		const tracks = new Map();
-		for (const t of data.tracks) {
+		const publications = [...data.tracks];
+		if (data.preview?.role === 'preview' && data.tracks.some((t) => t?.role === 'camera'))
+			publications.push(data.preview);
+		for (const t of publications) {
 			if (
-				!roles.includes(t?.role) ||
+				(!roles.includes(t?.role) && !(t?.role === 'preview' && t === data.preview)) ||
 				(voiceOnly && t.role !== 'mic') ||
 				typeof t.trackName !== 'string' ||
 				!TRACK_NAME.test(t.trackName) ||
@@ -497,9 +554,9 @@ export async function createSFU({
 			});
 		}
 		if (
-			new Set(data.tracks.map((t) => t.role)).size !== data.tracks.length ||
-			new Set(data.tracks.map((t) => t.trackName)).size !== data.tracks.length ||
-			new Set(data.tracks.map((t) => t.secret)).size !== data.tracks.length
+			new Set(publications.map((t) => t.role)).size !== publications.length ||
+			new Set(publications.map((t) => t.trackName)).size !== publications.length ||
+			new Set(publications.map((t) => t.secret)).size !== publications.length
 		)
 			return;
 		for (const [tag, entry] of tracks) {
@@ -521,16 +578,7 @@ export async function createSFU({
 				if (signal.aborted) return false;
 				await queue;
 				if (signal.aborted || refreshQueued) return false;
-				for (const [id, tracks] of peers)
-					for (const entry of tracks.values()) {
-						if (
-							(kindOf(entry.role) === 'audio' ||
-								(visible && (isScreen(entry.role) || !focused || focused === id))) &&
-							(!isScreen(entry.role) || canReceiveScreen(id)) &&
-							!subscriptions.has(entry.tag)
-						)
-							return false;
-					}
+				for (const tag of desiredTracks().keys()) if (!subscriptions.has(tag)) return false;
 				return (
 					(!publisher || publisher.pc.connectionState === 'connected') &&
 					(!subscriber || subscriber.pc.connectionState === 'connected')
@@ -552,7 +600,15 @@ export async function createSFU({
 				if (focused === id) focused = null;
 				scheduleRefresh();
 			},
-			setAudio: (track) => enqueue(() => update([['mic', track]])),
+			setAudio: (track) =>
+				enqueue(async () => {
+					const current = local.get('mic');
+					if (current && !track) {
+						await current.transceiver.sender.replaceTrack(null);
+						return;
+					}
+					return update([['mic', track]]);
+				}),
 			setVideo: (track) => !voiceOnly && enqueue(() => update([['camera', track]])),
 			setScreen(media) {
 				if (voiceOnly) return;
@@ -563,7 +619,14 @@ export async function createSFU({
 				accessCode = token;
 				announce(true);
 			},
-			setQuality: monitor.setQuality,
+			setQuality(value, priority = false) {
+				if (quality !== value || documentPriority !== priority) {
+					quality = value;
+					documentPriority = priority;
+					scheduleRefresh();
+				}
+				return monitor.setQuality(value, priority);
+			},
 			setVisible(value) {
 				if (visible === Boolean(value)) return;
 				visible = Boolean(value);

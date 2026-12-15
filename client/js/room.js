@@ -64,7 +64,7 @@ function renderCall() {
 export function setupRoomCalls() {
 	if (callView) return;
 	const active = () => roomsData[activeRoomIndex]?.call?.actions;
-	const methods = ['join', 'leave', 'camera', 'share', 'sharePause', 'mute', 'focus', 'control',
+	const methods = ['join', 'leave', 'hotplug', 'camera', 'share', 'sharePause', 'mute', 'focus', 'control',
 		'invite', 'audioSettings', 'videoSettings', 'pip', 'hand', 'react', 'pin', 'quality', 'visible', 'device', 'blur', 'board', 'captions', 'respondMute'];
 	callView = createCallView(Object.fromEntries(methods.map((key) =>
 		[key, (...args) => active()?.[key](...args)]
@@ -72,8 +72,17 @@ export function setupRoomCalls() {
 	document.addEventListener('visibilitychange', () => active()?.visibilityChanged());
 	window.addEventListener('pagehide', () => active()?.leave());
 	// The OS can go offline well before an established WebSocket times out.
-	window.addEventListener('offline', () => active()?.leave());
-	window.addEventListener('online', renderCall);
+	window.addEventListener('offline', () => roomsData[activeRoomIndex]?.call?.interrupt());
+ window.addEventListener('online',()=>{
+ const room=roomsData[activeRoomIndex];
+ if(room?.chat?.isOpen?.())room.call?.resume();
+ else if(room?.chat?.reconnect) {room.chat.stopReconnect();room.chat.connect();}
+ renderCall();
+ });
+ navigator.connection?.addEventListener?.('change',()=>roomsData[activeRoomIndex]?.call?.networkChange());
+ window.addEventListener('beforeunload',event=>{
+ if(roomsData[activeRoomIndex]?.call?.state().phase==='active'){event.preventDefault();event.returnValue=true;}
+ });
 }
 
 function discoverCallServices() {
@@ -120,7 +129,8 @@ function emitConnectionStateChange(rd) {
 function setRoomConnectionState(rd, state) {
 	if (!rd || rd.connectionState === state) return false;
 	rd.connectionState = state;
-	if (state !== 'connected') rd.call?.reset();
+	if(state==='reconnecting'&&rd.call?.interrupt)rd.call.interrupt(true);
+ else if (state !== 'connected') rd.call?.reset();
 	else rd.call?.render();
 	emitConnectionStateChange(rd);
 	return true;

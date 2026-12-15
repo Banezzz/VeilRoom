@@ -309,7 +309,8 @@ export async function nodeRequest(node, ticket, action, sessionId, body) {
 		};
 	}
 	if (action === 'renew') return { until: r.until };
-	if (action === 'session') return { sessionId: r.sessionId };
+	if (action === 'session')
+		return { sessionId: r.sessionId, cameraLayers: r.cameraLayers === 2 ? 2 : 1 };
 	const payload = {};
 	if (r.sessionDescription)
 		payload.sessionDescription = edgeSDP(r.sessionDescription, node.ingress, 51000, 51126);

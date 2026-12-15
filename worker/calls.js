@@ -77,6 +77,18 @@ const fail = (status) => json({ error: 'call_request_failed' }, status);
 // No user, IP or room identifier is retained. Isolate limits reset on eviction
 // and are a burst guard, not a global usage budget.
 const bursts = new Map();
+const controlBursts = new WeakMap();
+function localControlLimit(lease) {
+	const minute = Math.floor(Date.now() / 60000);
+	let bucket = controlBursts.get(lease);
+	if (!bucket || bucket.minute !== minute) {
+		bucket = { minute, count: 0 };
+		controlBursts.set(lease, bucket);
+	}
+	// One roster change can require close + subscribe + answer per receiver.
+	return ++bucket.count <= 160;
+}
+
 async function withinLimit(env, bucket, recovering = false) {
 	const scope = recovering && ['session', 'turn'].includes(bucket) ? 'recovery-' + bucket : bucket;
 	const minute = Math.floor(Date.now() / 60000);
@@ -499,7 +511,12 @@ export async function handleCallRequest(request, env, url, room) {
 			if (!fields(body) || room.activePermit(ticket) !== lease) return fail(403);
 			if (lease.until - Date.now() > 12 * 60000) return fail(409);
 		} else if (!validBody(action, body)) return fail(400);
-		if (!(await withinLimit(env, sessionId ? 'control' : action, lease.recoveryUntil > Date.now())))
+		const privateSeat = sessionId && (lease.route || room.mediaMeta(ticket)?.mediaRoute);
+		if (privateSeat && privateSeat !== 'cloud') {
+			if (!localControlLimit(lease)) return fail(429);
+		} else if (
+			!(await withinLimit(env, sessionId ? 'control' : action, lease.recoveryUntil > Date.now()))
+		)
 			return fail(429);
 		const cfg = providers(env);
 		const cloud = cloudFeatures(env);
@@ -590,7 +607,7 @@ export async function handleCallRequest(request, env, url, room) {
 			room.savePermit(ticket);
 			return json({
 				sessionId: data.sessionId,
-				...(node ? { selfHosted: true } : {}),
+				...(node ? { selfHosted: true, cameraLayers: data.cameraLayers } : {}),
 				ownerToken: ownerMac(env, ticket, data.sessionId).toString('hex'),
 			});
 		} finally {

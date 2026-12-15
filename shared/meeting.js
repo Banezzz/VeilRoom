@@ -525,7 +525,7 @@ export class MeetingDirectory {
 		}
 		for (const [id, member] of r.members) {
 			if (!active(member)) continue;
-			const { until, scores, sampledAt, probed, paths, warm } = member.lease;
+			const { until, scores, sampledAt, probed, paths, warm, probeAt } = member.lease;
 			release(r, member);
 			member.lease = {
 				epoch: nonce(),
@@ -536,6 +536,7 @@ export class MeetingDirectory {
 				sampledAt,
 				probed,
 				recoveryUntil: Date.now() + 30000,
+				probeAt,
 				paths,
 				warm,
 				route: plan?.get(id) || to,

@@ -1,3 +1,4 @@
+import { liveSummary } from './call-insights.js';
 import { button, tr, setText } from './meeting-view-ui.js';
 
 import { getCurrentLanguage } from './util.i18n.js';
@@ -225,6 +226,15 @@ export function createDevices(get, actions, setOutput, notify) {
 			for (const [i, d] of list.entries())
 				select.add(new Option(d.label || tr(name) + ' ' + (i + 1), d.deviceId));
 			if (list.some((d) => selected === d.deviceId)) select.value = selected;
+			else if (kind === 'audiooutput' && selected && state?.phase === 'active') {
+				setOutput('').then((ok) =>
+					showResult(
+						ok
+							? tt('原输出已断开，已切换到系统设备。', 'Output disconnected. Using system audio.')
+							: tr('speakerError')
+					)
+				);
+			}
 		}
 		render(state);
 	}
@@ -240,8 +250,21 @@ export function createDevices(get, actions, setOutput, notify) {
 			});
 	}
 	options([]);
+	let hotplug;
 	navigator.mediaDevices?.addEventListener?.('devicechange', () => {
-		if (state?.phase === 'active' || !get('body').hidden) enumerate();
+		clearTimeout(hotplug);
+		hotplug = setTimeout(async () => {
+			if (state?.phase !== 'active' && get('body').hidden) return;
+			const room = state?.roomId;
+			try {
+				const list = await navigator.mediaDevices.enumerateDevices();
+				if (room !== state?.roomId) return;
+				options(list);
+				if (state?.phase === 'active') await actions.hotplug(list);
+			} catch {
+				showResult(tr('deviceError'));
+			}
+		}, 550);
 	});
 
 	const stop = (stream) => stream?.getTracks().forEach((track) => track.stop());
@@ -460,6 +483,7 @@ export function createDevices(get, actions, setOutput, notify) {
 	function render(next) {
 		state = next;
 		const active = next?.phase === 'active';
+		setText(get('live-summary'), active ? liveSummary(next, getCurrentLanguage() === 'zh') : '');
 		const voiceOnly = next?.voiceOnly;
 		const listener = active ? next.listenOnly : get('listen').checked;
 		settingsUI(next, active, listener, voiceOnly);

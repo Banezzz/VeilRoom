@@ -6,7 +6,12 @@ export function probeNodes(nodes) {
 	return enabled.length === nodes.length && enabled.length > 1 ? enabled : [];
 }
 export async function startProbes(nodes, ticket, lease, offers, save) {
-	if (!nodes.length || lease.probed || !Array.isArray(offers) || offers.length !== nodes.length)
+	if (
+		!nodes.length ||
+		(lease.probed && (!lease.probeAt || Date.now() - lease.probeAt < 85000)) ||
+		!Array.isArray(offers) ||
+		offers.length !== nodes.length
+	)
 		return null;
 	try {
 		offers.forEach(probeOffer);
@@ -14,6 +19,8 @@ export async function startProbes(nodes, ticket, lease, offers, save) {
 		return null;
 	}
 	lease.probed = true;
+	lease.probeAt = Date.now();
+	delete lease.probeSlots;
 	save();
 	const answers = await Promise.all(
 		nodes.map(async (n, i) => {
@@ -88,7 +95,7 @@ export function reconsider(room, group) {
 		group.count < 2 ||
 		(room.meta.moves || 0) >= 3 ||
 		(room.meta.lastMove && Date.now() - room.meta.lastMove < 90000) ||
-		group.count === room.meta.checkedSamples ||
+		(group.count === room.meta.checkedSamples && group.last === room.meta.checkedAtSample) ||
 		Date.now() - Math.max(room.meta.rosterChanged || 0, group.last) < 10000
 	)
 		return false;
@@ -96,5 +103,6 @@ export function reconsider(room, group) {
 		if (lease && !lease.sessions.length && !lease.turns) return false;
 	}
 	room.meta.checkedSamples = group.count;
+	room.meta.checkedAtSample = group.last;
 	return true;
 }

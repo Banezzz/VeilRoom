@@ -1664,3 +1664,9 @@
 #call-stage[data-layout='duo'] .call-tile.fill-camera:not([data-local='true']) video {
 	cursor: zoom-out;
 }
+
+#call-panel .call-live-summary {
+ font-size: 13px; line-height: 1.65; margin: 10px 0 14px; padding: 12px 14px;
+ border-radius: 12px; background: rgba(130,140,160,.13); font-variant-numeric: tabular-nums;
+ overflow-wrap: anywhere;
+}

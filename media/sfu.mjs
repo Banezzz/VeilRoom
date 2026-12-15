@@ -63,7 +63,7 @@ export function forwarding({ ingress, bind, first = 51000, last = 51126, max = 6
 		if (op === 'tracks/close' || sessionDescription) {
 			if (sessionDescription?.type !== 'offer') throw Error();
 			if (op === 'tracks/new') {
-				if (s.direction === 'subscribe' || s.published.size + tracks.length > 4) throw Error();
+				if (s.direction === 'subscribe' || s.published.size + tracks.length > 5) throw Error();
 				s.direction = 'publish';
 			} else if (op === 'tracks/close') {
 				for (const { mid } of tracks) {
@@ -110,13 +110,9 @@ export function forwarding({ ingress, bind, first = 51000, last = 51126, max = 6
 				}
 
 				const source = sessions.get(sessionId);
-				if (
-					!source ||
-					source.scope !== s.scope ||
-					source.owner === s.owner ||
-					source.expires <= Date.now()
-				)
-					throw Error();
+				if (!source || source.expires <= Date.now())
+					return { sessionId, trackName, errorCode: 'not_found_track_error' };
+				if (source.scope !== s.scope || source.owner === s.owner) throw Error();
 				const pub = source.published.get(trackName);
 				if (!pub) return { sessionId, trackName, errorCode: 'not_found_track_error' };
 				const tx = pc.addTransceiver(pub.receiver.track, { direction: 'sendonly' });
@@ -133,7 +129,9 @@ export function forwarding({ ingress, bind, first = 51000, last = 51126, max = 6
 			if (!active.length) return { tracks: added };
 			await pc.setLocalDescription(await pc.createOffer());
 			for (const link of active) {
-				if (link.source && link.source.published.get(link.name) == null) throw Error();
+				// A removed track can race the offer. It no longer emits data. Keep
+				// the offered section until the subscriber answers and closes it.
+				if (link.source && !link.source.published.has(link.name)) link.unsubscribe?.();
 				s.sources.set(link.tx.mid, link);
 			}
 			return {
@@ -214,7 +212,7 @@ export function forwarding({ ingress, bind, first = 51000, last = 51126, max = 6
 				if (state === 'connected') s.deadline = Infinity;
 				if (state === 'disconnected') s.deadline = Date.now() + 15000;
 			});
-			return { sessionId: id };
+			return { sessionId: id, cameraLayers: 2 };
 		}
 		const s = sessions.get(sessionId);
 		if (!s || s.scope !== scope || s.owner !== owner || s.expires < expires || s.busy)

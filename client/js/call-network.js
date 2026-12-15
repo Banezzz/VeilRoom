@@ -116,7 +116,8 @@ export function trafficMeter() {
 			// Never label it with the camera's dimensions or frame rate.
 			const waitingSince = decodingStall(prior, stat, delta, at);
 			const stalled = waitingSince !== null && at - waitingSince >= 5000;
-			if (role === 'camera') {
+			if (role === 'camera' || role === 'preview') {
+				report.layer = role;
 				report.cameraStalled = stalled;
 				report.fps = stat.framesPerSecond || 0;
 				report.width = stat.frameWidth || 0;
@@ -164,6 +165,12 @@ export function encoding(role, quality = 'auto', level = 0, mesh = false) {
 	if (kindOf(role) === 'audio')
 		return {
 			maxBitrate: eco || level === 2 || profile === 'low' ? 24000 : role === 'mic' ? 40000 : 64000,
+		};
+	if (role === 'preview')
+		return {
+			maxBitrate: eco || level ? 48000 : 90000,
+			maxFramerate: eco || level ? 5 : 10,
+			scaleResolutionDownBy: 3,
 		};
 	const screen = role === 'screen';
 	const max = screen ? limits[1] : limits[0];
@@ -232,7 +239,16 @@ function capVideo(settings, role, available, outgoing) {
 	if (!available || kindOf(role) !== 'video') return;
 	const live = outgoing.filter((v) => v.transceiver.sender.track && !v.transceiver.stopped);
 	const otherVideo = live.some((v) => kindOf(v.role) === 'video' && v.role !== role);
-	const fraction = !otherVideo ? 1 : role === 'screen' ? 0.72 : 0.28;
+	const weight = (role) => (role === 'screen' ? 72 : role === 'preview' ? 6 : 22);
+	const hasPreview = live.some((v) => v.role === 'preview');
+	const fraction = !otherVideo
+		? 1
+		: hasPreview
+			? weight(role) /
+				live.reduce((sum, v) => sum + (kindOf(v.role) === 'video' ? weight(v.role) : 0), 0)
+			: role === 'screen'
+				? 0.72
+				: 0.28;
 	const audio = live.reduce(
 		(sum, v) => sum + (v.role === 'mic' ? 40000 : v.role === 'system' ? 64000 : 0),
 		0
@@ -246,7 +262,7 @@ function capVideo(settings, role, available, outgoing) {
 
 // One sample per peer connection, not per participant or track. Adapt quickly
 // under congestion, but require three good samples before raising video quality.
-export function networkMonitor({ links, onQuality, onPublishing, mesh = false }) {
+export function networkMonitor({ links, onQuality, onPublishing, onPressure, mesh = false }) {
 	const meter = trafficMeter();
 	let quality = 'auto';
 	let documentMode = false;
@@ -360,6 +376,7 @@ export function networkMonitor({ links, onQuality, onPublishing, mesh = false })
 			if (worst !== level || Math.abs(nextBudget - budget) > 0.15 * budget) {
 				budget = nextBudget;
 				level = worst;
+				onPressure?.(level);
 				apply();
 			}
 		} catch {

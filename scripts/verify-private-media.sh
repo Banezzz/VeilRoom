@@ -73,6 +73,16 @@ docker exec $prefix-web nginx
 send qa operator "$operator"
 sleep 2
 check(){ docker exec -e TEST_PROBES=1 -e HOME=/tmp -u nobody "$prefix-qa" node "$@"; }
+if [ "${1:-}" = --recover ];then
+ check policy.cjs n2 drain
+ check browser.cjs sfu 2 recover
+ exit 0
+fi
+if [ "${1:-}" = --layers ];then
+ check policy.cjs n2 drain
+ check browser.cjs sfu 4 layers
+ exit 0
+fi
 if [ "${1:-}" = --cascade ];then
  check browser.cjs sfu 6 cascade
  exit 0
@@ -80,6 +90,8 @@ fi
 if [ "${1:-}" = --capacity ];then
  check policy.cjs n2 drain
  check browser.cjs sfu 16
+ # Separate the capacity runs by a real rate-limit window.
+ sleep 61
  check policy.cjs n2 active
  check policy.cjs n1 drain
  check browser.cjs sfu 5 backup &

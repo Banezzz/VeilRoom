@@ -19,10 +19,16 @@ if (cascade) gateways.push(origins.shift());
 let ingress = process.argv[4] === 'backup' ? backup : primary;
 const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 (async () => {
-	const b = await chromium.launch({
-		executablePath: '/usr/bin/chromium',
-		args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--disable-dev-shm-usage'],
-	});
+	const launch = () =>
+		chromium.launch({
+			executablePath: '/usr/bin/chromium',
+			args: [
+				'--no-sandbox',
+				'--autoplay-policy=no-user-gesture-required',
+				'--disable-dev-shm-usage',
+			],
+		});
+	const browsers = [await launch()];
 	let measured = 0;
 	const renewed = new Set();
 	const pages = [],
@@ -32,15 +38,35 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 		const room = randomBytes(10).toString('hex'),
 			pw = randomBytes(14).toString('hex');
 		for (let i = 0; i < count; i++) {
-			const p = await b.newPage({ viewport: { width: 1300, height: 850 }, locale: 'en-US' });
+			if (i && count > 10 && i % 4 === 0) browsers.push(await launch());
+			const p = await browsers
+				.at(-1)
+				.newPage({ viewport: { width: 1300, height: 850 }, locale: 'en-US' });
 			pages.push(p);
+			if (process.argv[4] === 'recover')
+				await p.addInitScript(() => {
+					const Socket = window.WebSocket;
+					window.WebSocket = class extends Socket {
+						constructor(...args) {
+							super(...args);
+							window.labSocket = this;
+						}
+					};
+				});
 			p.setDefaultTimeout(22000);
 			p.on('pageerror', (e) => errors.push(e.name));
 			p.on('response', async (r) => {
 				if (!r.url().includes('/api/calls')) return;
 				if (r.url().endsWith('/renew') && r.ok()) renewed.add(i);
 				const path = r.url().split('/').at(-1);
-				if (!r.ok()) console.log('response', i, path, r.status());
+				if (!r.ok())
+					console.log(
+						'response',
+						i,
+						r.url().includes('/tracks/') ? 'track' : 'seat',
+						path,
+						r.status()
+					);
 				try {
 					const raw = await r.text();
 					if (
@@ -170,6 +196,26 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 				async (n) => (await checkMedia.audio()).filter((x) => x > 0).length >= n,
 				count - 1
 			);
+			if (count >= 10) {
+				await untilVerified(
+					p,
+					async (n) => {
+						let received = 0;
+						for (const pc of checkMedia.peers.filter((c) => c.connectionState === 'connected')) {
+							for (const item of (await pc.getStats()).values()) {
+								if (
+									item.kind === 'audio' &&
+									item.type === 'inbound-rtp' &&
+									item.totalAudioEnergy > 0
+								)
+									received++;
+							}
+						}
+						return received >= n;
+					},
+					count - 1
+				);
+			}
 			const info = await p.evaluate(async () => {
 				const results = [];
 				for (const pc of checkMedia.peers.filter((p) => p.connectionState === 'connected')) {
@@ -221,6 +267,33 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 			console.log('PASS lease boundary', mode, Math.round((Date.now() - start) / 1000));
 		}
 		const [a, z] = pages;
+		if (process.argv[4] === 'layers') {
+			await untilVerified(a, async () => {
+				for (const pc of checkMedia.peers)
+					if (pc.connectionState === 'connected') {
+						const sizes = [...(await pc.getStats()).values()]
+							.filter((v) => v.type === 'outbound-rtp' && v.kind === 'video' && v.framesEncoded > 0)
+							.map((v) => v.frameWidth);
+						if (sizes.length === 2 && Math.max(...sizes) > Math.min(...sizes)) return true;
+					}
+				return false;
+			});
+			await a.click('#call-focus');
+			await a.waitForFunction(
+				() =>
+					[...document.querySelectorAll('.call-tile[data-local=false] video')].filter(
+						(v) => v.videoWidth > 0 && v.videoWidth <= 160
+					).length === 3
+			);
+			await a.click('#call-speaker');
+			await a.waitForFunction(() =>
+				[...document.querySelectorAll('.call-tile[data-local=false] video')].some(
+					(v) => v.videoWidth >= 300
+				)
+			);
+			console.log('PASS dual senders, gallery previews and full speaker video');
+		}
+
 		await a.click('#call-share');
 		await a.check('#call-share-audio');
 		await a.click('#call-share-source');
@@ -274,6 +347,63 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 			);
 			console.log('PASS live handover', mode);
 		}
+		if (process.argv[4] === 'recover') {
+			const before = await a.evaluate(() => checkMedia.captured.length);
+			await a.click('#call-mute');
+			await a.evaluate(() => window.labSocket.close(1000));
+			await a.waitForFunction(() => !document.querySelector('#call-reconnect').hidden);
+			await a.waitForFunction(
+				() =>
+					document.querySelector('#call-panel').dataset.phase === 'active' &&
+					document.querySelector('#call-reconnect').hidden
+			);
+			await untilVerified(
+				z,
+				async () => {
+					const video = document.querySelector('#call-content video');
+					if (!video?.srcObject) return false;
+					const t = video.currentTime;
+					await new Promise((r) => setTimeout(r, 400));
+					return video.videoWidth === 640 && video.currentTime > t;
+				},
+				35000
+			);
+			assert.equal(await a.evaluate(() => checkMedia.captured.length), before);
+			assert(
+				await a.evaluate(() =>
+					checkMedia.captured
+						.filter((t) => t.kind === 'audio' && t.readyState === 'live')
+						.some((t) => !t.enabled)
+				)
+			);
+			await a.click('#call-mute');
+			console.log('PASS interrupted signaling and same-call recovery with muted input and screen');
+			await a.evaluate(() => {
+				const raw = checkMedia.captured.find((t) => t.kind === 'audio' && t.readyState === 'live');
+				raw.stop();
+				raw.dispatchEvent(new Event('ended'));
+				navigator.mediaDevices.enumerateDevices = async () => [
+					{ kind: 'audioinput', deviceId: 'replacement' },
+				];
+				navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+			});
+			await a.waitForFunction(
+				(size) =>
+					checkMedia.captured.length > size &&
+					checkMedia.captured.at(-1).kind === 'audio' &&
+					!checkMedia.captured.at(-1).enabled,
+				before
+			);
+			await a.waitForFunction(() => !document.querySelector('#call-mute').disabled);
+			await a.click('#call-mute');
+			await untilVerified(z, async () => {
+				const sum = async () => (await checkMedia.audio()).reduce((a, v) => a + (v || 0), 0);
+				const old = await sum();
+				await new Promise((r) => setTimeout(r, 450));
+				return (await sum()) > old;
+			});
+			console.log('PASS replacement microphone starts muted and resumes sound on demand');
+		}
 		await a.click('#call-pause');
 		await z.waitForFunction(
 			() =>
@@ -309,6 +439,41 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 			errors.length,
 			e.stack?.split('\n').find((l) => l.includes('browser.cjs'))
 		);
+		for (const p of pages)
+			console.error(
+				'decoded',
+				await p
+					.evaluate(async () => {
+						const audio = await checkMedia.audio();
+						const q = await Promise.all(
+							checkMedia.peers
+								.filter((pc) => pc.connectionState === 'connected')
+								.map(async (pc) =>
+									[...(await pc.getStats()).values()]
+										.filter((v) => v.type === 'inbound-rtp' && v.kind === 'audio')
+										.map((a) => a.packetsReceived)
+								)
+						);
+						const tx = [];
+						for (const pc of checkMedia.peers.filter((p) => p.connectionState === 'connected')) {
+							const st = await pc.getStats();
+							tx.push(
+								[...st.values()]
+									.filter((x) => x.type === 'outbound-rtp' && x.kind === 'audio')
+									.map((x) => x.packetsSent)
+							);
+						}
+						return [
+							audio.length,
+							audio.filter((v) => v > 0).length,
+							q.flat().filter((n) => n > 0).length,
+							document.querySelectorAll('.call-tile').length,
+							tx.flat().join(),
+							checkMedia.captured.map((t) => t.readyState).join(),
+						];
+					})
+					.catch(() => null)
+			);
 		for (const page of pages)
 			console.error(
 				await page
@@ -321,6 +486,6 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 			);
 		process.exitCode = 1;
 	} finally {
-		await b.close();
+		await Promise.all(browsers.map((b) => b.close()));
 	}
 })();

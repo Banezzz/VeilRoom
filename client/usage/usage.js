@@ -234,8 +234,8 @@ function renderCapacity() {
 		if (plan.rate > 0 && minutes > 55)
 			warnings.push(
 				t(
-					'每次托管连接限时 55 分钟，完整开会需重新加入。',
-					'Managed calls require rejoining after 55 minutes.'
+					'长会自动续签，期间仍需满足通话授权和额度限制。',
+					'Long calls renew subject to authorization and available budget.'
 				)
 			);
 		set('calc-warning', warnings.join(' '));
