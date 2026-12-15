@@ -622,14 +622,14 @@ async function handleFilesUpload(files, onSend, roomId = null, retry = null) {
 			if (startResult === false) {
 				fileTransfer.status = 'failed';
 				updateFileProgress(fileId);
-				if (window.addSystemMsg) {
+				if (window.addSystemMsg && transferRoomId === getActiveRoomId() && !retry) {
 					window.addSystemMsg(`${t('system.file_send_failed', 'Failed to send files:')} ${file.name}`);
 				}
 				return;
 			}
 
 			// Send volumes
-			await sendVolumes(fileId, volumes, onSend, updateProgress, file.name);
+			await sendVolumes(fileId, volumes, onSend, updateProgress, file.name, !retry);
 
 		} else {
 			// Multiple files upload - create archive
@@ -675,21 +675,20 @@ async function handleFilesUpload(files, onSend, roomId = null, retry = null) {
 			if (startResult === false) {
 				fileTransfer.status = 'failed';
 				updateFileProgress(fileId);
-				if (window.addSystemMsg) {
+				if (window.addSystemMsg && transferRoomId === getActiveRoomId() && !retry) {
 					window.addSystemMsg(`${t('system.file_send_failed', 'Failed to send files:')} ${files.length} files`);
 				}
 				return;
 			}
 
 			// Send volumes
-			await sendVolumes(fileId, volumes, onSend, updateProgress, `${files.length} files`);
+			await sendVolumes(fileId, volumes, onSend, updateProgress, `${files.length} files`, !retry);
 		}
 
-	} catch (error) {
+	} catch {
 		if (!preparing.has(pending)) return;
-		console.error('File compression error:', error);
-		if (window.addSystemMsg) {
-			window.addSystemMsg(`Failed to compress files: ${error.message}`);
+		if (window.addSystemMsg && transferRoomId === getActiveRoomId()) {
+			window.addSystemMsg(getCurrentLanguage() === 'zh' ? '无法压缩，请重新选择文件。' : 'Compression failed. Select the files again.');
 		}
 	} finally {
 		const transfer = transfers.get(fileId);
@@ -764,7 +763,7 @@ export function clearRoomFileTransfers(roomId) {
 
 // Send volumes with progress tracking, error handling, and WebSocket backpressure control
 // 发送分卷并跟踪进度，处理发送失败与 WebSocket 背压控制
-export function sendVolumes(fileId, volumes, onSend, updateProgress = () => {}, fileName = '') {
+export function sendVolumes(fileId, volumes, onSend, updateProgress = () => {}, fileName = '', reportFailure = true) {
 	const transfers = getFileTransfers();
 	const fileTransfer = transfers ? transfers.get(fileId) : null;
 	if (!fileTransfer) return Promise.resolve(false);
@@ -785,7 +784,7 @@ export function sendVolumes(fileId, volumes, onSend, updateProgress = () => {}, 
 		function markFailed() {
 			fileTransfer.status = 'failed';
 			updateFileProgress(fileId);
-			if (window.addSystemMsg) {
+			if (reportFailure && window.addSystemMsg) {
 				const label = fileName || fileTransfer.fileName || fileId;
 				window.addSystemMsg(`${t('system.file_send_failed', 'Failed to send files:')} ${label}`);
 			}
