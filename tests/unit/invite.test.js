@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
-import { sealInvite, openInvite, receiveInvitation } from '../../client/js/invitations.js';
+import {
+	sealInvite,
+	openInvite,
+	receiveInvitation,
+	showInvitations,
+} from '../../client/js/invitations.js';
 import { sha256Hex } from '../../shared/relay-crypto.js';
 
 describe('encrypted invitations', () => {
@@ -60,6 +65,56 @@ it.each([
 			'Room',
 			needsPassword ? 'separate' : password,
 		]);
+	} finally {
+		document.querySelectorAll('.invite-sheet').forEach((el) => el.remove());
+		vi.unstubAllGlobals();
+	}
+});
+
+it('discards the invitation when the host withdraws password sharing during approval', async () => {
+	const grant = { k: 'a'.repeat(64), i: 'b'.repeat(32) };
+	const approval = Promise.withResolvers();
+	const call = {
+		state: () => ({ isOwner: true, meeting: { policy: {} } }),
+		invite: () => approval.promise,
+	};
+	showInvitations({ call, roomName: 'Lab', password: 'not-for-sharing' });
+	const dialog = document.querySelector('.invite-sheet[open]');
+	try {
+		const form = dialog.querySelector('form');
+		const pending = form.onsubmit({ preventDefault() {} });
+		form.elements.include.checked = false;
+		form.elements.include.dispatchEvent(new Event('change', { bubbles: true }));
+		approval.resolve({ grant });
+		await pending;
+		expect(dialog.querySelector('.invite-result').hidden).toBe(true);
+		expect(dialog.querySelector('#invite-url').value).toBe('');
+		expect(dialog.querySelector('#create-invite').disabled).toBe(false);
+		await form.onsubmit({ preventDefault() {} });
+		const fragment = dialog.querySelector('#invite-url').value.split('#invite=')[1];
+		expect(await openInvite(fragment, async () => grant.k)).toMatchObject({
+			password: '',
+			needsPassword: true,
+		});
+	} finally {
+		dialog.remove();
+	}
+});
+
+it('ignores a late redemption failure after the invitation was dismissed', async () => {
+	const grant = { k: 'a'.repeat(64), i: 'b'.repeat(32) };
+	const fragment = await sealInvite({ room: 'Lab', kind: 'chat', password: '' }, grant);
+	const pending = Promise.withResolvers();
+	vi.stubGlobal('NodeCrypt', { redeem: () => pending.promise });
+	try {
+		receiveInvitation(fragment, 'Guest');
+		const dialog = document.querySelector('.invite-sheet[open]');
+		const result = dialog.querySelector('form').onsubmit({ preventDefault() {} });
+		dialog.close();
+		dialog.dispatchEvent(new Event('close'));
+		pending.reject(new Error('Expired'));
+		await expect(result).resolves.toBeUndefined();
+		expect(dialog.isConnected).toBe(false);
 	} finally {
 		document.querySelectorAll('.invite-sheet').forEach((el) => el.remove());
 		vi.unstubAllGlobals();
