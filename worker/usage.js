@@ -152,6 +152,17 @@ export async function usageReport(env) {
 	if (snapshot && now < snapshot.until && now >= snapshot.at) return snapshot.value;
 	// Never share a pending network promise between Worker request contexts.
 	const value = await read(env, now, start, end);
+	// Concurrent requests can finish out of order. Never let a stale result
+	// reopen issuance or replace a more recent report in the dashboard cache.
+	const latest = cache.get(env)?.value;
+	if (
+		latest &&
+		(latest.asOf > value.asOf ||
+			(latest.asOf === value.asOf &&
+				latest.account.turnBytes + latest.account.sfuBytes >
+					value.account.turnBytes + value.account.sfuBytes))
+	)
+		return latest;
 	cache.set(env, {
 		at: now,
 		until: Math.min(now + 30000, (Math.floor(now / DAY) + 1) * DAY),
