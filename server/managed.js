@@ -1,9 +1,17 @@
+import { groupScores, reconsider } from '../worker/probes.js';
 import { activity, observeRoutes } from '../worker/activity.js';
 // The standalone process owns its live seats. No network request can define an actor.
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { meetingAccess, handleCallRequest } from '../worker/calls.js';
-import { providers, inspectNode, eligible, bestRoute, releaseSeat } from '../worker/providers.js';
+import {
+	groupUpgrade,
+	providers,
+	inspectNode,
+	eligible,
+	bestRoute,
+	releaseSeat,
+} from '../worker/providers.js';
 import { MeetingDirectory } from '../shared/meeting.js';
 
 export function managedBackend(clients, send) {
@@ -29,6 +37,7 @@ export function managedBackend(clients, send) {
 	const seat = (t) => meetings.attachment(clients[t.memberId]?.channel, t.memberId);
 	const api = {
 		noRoute: (t) => meetings.unavailable(clients[t.memberId]?.channel, t),
+		clientScores: (t) => groupScores(meetings.rooms.get(clients[t.memberId]?.channel)),
 		mediaMeta: (t) => seat(t)?.meta,
 		persistMedia(t) {
 			meetings.observe?.(meetings.rooms.get(clients[t.memberId]?.channel));
@@ -78,16 +87,27 @@ export function managedBackend(clients, send) {
 					meetings.setDirectOnly(channel, false);
 				continue;
 			}
-			if (report && eligible(report, r.meta.mode.endsWith('sfu') ? 'sfu' : 'turn', true))
+			if (report && eligible(report, r.meta.mode.endsWith('sfu') ? 'sfu' : 'turn', true)) {
 				r.failures = 0;
-			else if (
+				const group = groupScores(r);
+				if (reconsider(r, group)) {
+					const next = groupUpgrade(list, r, group);
+					if (next) meetings.migrate(channel, r.meta.meetingId, r.meta.mediaRoute, next, 'quality');
+				}
+			} else if (
 				!report ||
 				report.state === 'off' ||
 				report.exhausted ||
 				(r.failures = (r.failures || 0) + 1) >= 2
 			) {
 				const { mediaRoute, mode, meetingId } = r.meta;
-				const next = bestRoute(list, mode.endsWith('sfu') ? 'sfu' : 'turn', 0, mediaRoute);
+				const next = bestRoute(
+					list,
+					mode.endsWith('sfu') ? 'sfu' : 'turn',
+					0,
+					mediaRoute,
+					groupScores(r)
+				);
 				meetings.migrate(
 					channel,
 					meetingId,

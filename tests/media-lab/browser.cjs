@@ -20,6 +20,7 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 		executablePath: '/usr/bin/chromium',
 		args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--disable-dev-shm-usage'],
 	});
+	let measured = 0;
 	const pages = [],
 		bad = [],
 		errors = [];
@@ -44,6 +45,20 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 					)
 						bad.push(path);
 					const data = JSON.parse(raw);
+					if (path === 'report' && data.ok) {
+						const values = r.request().postDataJSON().values;
+						if (values.some((v) => v && v[2] < 8)) measured++;
+					}
+					if (
+						data.answers &&
+						data.answers.filter(Boolean).some((d) =>
+							d.sdp
+								.split('\r\n')
+								.filter((l) => l.startsWith('a=candidate:'))
+								.some((l) => ![primary, backup].includes(l.split(' ')[4]))
+						)
+					)
+						bad.push('probe address');
 					if (data.sessionDescription) {
 						const candidates = data.sessionDescription.sdp
 							.split('\r\n')
@@ -175,6 +190,8 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 		await a.click('#call-stop-share');
 		await z.waitForFunction(() => !document.querySelector('#call-content video')?.srcObject);
 		console.log('screen with audio, pause and restore OK');
+		if (process.env.TEST_PROBES === '1')
+			assert.equal(measured, count, 'Each caller must measure at least one active path');
 		assert.equal(bad.length, 0);
 		assert.equal(errors.length, 0);
 		for (const [i, p] of pages.entries()) {

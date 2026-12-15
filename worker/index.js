@@ -1,5 +1,6 @@
+import { groupScores, reconsider } from './probes.js';
 import { observeRoutes } from './activity.js';
-import { providers, inspectNode, eligible, releaseSeat, chooseRoute } from './providers.js';
+import { groupUpgrade, providers, inspectNode, eligible, releaseSeat, chooseRoute } from './providers.js';
 import { isMeter, createMeter, recordTraffic, budgetSnapshot } from './traffic.js';
 import { Buffer } from 'node:buffer';
 import { handleCallRequest, meetingAccess } from './calls.js';
@@ -465,6 +466,10 @@ export class ChatRoom {
 		this.meetings.unavailable(this.clients[ticket.memberId]?.channel, ticket);
 	}
 
+	clientScores(ticket) {
+		return groupScores(this.meetings.rooms.get(this.clients[ticket.memberId]?.channel));
+	}
+
 	mediaMeta(ticket) {
 		const channel = this.clients[ticket.memberId]?.channel;
 		return this.meetings.rooms.get(channel)?.meta;
@@ -522,7 +527,8 @@ export class ChatRoom {
 					Boolean(mode.endsWith('sfu') ? this.env.SFU_APP_SECRET : this.env.TURN_KEY_API_TOKEN),
 					meetingId,
 					mediaRoute,
-					Array.from(room.members.values()).filter((m) => m.lease).length
+					Array.from(room.members.values()).filter((m) => m.lease).length,
+					groupScores(room)
 				);
 				this.meetings.migrate(channel, meetingId, mediaRoute, next, reason);
 			};
@@ -538,9 +544,18 @@ export class ChatRoom {
 				const node = pool.nodes.find((n) => n.id === mediaRoute);
 				const health = node && (await inspectNode(node));
 				if (this.meetings.rooms.get(channel)?.meta.meetingId !== meetingId) return;
-				if (health && eligible(health, mode.endsWith('sfu') ? 'sfu' : 'turn', true))
+				if (health && eligible(health, mode.endsWith('sfu') ? 'sfu' : 'turn', true)) {
 					room.failures = 0;
-				else if (
+					const group = groupScores(room);
+					if (reconsider(room, group)) {
+						const reports = await Promise.all(
+							pool.nodes.map((n) => (n.id === mediaRoute ? health : inspectNode(n)))
+						);
+						const preferred = groupUpgrade(reports, room, group);
+						if (preferred)
+							this.meetings.migrate(channel, meetingId, mediaRoute, preferred, 'quality');
+					}
+				} else if (
 					!node ||
 					health?.state === 'off' ||
 					health?.exhausted ||

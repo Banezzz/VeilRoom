@@ -417,7 +417,8 @@ export function operations(root, data, t) {
 		)
 	);
 	const labels = {
-		unreachable: t('健康检查失败', 'Health check'),
+		quality:t('参会端实测改善','Better participant path'),
+ unreachable: t('健康检查失败', 'Health check'),
 		off: t('人工停用', 'Disabled'),
 		limit: t('流量上限', 'Traffic limit'),
 		budget: t('云端保护线', 'Cloud cutoff'),

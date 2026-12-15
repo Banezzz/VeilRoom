@@ -45,7 +45,7 @@ for i in 1 2; do
   send edge$i turn "$turnkey"
   send turn$i turn_secret "$turnkey"
   send edge$i edge "$edgekey"
-  pool="${pool}${pool:+,}{\"id\":\"n$i\",\"control\":\"http://media-edge-$i:8090\",\"ingress\":\"$front\",\"key\":\"$edgekey\",\"turn\":true,\"sfu\":true}"
+  pool="${pool}${pool:+,}{\"id\":\"n$i\",\"control\":\"http://media-edge-$i:8090\",\"ingress\":\"$front\",\"key\":\"$edgekey\",\"probe\":true,\"turn\":true,\"sfu\":true}"
   docker exec -i "$prefix-udp$i" sh -c 'cat >/tmp/udp.sh' < deploy/udp.sh
   docker exec -i "$prefix-turn$i" sh -c 'cat >/tmp/turn.sh' < deploy/turn.sh
   docker exec -d -e ENTRY_ADDRESS="$front" -e PRIVATE_BIND="$back" -e ORIGIN_KEY_FILE=/run/secrets/key "$prefix-origin$i" node media/origin.mjs
@@ -63,7 +63,7 @@ docker exec $prefix-web nginx
 
 send qa operator "$operator"
 sleep 2
-check(){ docker exec -e HOME=/tmp -u nobody "$prefix-qa" node "$@"; }
+check(){ docker exec -e TEST_PROBES=1 -e HOME=/tmp -u nobody "$prefix-qa" node "$@"; }
 check stats.cjs
 check policy.cjs n2 drain
 handover(){

@@ -68,6 +68,7 @@ const setup = `
 					<input type="checkbox" id="call-consent" autocomplete="off">
 					<span data-call-label="consent"></span>
 				</label>
+				<label class="call-check" id="call-measure-label"><input type="checkbox" id="call-measure" checked autocomplete="off"><span data-call-label="measure"></span></label>
 				<strong class="call-preflight-title" data-call-label="test"></strong>
 				<div class="call-input-switches">
 					<label class="call-check"><input type="checkbox" id="call-start-muted" autocomplete="off">${icon('mic')}<span></span></label>

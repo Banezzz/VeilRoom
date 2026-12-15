@@ -86,6 +86,7 @@ function discoverCallServices() {
 			callServices.relay = data?.relay === true;
 			callServices.sfu = data?.sfu === true;
 			callServices.quality = data?.quality;
+			callServices.probes = data?.probes || 0;
 			callServices.ready = true;
 			renderCall();
 		})

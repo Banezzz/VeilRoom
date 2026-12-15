@@ -325,6 +325,7 @@ export function createCallView(actions) {
 		code.disabled = get('code').hidden;
 		if (code.disabled) code.value = '';
 		get('warning').hidden = !direct || !available;
+		get('measure-label').hidden = direct || !available || !current.available.probes;
 		get('video').closest('label').hidden = current.voiceOnly;
 		get('preblur').closest('label').hidden = current.voiceOnly || !current.blurSupported;
 		get('start-muted').disabled = get('listen').checked;
@@ -360,6 +361,7 @@ export function createCallView(actions) {
 		if (join.disabled) return;
 		const options = {
 			mode: current.mode,
+			measure: !get('measure-label').hidden && get('measure').checked,
 			voiceOnly: current.voiceOnly,
 			directConsent: current.mode === 'direct' && consent.checked,
 			listenOnly: get('listen').checked,

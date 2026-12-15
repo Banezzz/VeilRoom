@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 const day = 86400000;
 const route = /^(direct|cloud|n[1-9][0-9]{0,3})$/;
-const reasons = ['unreachable', 'limit', 'off', 'budget', 'fallback', 'ended'];
+const reasons = ['unreachable', 'limit', 'off', 'budget', 'fallback', 'quality', 'ended'];
 const id = 'https://meter.internal/routes';
 export function activity(storage) {
 	const live = new Map();

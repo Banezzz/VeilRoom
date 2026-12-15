@@ -97,6 +97,7 @@ function stop(room) {
 	room.meta.mode = null;
 	delete room.meta.mediaRoute;
 	delete room.meta.moves;
+	delete room.meta.checkedSamples;
 	room.meta.presenters = [];
 	room.meta.locked = false;
 	for (const m of room.members.values()) {
@@ -173,6 +174,7 @@ function start(room, mode, backend) {
 	room.meta.mode = mode;
 	delete room.meta.mediaRoute;
 	delete room.meta.moves;
+	delete room.meta.checkedSamples;
 	room.meta.meetingId = nonce();
 }
 
@@ -409,7 +411,7 @@ export class MeetingDirectory {
 		)
 			return false;
 		if (!to || (m.moves || 0) >= 5) {
-			this.observe?.(r,{from,to:from,reason:'ended'});
+			this.observe?.(r, { from, to: from, reason: 'ended' });
 			this.retireRoute(channel, expected);
 			return false;
 		}

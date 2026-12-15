@@ -1,0 +1,96 @@
+import { control, edgeSDP, probeOffer } from '../shared/media-gateway.js';
+
+// Measurements are advisory. Only the server maps an answer slot to a configured node.
+export function probeNodes(nodes) {
+	const enabled = nodes.filter((n) => n.probe === true);
+	return enabled.length === nodes.length && enabled.length > 1 ? enabled : [];
+}
+export async function startProbes(nodes, ticket, lease, offers, save) {
+	if (!nodes.length || lease.probed || !Array.isArray(offers) || offers.length !== nodes.length)
+		return null;
+	try {
+		offers.forEach(probeOffer);
+	} catch {
+		return null;
+	}
+	lease.probed = true;
+	save();
+	const answers = await Promise.all(
+		nodes.map(async (n, i) => {
+			try {
+				const d = await control(
+					n,
+					{ op: 'probe', hello: offers[i], expires: ticket.expires },
+					2300
+				);
+				return edgeSDP(d, n.ingress, 51000, 51126);
+			} catch {
+				return null;
+			}
+		})
+	);
+	lease.probeSlots = nodes.map((n, i) => (answers[i] ? n.id : null));
+	save();
+	return answers;
+}
+export function saveMeasurements(lease, values) {
+	const ids = lease.probeSlots;
+	if (!ids || !Array.isArray(values) || values.length !== ids.length) return false;
+	const scores = {};
+	for (const [i, v] of values.entries()) {
+		if (v === null) continue;
+		if (
+			!ids[i] ||
+			!Array.isArray(v) ||
+			v.length !== 3 ||
+			v.some((x) => !Number.isInteger(x) || x < 0)
+		)
+			return false;
+		const [ms, jitter, missed] = v;
+		if (ms > 2000 || jitter > 2000 || missed > 8) return false;
+		scores[ids[i]] = Math.round(
+			60 * Math.min(1, ms / 500) + 15 * Math.min(1, jitter / 120) + (25 * missed) / 8
+		);
+	}
+	delete lease.probeSlots;
+	if (Object.keys(scores).length) {
+		lease.scores = scores;
+		lease.sampledAt = Date.now();
+	}
+	return true;
+}
+export function groupScores(room) {
+	const samples = [];
+	let last = 0;
+	for (const member of room?.members.values() || [])
+		if (member.lease?.scores) {
+			samples.push(member.lease.scores);
+			last = Math.max(last, member.lease.sampledAt || 0);
+		}
+	if (!samples.length) return null;
+	const ids = new Set(samples.flatMap((s) => Object.keys(s)));
+	const costs = {};
+	for (const id of ids) {
+		const list = samples.map((s) => s[id] ?? 75);
+		costs[id] = (list.reduce((a, b) => a + b, 0) / list.length) * 0.8 + Math.max(...list) * 0.2;
+	}
+	return { count: samples.length, costs, last };
+}
+
+// Let joining browsers finish media negotiation. A stable roster can trigger
+// at most one proactive migration, with no further moves for small fluctuations.
+export function reconsider(room, group) {
+	if (
+		!group ||
+		group.count < 2 ||
+		room.meta.moves ||
+		group.count === room.meta.checkedSamples ||
+		Date.now() - group.last < 10000
+	)
+		return false;
+	for (const { lease } of room.members.values()) {
+		if (lease && !lease.sessions.length && !lease.turns) return false;
+	}
+	room.meta.checkedSamples = group.count;
+	return true;
+}

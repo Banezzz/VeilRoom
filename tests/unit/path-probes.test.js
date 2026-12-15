@@ -1,0 +1,154 @@
+// @vitest-environment node
+import { afterEach, expect, it, vi } from 'vitest';
+import {
+	reconsider,
+	probeNodes,
+	saveMeasurements,
+	startProbes,
+	groupScores,
+} from '../../worker/probes.js';
+import { groupUpgrade, bestRoute } from '../../worker/providers.js';
+import { summarize, measurePaths } from '../../client/js/path-probes.js';
+import { probeOffer } from '../../shared/media-gateway.js';
+import worker from '../../worker/index.js';
+import { managedFixture } from '../helpers/meeting.js';
+const nodes = [1, 2, 3].map((i) => ({
+	id: 'n' + i,
+	control: 'https://gateway' + i + '.example.com',
+	key: String(i).repeat(64),
+	ingress: '192.0.2.' + i,
+	turn: true,
+	sfu: true,
+	probe: true,
+}));
+const reports = nodes.map((n) => ({
+	...n,
+	ok: true,
+	ms: 20,
+	weight: 1,
+	capacity: 100,
+	mbps: 1,
+	state: 'active',
+	sessions: 1,
+	maxSessions: 32,
+	loss: 0,
+	jitter: 0,
+	load: 0.2,
+}));
+const offer = ['Ab23', 'y'.repeat(24), Array(32).fill('ff').join(':')];
+const slots = nodes.map((n) => n.id);
+const env = () => ({
+	MEDIA_NODES: JSON.stringify(nodes),
+	MEDIA_PROVIDER: 'self-hosted',
+	MEDIA_TICKET_KEY: 'c'.repeat(64),
+	CALL_HOST_ACCESS: 'public',
+	SFU_APP_SECRET: 'x'.repeat(32),
+});
+const request = (env, url, token, values) =>
+	worker.fetch(
+		new Request('https://room.example.com/api/calls/probe' + url, {
+			method: 'POST',
+			headers: {
+				Origin: 'https://room.example.com',
+				Authorization: 'Bearer ' + token,
+				'Content-Type': 'application/json',
+			},
+			body: JSON.stringify({ values }),
+		}),
+		env
+	);
+afterEach(() => vi.unstubAllGlobals());
+it('requires the whole pool to opt in, rejects candidate injection and makes no connections without consented inputs', async () => {
+	expect(probeNodes([nodes[0], { ...nodes[1], probe: false }])).toEqual([]);
+	const spy = vi.fn();
+	vi.stubGlobal('RTCPeerConnection', spy);
+	await measurePaths(0, 'token', new AbortController().signal);
+	expect(spy).not.toHaveBeenCalled();
+	expect(() => probeOffer([offer[0] + '\r\na=candidate:1', ...offer.slice(1)])).toThrow();
+	expect(probeOffer(offer).sdp).not.toContain('candidate:');
+	expect(await startProbes(nodes, {}, {}, [offer], spy)).toBeNull();
+	expect(spy).not.toHaveBeenCalled();
+});
+it('measures median and jitter without counting missing echoes as zero latency', () => {
+	expect(summarize([20, null, 30, 25, null, 20, 30, 30])).toEqual([30, 6, 2]);
+	expect(summarize(Array(8).fill(null))).toBeNull();
+});
+it('requires an active signed seat, bounds attempts and emits only the configured public candidates', async () => {
+	const e = env(),
+		{ tickets, command } = managedFixture(e);
+	const token = tickets.sfu[0];
+	const post = vi.fn(async () =>
+		Response.json({
+			type: 'answer',
+			sdp: 'v=0\r\na=candidate:1 1 udp 1 10.0.0.2 51001 typ host\r\n',
+		})
+	);
+	vi.stubGlobal('fetch', post);
+	const list = nodes.map(() => offer);
+	expect((await request(e, '', 'invalid', list)).status).toBe(401);
+	expect((await request(e, '/report', token, [null, null, null])).status).toBe(400);
+	const result = await (await request(e, '', token, list)).json();
+	expect(JSON.stringify(result)).not.toContain('10.0.0.2');
+	expect(result.answers.map((d) => d.sdp.split(' ')[4])).toEqual(nodes.map((n) => n.ingress));
+	expect((await request(e, '', token, list)).status).toBe(403);
+	expect(post).toHaveBeenCalledTimes(3);
+	const samples = [[24, 1, 0], [110, 3, 1], null];
+	expect((await request(e, '/report', token, samples)).ok).toBe(true);
+	expect((await request(e, '/report', token, samples)).ok).toBe(false);
+	expect(JSON.stringify(command('sfu', 0, 'sync'))).not.toContain('scores');
+	command('sfu', 0, 'leave');
+	expect((await request(e, '', token, list)).status).toBe(403);
+});
+it.each([5, 10])(
+	'chooses a better group route for %i people while honoring drain and stable assignments',
+	(count) => {
+		const members = new Map();
+		for (let i = 0; i < count; i++) {
+			const lease = { probeSlots: slots };
+			const values = i
+				? [
+						[450, 40, 2],
+						[45, 1, 0],
+						[130, 2, 0],
+					]
+				: [
+						[35, 1, 0],
+						[120, 1, 0],
+						[150, 1, 0],
+					];
+			expect(saveMeasurements(lease, values)).toBe(true);
+			expect(saveMeasurements(lease, values)).toBe(false);
+			members.set(i, { lease });
+		}
+		const room = { members, meta: { mediaRoute: 'n1', mode: 'sfu' } },
+			group = groupScores(room);
+		expect(group.count).toBe(count);
+		expect(groupUpgrade(reports, room, group)).toBe('n2');
+		const drained = reports.map((r) => (r.id === 'n2' ? { ...r, state: 'drain' } : r));
+		expect(bestRoute(drained, 'sfu', 0, undefined, group)).toBe('n3');
+		room.meta.moves = 1;
+		expect(groupUpgrade(reports, room, group)).toBeNull();
+	}
+);
+it('rejects invented slots, out-of-range values and invalid samples', () => {
+	for (const values of [
+		[[1, 2, 9], null, null],
+		[[5000, 1, 0], null, null],
+		[[1, -1, 0], null, null],
+		[{ url: 'https://example.org' }, null, null],
+		[[0, 0, 0]],
+	])
+		expect(saveMeasurements({ probeSlots: slots }, values)).toBe(false);
+});
+
+it('waits for a stable roster and issued media sessions before a quality move', () => {
+	const m = { lease: { sessions: [], turns: 0 } },
+		room = { meta: {}, members: new Map([['m', m]]) };
+	const group = { count: 2, last: Date.now() };
+	expect(reconsider(room, group)).toBe(false);
+	group.last -= 15000;
+	expect(reconsider(room, group)).toBe(false);
+	m.lease.turns++;
+	expect(reconsider(room, group)).toBe(true);
+	expect(reconsider(room, group)).toBe(false);
+});

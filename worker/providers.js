@@ -174,12 +174,37 @@ export function score(n, kind = 'sfu') {
 	);
 }
 // Pick a room once. Near-equal paths share admissions without moving live media.
-export function bestRoute(reports, kind, seed = 0, skip) {
+function blended(report, kind, group) {
+	const host = score(report, kind);
+	return group ? 0.35 * host + (0.65 * (group.costs[report.id] ?? 75)) / report.weight : host;
+}
+export function groupUpgrade(reports, room, group) {
+	const { mediaRoute, mode, moves } = room.meta;
+	if (!group || group.count < 2 || moves || !mediaRoute || mediaRoute === 'cloud') return null;
+	const kind = mode.endsWith('sfu') ? 'sfu' : 'turn';
+	const current = reports.find((n) => n.id === mediaRoute);
+	if (!current || !eligible(current, kind, true)) return null;
+	const seats = Array.from(room.members.values()).filter((m) => m.lease).length;
+	const next = bestRoute(
+		reports.filter((n) => n.sessions + seats * (kind === 'sfu' ? 2 : 1) <= n.maxSessions),
+		kind,
+		0,
+		mediaRoute,
+		group
+	);
+	const candidate = reports.find((n) => n.id === next);
+	return candidate && blended(current, kind, group) - blended(candidate, kind, group) >= 15
+		? next
+		: null;
+}
+export function bestRoute(reports, kind, seed = 0, skip, group) {
 	const ready = reports
 		.filter((n) => n.id !== skip && eligible(n, kind))
-		.sort((a, b) => score(a, kind) - score(b, kind));
+		.sort((a, b) => blended(a, kind, group) - blended(b, kind, group));
 	if (!ready.length) return null;
-	const weights = ready.map((n) => Math.exp((score(ready[0], kind) - score(n, kind)) / 10));
+	const weights = ready.map((n) =>
+		Math.exp((blended(ready[0], kind, group) - blended(n, kind, group)) / (group ? 3 : 10))
+	);
 	let pick = (seed / 4294967296) * weights.reduce((sum, x) => sum + x, 0);
 	return (ready.find((_, i) => (pick -= weights[i]) < 0) || ready[0]).id;
 }
@@ -196,7 +221,7 @@ export function eligible(n, kind, current = false) {
 			(n.state === 'active' && n.mbps < n.capacity && n.sessions < n.maxSessions && n.load < 1))
 	);
 }
-export async function chooseRoute(env, mode, cloudReady, meetingId = '', skip, seats = 1) {
+export async function chooseRoute(env, mode, cloudReady, meetingId = '', skip, seats = 1, group) {
 	const config = providers(env);
 	const kind = mode.endsWith('sfu') ? 'sfu' : 'turn';
 	const reports = await Promise.all(config.nodes.filter((n) => n[kind]).map((n) => inspectNode(n)));
@@ -205,7 +230,8 @@ export async function chooseRoute(env, mode, cloudReady, meetingId = '', skip, s
 		reports.filter((n) => n.sessions + seats * (kind === 'sfu' ? 2 : 1) <= n.maxSessions),
 		kind,
 		seed,
-		skip
+		skip,
+		group
 	);
 	if (best) return best;
 	if (
@@ -236,7 +262,15 @@ export async function selectRoute(env, room, ticket, cloudReady) {
 	const meta = room.mediaMeta(ticket);
 	if (!meta || meta.meetingId !== ticket.meetingId) return null;
 	if (meta.mediaRoute) return meta.mediaRoute;
-	const route = await chooseRoute(env, ticket.mode, cloudReady, ticket.meetingId);
+	const route = await chooseRoute(
+		env,
+		ticket.mode,
+		cloudReady,
+		ticket.meetingId,
+		undefined,
+		1,
+		room.clientScores?.(ticket)
+	);
 	if (meta.meetingId !== ticket.meetingId || !room.activePermit(ticket)) return null;
 	if (!meta.mediaRoute && !route) room.noRoute?.(ticket);
 	if (!meta.mediaRoute && route) {
