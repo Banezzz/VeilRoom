@@ -1,0 +1,12 @@
+.git
+**/.wrangler
+**/node_modules
+**/.env*
+**/*.env
+**/*.secret
+**/*.secrets
+**/*.private.*
+**/.dev.vars*
+deploy/local
+dist
+**/*.log

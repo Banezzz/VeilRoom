@@ -1,0 +1,200 @@
+import { RTCPeerConnection } from 'werift';
+import { randomBytes } from 'node:crypto';
+import { edgeSDP } from '../shared/media-gateway.js';
+
+// Browsers initiate ICE against the independent ingress. Never dial addresses from SDP.
+function browserDescription(d) {
+	if (
+		!['offer', 'answer'].includes(d?.type) ||
+		typeof d.sdp !== 'string' ||
+		(d.sdp.match(/^m=/gm) || []).length > 96 ||
+		/^m=(?!audio |video )/m.test(d.sdp)
+	)
+		throw Error();
+	return {
+		type: d.type,
+		sdp: d.sdp
+			.split(/\r?\n/)
+			.filter(
+				(line) => !/^a=(candidate:|remote-candidates:|end-of-candidates|ice-lite)/i.test(line)
+			)
+			.join('\r\n'),
+	};
+}
+
+export function forwarding({ ingress, bind, first = 51000, last = 51126, max = 64 }) {
+	const sessions = new Map();
+	function drop(s) {
+		if (!sessions.delete(s.id)) return;
+		for (const sub of sessions.values())
+			for (const [mid, link] of sub.sources) {
+				if (link.source === s) unlink(sub, mid);
+			}
+		for (const mid of s.sources.keys()) unlink(s, mid);
+		s.published.clear();
+		s.pc.close().catch(() => {});
+	}
+	function unlink(session, mid) {
+		const link = session.sources.get(mid);
+		if (!link) return;
+		link.unsubscribe?.();
+		link.tx.sender.stop({ keepTrack: true });
+		if (!link.tx.stopped) link.tx.setDirection('inactive');
+		session.sources.delete(mid);
+	}
+	function sweep() {
+		const now = Date.now();
+		for (const s of sessions.values()) if (s.expires <= now || s.deadline <= now) drop(s);
+	}
+	const gc = setInterval(sweep, 5000);
+	gc.unref();
+	async function negotiate(s, { op, body }) {
+		const { pc } = s;
+		const { tracks, sessionDescription } = body;
+		if (op === 'renegotiate') {
+			if (sessionDescription.type !== 'answer' || s.direction !== 'subscribe') throw Error();
+			await pc.setRemoteDescription(browserDescription(sessionDescription));
+			return {};
+		}
+		if (!Array.isArray(tracks) || !tracks.length || tracks.length > 40) throw Error();
+		if (op === 'tracks/close' || sessionDescription) {
+			if (sessionDescription?.type !== 'offer') throw Error();
+			if (op === 'tracks/new') {
+				if (s.direction === 'subscribe' || s.published.size + tracks.length > 4) throw Error();
+				s.direction = 'publish';
+			} else if (op === 'tracks/close') {
+				for (const { mid } of tracks) {
+					unlink(s, mid);
+					for (const [name, t] of s.published)
+						if (t.mid === mid) {
+							s.published.delete(name);
+							for (const sub of sessions.values())
+								for (const [key, link] of sub.sources)
+									if (link.source === s && link.name === name) unlink(sub, key);
+						}
+				}
+			} else throw Error();
+			await pc.setRemoteDescription(browserDescription(sessionDescription));
+			if (op === 'tracks/new')
+				for (const { mid, trackName } of tracks) {
+					const transceiver = pc.getTransceivers().find((t) => t.mid === mid);
+					if (!transceiver?.receiver.track || s.published.has(trackName)) throw Error();
+					s.published.set(trackName, transceiver);
+				}
+			await pc.setLocalDescription(await pc.createAnswer());
+			return { tracks, sessionDescription: edgeSDP(pc.localDescription, ingress, first, last) };
+		}
+		if (op !== 'tracks/new' || s.direction === 'publish' || s.sources.size + tracks.length > 64)
+			throw Error();
+		s.direction = 'subscribe';
+		const added = tracks.map(({ sessionId, trackName }) => {
+			const source = sessions.get(sessionId);
+			if (
+				!source ||
+				source.scope !== s.scope ||
+				source.owner === s.owner ||
+				source.expires <= Date.now()
+			)
+				throw Error();
+			const pub = source.published.get(trackName);
+			if (!pub) return { sessionId, trackName, errorCode: 'not_found_track_error' };
+			const tx = pc.addTransceiver(pub.receiver.track, { direction: 'sendonly' });
+			const unsubscribe =
+				pub.kind === 'video'
+					? tx.sender.onPictureLossIndication.subscribe(() => {
+							const ssrc = pub.receiver.track.ssrc;
+							if (ssrc) pub.receiver.sendRtcpPLI(ssrc).catch(() => {});
+						}).unSubscribe
+					: null;
+			return { source, tx, unsubscribe, name: trackName, sessionId, trackName };
+		});
+		const active = added.filter((x) => x.tx);
+		if (!active.length) return { tracks: added };
+		await pc.setLocalDescription(await pc.createOffer());
+		for (const link of active) {
+			if (link.source.published.get(link.name) == null) throw Error();
+			s.sources.set(link.tx.mid, link);
+		}
+		return {
+			tracks: added.map(({ tx, sessionId, trackName, errorCode }) => ({
+				mid: tx?.mid,
+				sessionId,
+				trackName,
+				errorCode,
+			})),
+			sessionDescription: edgeSDP(pc.localDescription, ingress, first, last),
+			requiresImmediateRenegotiation: true,
+		};
+	}
+	async function handle(msg) {
+		sweep();
+		const { scope, owner, expires, sessionId, op } = msg;
+		if (
+			!/^[a-f0-9]{32}$/.test(scope) ||
+			!/^[a-f0-9]{32}$/.test(owner) ||
+			!Number.isSafeInteger(expires) ||
+			expires <= Date.now() ||
+			expires > Date.now() + 3600000
+		)
+			throw Error();
+		if (op === 'release') {
+			for (const peer of sessions.values())
+				if (peer.scope === scope && peer.owner === owner) drop(peer);
+			return {};
+		}
+		if (op === 'session') {
+			if (sessions.size >= max) throw Error();
+			const pc = new RTCPeerConnection({
+				iceServers: [],
+				iceUseDefaultStunServer: false,
+				iceLite: true,
+				iceUseIpv4: true,
+				iceUseIpv6: false,
+				iceUseTcp: false,
+				icePortRange: [first, last],
+				iceInterfaceAddresses: { udp4: bind },
+				iceAdditionalHostAddresses: [bind],
+				bundlePolicy: 'max-bundle',
+			});
+			const id = randomBytes(32).toString('hex');
+			const s = {
+				id,
+				pc,
+				scope,
+				owner,
+				expires,
+				deadline: Date.now() + 45000,
+				published: new Map(),
+				sources: new Map(),
+			};
+			sessions.set(id, s);
+			pc.connectionStateChange.subscribe((state) => {
+				if (state === 'failed' || state === 'closed') drop(s);
+				if (state === 'connected') s.deadline = Infinity;
+				if (state === 'disconnected') s.deadline = Date.now() + 15000;
+			});
+			return { sessionId: id };
+		}
+		const s = sessions.get(sessionId);
+		if (!s || s.scope !== scope || s.owner !== owner || s.expires !== expires || s.busy)
+			throw Error();
+		s.busy = true;
+		try {
+			return await negotiate(s, msg);
+		} catch (e) {
+			drop(s);
+			throw e;
+		} finally {
+			s.busy = false;
+		}
+	}
+	return {
+		handle,
+		count: () => sessions.size,
+		rooms: () => new Set([...sessions.values()].map((s) => s.scope)).size,
+		close() {
+			clearInterval(gc);
+			for (const s of sessions.values()) drop(s);
+		},
+	};
+}

@@ -51,3 +51,9 @@ client/build/
 coverage/
 dist/
 新增功能.md
+# Private media inventory and deployment keys
+*.secret
+*.secrets
+deploy/local/
+deploy/*.env
+deploy/*.private.*

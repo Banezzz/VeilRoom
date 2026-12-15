@@ -1,0 +1,11 @@
+# On the control host only. Configure separate operator authentication upstream.
+room.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+
+# On each independent ingress only. Do not publish a DNS record for the origin.
+control.example.com {
+    @signed path /v1/control
+    reverse_proxy @signed 127.0.0.1:8090
+    respond 404
+}

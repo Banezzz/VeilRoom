@@ -1,0 +1,74 @@
+# Each host needs its own ingress, keys and counters. Never use the private origin here.
+x-harden: &harden
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs:
+    - /tmp:rw,nosuid,noexec,size=16m,mode=1777
+  ulimits:
+    core: 0
+  logging:
+    driver: none
+services:
+  edge:
+    <<: *harden
+    build:
+      context: ..
+      dockerfile: media/Dockerfile
+    command: ["node", "media/edge.mjs"]
+    cpus: 0.5
+    mem_limit: 256m
+    ports:
+      - "127.0.0.1:8090:8090"
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "51000-51126:51000-51126/udp"
+      - "52000-52127:52000-52127/udp"
+    environment:
+      CONTROL_BIND: 0.0.0.0
+      ENTRY_ADDRESS: ${ENTRY_ADDRESS:?independent ingress required}
+      ORIGIN_CONTROL: http://${ORIGIN_PRIVATE_ADDR:?private tunnel required}:8091
+      ORIGIN_KEY_FILE: /run/secrets/origin_key
+      EDGE_KEY_FILE: /run/secrets/edge_key
+      TURN_SECRET_FILE: /run/secrets/turn_secret
+      CAPACITY_MBPS: ${CAPACITY_MBPS:-100}
+      LIMIT_GB: ${LIMIT_GB:-500}
+      MAX_SESSIONS: ${MAX_SESSIONS:-32}
+    secrets: [edge_key, origin_key, turn_secret]
+    volumes:
+      - counters:/var/lib/veilroom
+  turn:
+    <<: *harden
+    image: coturn/coturn:4.7.0
+    network_mode: service:edge
+    entrypoint: ["sh", "/opt/turn.sh"]
+    environment:
+      ENTRY_ADDRESS: ${ENTRY_ADDRESS:?independent ingress required}
+      TURN_BPS: ${TURN_BPS:-6000000}
+    volumes:
+      - ./turn.sh:/opt/turn.sh:ro
+    secrets: [turn_secret]
+    cpus: 1
+    mem_limit: 512m
+  udp:
+    <<: *harden
+    image: nginx:alpine
+    network_mode: service:edge
+    entrypoint: ["sh", "/opt/udp.sh"]
+    environment:
+      ORIGIN_PRIVATE_ADDR: ${ORIGIN_PRIVATE_ADDR:?private tunnel required}
+    volumes:
+      - ./udp.sh:/opt/udp.sh:ro
+    user: nginx
+    cpus: 1
+    mem_limit: 256m
+secrets:
+  edge_key:
+    file: ${EDGE_KEY_FILE:?external file required}
+  origin_key:
+    file: ${ORIGIN_KEY_FILE:?external file required}
+  turn_secret:
+    file: ${TURN_SECRET_FILE:?external file required}
+volumes:
+  counters:
