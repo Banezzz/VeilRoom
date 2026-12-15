@@ -191,6 +191,7 @@ export function forwarding({ ingress, bind, first = 51000, last = 51126, max = 6
 	return {
 		handle,
 		count: () => sessions.size,
+		people: () => new Set([...sessions.values()].map((s) => s.owner)).size,
 		rooms: () => new Set([...sessions.values()].map((s) => s.scope)).size,
 		close() {
 			clearInterval(gc);
