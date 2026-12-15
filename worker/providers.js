@@ -164,6 +164,8 @@ export async function inspectNode(node, edit, details = false, scope) {
 			state: r.state,
 			privateMs: finite(r.ms) ? r.ms : 0,
 			exhausted: r.exhausted === true,
+			turnEnabled: node.turn,
+			sfuEnabled: node.sfu,
 			turn: node.turn && r.turn === true,
 			sfu: node.sfu && r.sfu === true,
 			...Object.fromEntries(keys.map((k) => [k, r[k]])),

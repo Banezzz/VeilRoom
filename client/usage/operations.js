@@ -404,6 +404,8 @@ export function operations(root, data, t) {
 				.filter(([d]) => Number(d) >= start)
 				.map(([, v]) => v);
 			const checks = sum(history, 'checks');
+			const availability = (enabled, key) =>
+				enabled !== false && checks ? pretty((sum(history, key) / checks) * 100) + '%' : '—';
 			const available =
 				n.state === 'active' &&
 				!n.exhausted &&
@@ -423,20 +425,16 @@ export function operations(root, data, t) {
 			const r = act?.nodes?.[n.id] ? [act.nodes[n.id]] : routes.filter((r) => r.path === n.id);
 			return [
 				n.id,
-				n.turn ? '✓' : '×',
-				n.sfu ? '✓' : '×',
+				n.turnEnabled === false ? '—' : n.turn ? '✓' : '×',
+				n.sfuEnabled === false ? '—' : n.sfu ? '✓' : '×',
 				act ? sum(r, 'rooms') : '—',
 				act ? sum(r, 'people') : '—',
 				Math.round(n.ms) + ' / ' + Math.round(n.privateMs || 0),
 				pretty(n.jitter),
 				pretty(n.loss) + '%',
-				checks
-					? pretty((sum(history, 'up') / checks) * 100) +
-						'% / ' +
-						pretty((sum(history, 'turnUp') / checks) * 100) +
-						'%'
-					: '—',
-				sum(history, 'faults') + sum(history, 'turnFaults'),
+				availability(n.sfuEnabled, 'up') + ' / ' + availability(n.turnEnabled, 'turnUp'),
+				(n.sfuEnabled !== false ? sum(history, 'faults') : 0) +
+					(n.turnEnabled !== false ? sum(history, 'turnFaults') : 0),
 				seats,
 			];
 		});
