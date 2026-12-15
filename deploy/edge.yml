@@ -40,6 +40,8 @@ services:
       - counters:/var/lib/veilroom
   turn:
     <<: *harden
+    # The image marks turnserver with this file capability even on high ports.
+    cap_add: [NET_BIND_SERVICE]
     image: coturn/coturn:4.7.0
     network_mode: service:edge
     entrypoint: ["sh", "/opt/turn.sh"]

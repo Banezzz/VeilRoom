@@ -28,7 +28,7 @@ for i in 1 2; do
   launch origin$i --network "$prefix-back$i" "$prefix-media"
   launch edge$i --network "$prefix-front" --network-alias media-edge-$i "$prefix-media"
   docker network connect "$prefix-back$i" "$prefix-edge$i"
-  launch turn$i --network "container:$prefix-edge$i" coturn/coturn:4.7.0
+  launch turn$i --cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges:true --network "container:$prefix-edge$i" coturn/coturn:4.7.0
   launch udp$i --network "container:$prefix-edge$i" nginx:alpine
   front=$(docker inspect "$prefix-edge$i" --format "{{(index .NetworkSettings.Networks \"$prefix-front\").IPAddress}}")
   back=$(docker inspect "$prefix-origin$i" --format "{{(index .NetworkSettings.Networks \"$prefix-back$i\").IPAddress}}")
