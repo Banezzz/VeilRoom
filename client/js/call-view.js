@@ -1,3 +1,4 @@
+import { checkVisibleMessages } from './chat-actions.js';
 import { attachChatResize } from './meeting-view-gestures.js';
 import { privacyHotkey, shortcutFor, showPrivacy, updatePrivacy } from './privacy-center.js';
 import { createMeetingTools } from './meeting-tools.js';
@@ -41,7 +42,6 @@ export function createCallView(actions) {
 	let noticeTimer, lastNotice;
 	let timer;
 	let side = '';
-	let unread = 0;
 	let setupKey;
 	let layout = 'auto';
 	let quiet = false;
@@ -102,11 +102,15 @@ export function createCallView(actions) {
 		if (message) noticeTimer = setTimeout(() => notify(), 5000);
 	}
 
-	function clearInputs() {
+	// Release capture separately from the user's privacy choices. Only switching
+	// rooms may reset a choice to join muted or without a microphone.
+	function clearInputs(resetPrivacy = false) {
 		devices.clear();
 		code.value = '';
-		consent.checked = get('video').checked = get('listen').checked = get('preblur').checked = false;
-		get('start-muted').checked = !!current?.meeting?.policy.muted || !!current?.invitation?.muted;
+		consent.checked = get('video').checked = get('preblur').checked = false;
+		if (resetPrivacy) get('listen').checked = get('start-muted').checked = false;
+		if (current?.meeting?.policy.muted || current?.invitation?.muted)
+			get('start-muted').checked = true;
 	}
 
 	function showDialog(id) {
@@ -189,22 +193,7 @@ export function createCallView(actions) {
 		}
 		reportVisibility();
 	});
-	window.addEventListener('pagehide', clearInputs);
-
-	function updateUnread() {
-		get('unread').hidden = !unread;
-		setText(get('unread'), String(Math.min(99, unread)));
-	}
-	const messages = new MutationObserver((records) => {
-		if (!stage || side === 'chat') return;
-		for (const change of records) {
-			for (const node of change.addedNodes) {
-				if (node.matches?.('.bubble.other') || node.querySelector?.('.bubble.other')) unread++;
-			}
-		}
-		updateUnread();
-	});
-	messages.observe(chatArea, { childList: true });
+	window.addEventListener('pagehide', () => clearInputs());
 
 	function setSide(target) {
 		if (side === 'chat' && target !== 'chat') dismissKeyboard();
@@ -216,9 +205,8 @@ export function createCallView(actions) {
 		control('people', side === 'people', 'people');
 		control('chat', side === 'chat', 'chat');
 		if (side === 'chat' || !stage) {
-			unread = 0;
-			updateUnread();
 			chatArea.scrollTop = chatArea.scrollHeight;
+			checkVisibleMessages();
 		}
 		if (current) members.render(current, side);
 		reportVisibility();
@@ -431,7 +419,11 @@ export function createCallView(actions) {
 		]);
 		if (setupKey !== key) {
 			setupKey = key;
-			clearInputs();
+			// A new meeting ID invalidates consent, not the local preview or mic check.
+			consent.checked = false;
+			code.value = '';
+			if (policy?.muted || current.invitation?.muted) get('start-muted').checked = true;
+			if (current.voiceOnly) get('video').checked = get('preblur').checked = false;
 			for (const item of mode.options) {
 				item.hidden =
 					!['auto', 'direct'].includes(item.value) &&
@@ -691,7 +683,7 @@ export function createCallView(actions) {
 			closeDialogs();
 			clearInterval(timer);
 			notify();
-			clearInputs();
+			clearInputs(changed);
 			if (changed || idle) devices.reset();
 			previousPresenter = previousPin = null;
 			layout = layoutBeforeShare = 'auto';

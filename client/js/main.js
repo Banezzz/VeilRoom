@@ -456,7 +456,7 @@ window.addEventListener('DOMContentLoaded', () => {
 				}
 				return sent;
 			} else {
-				const sent = Boolean(rd.chat.sendChannelMessage(msgWithUser.type, msgWithUser, note));
+				const sent = Boolean(rd.chat.sendChannelMessage(msgWithUser.type, msgWithUser, note, uploadContext?.audience));
 				if (msgWithUser.type === 'file_start') {
 					recordSentFileBubble('file');
 					if (sent && isActiveTargetRoom) {

@@ -22,8 +22,15 @@ function syntheticMic() {
 			super(options);
 			test.contexts.push(this);
 		}
+		get state() {
+			return test.frozen === this && super.state !== 'closed' ? 'running' : super.state;
+		}
 		resume() {
 			test.resumes++;
+			if (test.frozen === this) {
+				if (test.mode === 'frozen') return new Promise(() => {});
+				test.frozen = null;
+			}
 			if (test.mode === 'blocked' && test.hold) return new Promise(() => {});
 			return super.resume();
 		}
@@ -44,6 +51,7 @@ function syntheticMic() {
 		const gain = source.createGain();
 		gain.gain.value = test.mode === 'silent' ? 0 : 0.01;
 		const out = source.createMediaStreamDestination();
+		test.gain = gain;
 		tone.connect(gain).connect(out);
 		tone.start();
 		tone.stop(source.currentTime + 20);
@@ -113,6 +121,56 @@ async function verify(name, origin) {
 		await page.click(quick);
 		await stopped();
 		console.log('PASS', name, 'post-grant and in-test resumption, quiet input, manual stop');
+		// Drive real sample changes and inspect the painted level as well as
+		// the accessible value. A single nonzero frame is not a working meter.
+		await mode('normal');
+		await page.click(quick);
+		await waitStatus('Sound detected');
+		await page.waitForSelector('#call-quick-volume');
+		for (const level of [0, 0.08, 0, 0.04]) {
+			await page.evaluate((v) => {
+				micLab.gain.gain.value = v;
+			}, level);
+			await page.waitForFunction((active) => {
+				const meter = document.querySelector('#call-quick-volume');
+				const rail = meter.parentElement;
+				const width = new DOMMatrix(getComputedStyle(rail, '::before').transform).a;
+				return (
+					rail.offsetWidth > 0 &&
+					rail.offsetHeight > 0 &&
+					(active ? meter.value > 0.45 && width > 0.45 : meter.value < 0.01 && width < 0.01)
+				);
+			}, level > 0);
+		}
+		await page.evaluate(() => {
+			micLab.gain.gain.value = 0;
+		});
+		await waitStatus('Input went quiet');
+		await waitStatus('No recent sound');
+		await stopped();
+		console.log('PASS', name, 'repeated changes and silence after initial input');
+		for (const scenario of ['clock-recovery', 'frozen']) {
+			await mode(scenario);
+			await page.click(quick);
+			await waitStatus('Sound detected');
+			const grants = await page.evaluate(async () => {
+				const ctx = micLab.contexts.at(-1);
+				micLab.frozen = ctx;
+				await ctx.suspend();
+				micLab.at = ctx.currentTime;
+				return micLab.tracks.length;
+			});
+			if (scenario === 'frozen') {
+				await waitStatus('interrupted');
+			} else {
+				await page.waitForFunction(() => micLab.contexts.at(-1).currentTime > micLab.at + 0.3);
+				await waitStatus('Sound detected');
+				await page.click(quick);
+			}
+			assert.equal(await page.evaluate(() => micLab.tracks.length), grants);
+			await stopped();
+			console.log('PASS', name, scenario, 'without reopening capture');
+		}
 		for (const [scenario, result] of [
 			['blocked', 'interrupted'],
 			['muted', 'interrupted'],

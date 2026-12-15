@@ -215,3 +215,9 @@ node deploy/roll-media.mjs "$pool" n1 -- "$task"
 ```
 
 Require an authenticated target and a healthy spare. The operator tool drains new admissions, requests SFU evacuation, waits for existing sessions, bridge streams and TURN grants to clear, runs one upgrade and verifies health, counters and release before restoring policy. Never roll the entire pool in parallel. On failure keep the target drained, restore the previous image and configuration and verify with the corresponding release. Legacy nodes without signed health responses must be drained and independently verified empty before the first upgrade.
+
+## Lease renewal and health indicators
+
+Self-hosted TURN renewal checks gateway TURN availability, maintenance and budget. Disabling an independent SFU origin does not prevent healthy TURN renewal. SFU sessions still need origin confirmation. When the last media track is withdrawn, retain the idle connection but remove old publications and subscriptions. New publications rotate keys. Leaving the call releases connections. Session and credential limits still apply.
+
+Health warnings cover configured services only. Compare the active path and candidates using measurements from the same participants. Missing baseline measurements must not trigger optimization. Confirmed failures use separate handover logic. Sum independent P2P or TURN uploads, and count SFU publisher traffic once.

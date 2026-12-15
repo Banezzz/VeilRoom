@@ -67,7 +67,42 @@ export function storedNote(room, record, note, peer, name) {
 	return record;
 }
 export function trackUnread(room, msg) {
-	if (msg.type === 'other' && room !== active()) context(room).unread.add(msg);
+	if (msg.type === 'other') context(room).unread.add(msg);
+}
+export function roomUnreadCount(room) {
+	return contexts.get(room)?.unread.size || 0;
+}
+
+// Share a visibility check with read-expiry clocks. Rebuilding history or
+// opening the drawer alone does not imply that an off-screen bubble was seen.
+export function visibleBubble(node) {
+	if (!node?.isConnected || document.hidden || !document.hasFocus()) return false;
+	const box = node.getBoundingClientRect();
+	const chat = node.parentElement.getBoundingClientRect();
+	const left = Math.max(0, box.left, chat.left),
+		top = Math.max(0, box.top, chat.top);
+	const right = Math.min(innerWidth, box.right, chat.right),
+		bottom = Math.min(innerHeight, box.bottom, chat.bottom);
+	if (right <= left || bottom - top < Math.min(22, box.height)) return false;
+	return node.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+}
+
+let pendingRead = false;
+export function checkVisibleMessages() {
+	if (pendingRead || !roomUnreadCount(active())) return;
+	pendingRead = true;
+	requestAnimationFrame(() => {
+		pendingRead = false;
+		const ctx = contexts.get(active());
+		if (!ctx?.unread.size) return;
+		let changed = false;
+		for (const msg of ctx.unread) {
+			if (!visibleBubble(nodes.get(msg))) continue;
+			ctx.unread.delete(msg);
+			changed = true;
+		}
+		if (changed) refreshBar();
+	});
 }
 function drawReactions(msg) {
 	const container = nodes.get(msg)?.querySelector('.note-votes');
@@ -327,14 +362,18 @@ function refreshBar() {
 	if (peer) audience.setAttribute('aria-label', tr('结束私聊', 'End private chat'));
 	bar.append(audience, search);
 	const pending = ctx.unread.size;
+	const badge = document.getElementById('call-unread');
+	if (badge) {
+		badge.hidden = !pending;
+		badge.textContent = String(Math.min(99, pending));
+	}
 	if (pending)
 		bar.append(
 			button(
 				'↓ ' + pending + tr(' 未读', ' new'),
 				() => {
 					jump(ctx.unread.values().next().value);
-					ctx.unread.clear();
-					refreshBar();
+					checkVisibleMessages();
 				},
 				'note-unread'
 			)
@@ -368,8 +407,15 @@ export function updateComposer() {
 		bar = document.createElement('div');
 		bar.className = 'note-bar';
 		composer.prepend(bar);
+		const area = document.getElementById('chat-area');
+		area?.addEventListener('scroll', checkVisibleMessages, { passive: true });
+		window.addEventListener('focus', checkVisibleMessages);
+		window.addEventListener('resize', checkVisibleMessages);
+		document.addEventListener('visibilitychange', checkVisibleMessages);
+		document.addEventListener('close', checkVisibleMessages, true);
 	}
 	refreshBar();
+	checkVisibleMessages();
 }
 export function changeScope() {
 	closePanel();
@@ -411,6 +457,7 @@ export function bindActions(room, msg, node) {
 }
 export function forgetActions(room, msg) {
 	const ctx = contexts.get(room);
+	const unread = ctx?.unread.has(msg) || false;
 	if (panel?.record === msg) closePanel();
 	if (ctx) {
 		if (ctx.pin === msg) ctx.pin = null;
@@ -427,13 +474,13 @@ export function forgetActions(room, msg) {
 		refreshBar();
 		if (panel?.refresh) closePanel();
 	}
+	return unread;
 }
-export function afterMessage(area, follow, msg) {
+export function afterMessage(area, follow) {
 	const room = active();
 	if (!room) return;
 	if (follow) area.scrollTop = area.scrollHeight;
-	if (msg?.type === 'other' && !follow) context(room).unread.add(msg);
-	if (msg?.type === 'me') context(room).unread.clear();
-	if (room === active()) refreshBar();
+	refreshBar();
+	checkVisibleMessages();
 	panel?.refresh?.();
 }

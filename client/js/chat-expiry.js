@@ -1,4 +1,4 @@
-import { forgetActions } from './chat-actions.js';
+import { forgetActions, visibleBubble } from './chat-actions.js';
 import { roomsData, activeRoomIndex, renderRooms, exitRoom } from './room.js';
 import { clearRoomFileTransfers, forgetFileTransfer } from './util.file.js';
 import { getCurrentLanguage } from './util.i18n.js';
@@ -49,7 +49,7 @@ export function allowChatNotification(roomName) {
 // no read receipt or extra message content is sent or persisted.
 export function trackMessage(room, msg, sentAt) {
 	const policy = msg.type === 'system' ? 'off' : activePolicy(room);
-	const meta = { room, msg, policy, unread: msg.type === 'other' && !current(room) };
+	const meta = { room, msg, policy };
 	records.set(msg, meta);
 	if (policy === 'read10' || policy === 'read60') msg.waitForRead = true;
 	if (policy === 'sent300' || policy === 'sent1800') {
@@ -65,19 +65,12 @@ export function trackMessage(room, msg, sentAt) {
 
 function readable(meta) {
 	const { node, room, msg } = meta;
-	if (!current(room) || !node?.isConnected || document.hidden || !document.hasFocus()) return false;
+	if (!current(room)) return false;
 	if (isFile(msg)) {
 		const transfer = window.fileTransfers?.get(msg.text?.fileId);
 		if (transfer && ['receiving', 'sending'].includes(transfer.status)) return false;
 	}
-	const box = node.getBoundingClientRect();
-	const chat = node.parentElement.getBoundingClientRect();
-	const left = Math.max(0, box.left, chat.left),
-		top = Math.max(0, box.top, chat.top);
-	const right = Math.min(innerWidth, box.right, chat.right),
-		bottom = Math.min(innerHeight, box.bottom, chat.bottom);
-	if (right <= left || bottom - top < Math.min(22, box.height)) return false;
-	return node.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+	return visibleBubble(node);
 }
 
 function update(meta, now) {
@@ -144,7 +137,6 @@ export function bindBubble(msg, node) {
 	if (!meta) return;
 	detach(meta);
 	meta.node = node;
-	meta.unread = false;
 	mounted.set(node, meta);
 	if (!durations.has(meta.policy) && meta.policy !== 'leave') return;
 	meta.badge = document.createElement('small');
@@ -176,10 +168,9 @@ export function bindPreview(target, close) {
 export function forgetMessage(msg) {
 	const meta = records.get(msg);
 	if (!meta) return false;
-	const { room, unread } = meta;
-	forgetActions(room, msg);
+	const { room } = meta;
+	const unread = forgetActions(room, msg);
 	if (isFile(msg)) forgetFileTransfer(msg.text?.fileId, room.roomId);
-	if (unread) room.unreadCount = Math.max(0, (room.unreadCount || 0) - 1);
 	detach(meta);
 	due.delete(meta);
 	records.delete(msg);
@@ -192,7 +183,6 @@ export function clearRoomHistory(room) {
 	for (const msg of room.messages) forgetMessage(msg);
 	room.messages.length = 0;
 	room._emptyRoomNoticeShown = false;
-	room.unreadCount = 0;
 	clearRoomFileTransfers(room.roomId ?? activeRoomIndex);
 	if (current(room)) document.getElementById('chat-area')?.replaceChildren();
 	dismissChatNotifications();

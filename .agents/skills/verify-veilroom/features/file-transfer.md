@@ -43,6 +43,8 @@ Preconditions:
 
 - **Scoped retry.** Simulate an interrupted send. Retry from the original sender after switching the current composer to another recipient. Only the original peer may receive the file. Changing group membership must require a fresh selection. Verify expiry clears the failed transfer and retry control.
 
+- **Roster changes.** Delay file reading, admit a new peer and then resume. The sender must be asked to reselect. Repeat after retry and between volumes under backpressure. The new peer must not receive the original file or later volumes. Close and reopen the attachment picker inside 300 ms and confirm it remains usable.
+
 ## Gotchas
 
 - File download tests deliberately write synthetic files to disk. Keep media tracks, keys, access codes and raw signaling out of file transfers, chat history and test artifacts.

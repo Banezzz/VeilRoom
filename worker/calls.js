@@ -3,7 +3,7 @@ import { bridgeTracks } from './topology.js';
 import { LEASE_MS } from '../shared/meeting.js';
 import { probeNodes, startProbes, saveMeasurements } from './probes.js';
 import { routeSnapshot } from './activity.js';
-import { providers, inspectNode, selectRoute, nodeRequest } from './providers.js';
+import { providers, inspectNode, selectRoute, nodeRequest, eligible } from './providers.js';
 import { liveTraffic, budgetSnapshot } from './traffic.js';
 import { monitoringEnabled } from './usage.js';
 import { Buffer } from 'node:buffer';
@@ -576,7 +576,12 @@ export async function handleCallRequest(request, env, url, room) {
 		if (room.activePermit(ticket) !== lease) return fail(403);
 		if (renewing) {
 			const until = Date.now() + LEASE_MS;
-			if (node) {
+			if (node && ticket.mode.endsWith('relay')) {
+				// TURN has no SFU session to extend. The subsequent /turn request
+				// rotates credentials and enforces gateway capacity at issuance.
+				const report = await inspectNode(node);
+				if (report.maintenance || !eligible(report, 'turn', true)) return fail(503);
+			} else if (node) {
 				const ack = await nodeRequest(node, ticket, 'renew', undefined, { until });
 				if (ack.until !== until) return fail(503);
 			}

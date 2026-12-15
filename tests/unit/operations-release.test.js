@@ -134,3 +134,20 @@ it('tells the remote subscriber it controls ICE without exposing internal addres
 	expect(sessionDescription.sdp.match(/a=ice-lite/g)).toHaveLength(1);
 	expect(sessionDescription.sdp).not.toContain('10.0.0.2');
 });
+
+it('does not flag an intentionally disabled service and still flags the enabled one if unhealthy', async () => {
+	const { inspectNode } = await import('../../worker/providers.js');
+	const probeAlerts = (n) =>
+		incidents([n], (_zh, en) => en).filter((msg) => msg.includes('Media probe failed'));
+	for (const kind of ['turn', 'sfu']) {
+		const configured = { ...gateway, turn: kind === 'turn', sfu: kind === 'sfu' };
+		vi.stubGlobal('fetch', async () => Response.json(report));
+		const available = await inspectNode(configured);
+		expect(available[kind]).toBe(true);
+		expect(probeAlerts(available)).toHaveLength(0);
+		vi.stubGlobal('fetch', async () => Response.json({ ...report, [kind]: false }));
+		const failed = await inspectNode(configured);
+		expect(probeAlerts(failed)).toHaveLength(1);
+	}
+	expect(probeAlerts({ ...report, ok: true, turn: false })).toHaveLength(1);
+});

@@ -511,24 +511,33 @@ export function setupFileSend({
 				privateChatTargetId: room.privateChatTargetId ?? null,
 				privateChatTargetName: room.privateChatTargetName ?? null
 			};
-			const members = () => room.userList.map(u => u.clientId).sort().join(',');
-			const originalMembers = members();
-			const valid = () => room === getActiveRoom() &&
-				(room.privateChatTargetId ?? null) === uploadContext.privateChatTargetId;
+			const target = uploadContext.privateChatTargetId;
+			if (!target) uploadContext.audience = room.chat?.fileAudience() ?? null;
+			const sameScope = () => room === getActiveRoom() &&
+				(room.privateChatTargetId ?? null) === target;
+			const sameAudience = () => target
+				? room.chat?.isPeerSecured(target)
+				: uploadContext.audience && uploadContext.audience === room.chat?.fileAudience();
+			const reselect = () => {
+				if (room === getActiveRoom()) {
+					window.addSystemMsg?.(getCurrentLanguage() === 'zh'
+						? '接收人或连接已变化，请确认对象后重新选择文件。'
+						: 'Recipient or connection changed. Confirm recipients and select the file again.');
+				}
+				return false;
+			};
 			showFileUploadModal(async (files) => {
-				if (!valid()) return;
-				const upload = async () => handleFilesUpload(files, (msg) => {
+				if (!sameScope() || (!target && !sameAudience())) return reselect();
+				const upload = () => handleFilesUpload(files, (msg) => {
+					// Compression and backpressure can both yield to roster changes.
+					if (!target && !sameAudience()) {
+						if (msg.type === 'file_start') forgetFileTransfer(msg.fileId, room.roomId);
+						return reselect();
+					}
 					return onSend({ ...msg, userName: uploadContext.userName }, uploadContext);
 				}, uploadContext.roomId, retry);
 				const retry = () => {
-					const id = uploadContext.privateChatTargetId;
-					if (!valid() || !room.chat?.isOpen?.() ||
-						(id ? !room.chat.isPeerSecured(id) : !originalMembers || members() !== originalMembers)) {
-						window.addSystemMsg?.(getCurrentLanguage() === 'zh'
-							? '接收人或连接已变化，请确认对象后重新选择文件。'
-							: 'Recipient or connection changed. Confirm recipients and select the file again.');
-						return false;
-					}
+					if (!sameScope() || !room.chat?.isOpen?.() || !sameAudience()) return reselect();
 					void upload();
 					return true;
 				};

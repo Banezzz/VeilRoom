@@ -164,6 +164,8 @@ export async function inspectNode(node, edit, details = false, scope) {
 			state: r.state,
 			privateMs: finite(r.ms) ? r.ms : 0,
 			exhausted: r.exhausted === true,
+			turnEnabled: node.turn,
+			sfuEnabled: node.sfu,
 			turn: node.turn && r.turn === true,
 			sfu: node.sfu && r.sfu === true,
 			...Object.fromEntries(keys.map((k) => [k, r[k]])),
@@ -197,9 +199,16 @@ export function groupUpgrade(reports, room, group) {
 	const kind = mode.endsWith('sfu') ? 'sfu' : 'turn';
 	const current = reports.find((n) => n.id === mediaRoute);
 	if (!current || !eligible(current, kind, true)) return null;
-	const seats = Array.from(room.members.values()).filter((m) => m.lease).length;
+	const seats = Array.from(room.members.values()).filter((m) => m.lease);
+	// Initial selection can penalize a missing probe. Upgrades need paired
+	// samples from the same participants for both sides of the comparison.
+	const measured = (id) =>
+		seats.every(({ lease }) => !lease.scores || Number.isFinite(lease.scores[id]));
+	if (!measured(mediaRoute)) return null;
 	const next = bestRoute(
-		reports.filter((n) => n.sessions + seats * (kind === 'sfu' ? 2 : 1) <= n.maxSessions),
+		reports.filter(
+			(n) => measured(n.id) && n.sessions + seats.length * (kind === 'sfu' ? 2 : 1) <= n.maxSessions
+		),
 		kind,
 		0,
 		mediaRoute,

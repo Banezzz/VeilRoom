@@ -1117,12 +1117,23 @@ class NodeCrypt {
 		return false;
 	}
 
+	// Only peer IDs and public fingerprints are retained across asynchronous file reads.
+	fileAudience() {
+		const recipients = Object.keys(this.channel)
+			.filter(id => this.isPeerSecured(id))
+			.sort()
+			.map(id => [id, this.getPeerSafetyNumber(id)]);
+		return recipients.length ? JSON.stringify(recipients) : null;
+	}
+
 	// Send a message to all secured peers in the channel with atomic pre-flight seq validation
-	sendChannelMessage(type, data, note) {
+	sendChannelMessage(type, data, note, expectedAudience) {
 		if (!this._hasServerSession() || !this.isOpen()) {
 			return false;
 		}
 		try {
+			if (expectedAudience !== undefined && (!expectedAudience || this.fileAudience() !== expectedAudience))
+				return false;
 			const prepared = [];
 			const sentAt = Date.now();
 			for (const peerId of Object.keys(this.channel)) {

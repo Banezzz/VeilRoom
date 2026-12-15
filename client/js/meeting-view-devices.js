@@ -352,6 +352,23 @@ export function createDevices(get, actions, setOutput, notify) {
 			setText(span, tr(key));
 		}
 	}
+	// Keep native meter semantics but paint the bar ourselves. This also avoids
+	// platform-specific meter repaint delays in mobile Safari.
+	const levels = [quickVolume, volume].map((meter) => {
+		const rail = document.createElement('span');
+		rail.className = 'mic-rail';
+		rail.hidden = true;
+		meter.before(rail);
+		rail.append(meter);
+		return { rail, meter };
+	});
+	function paintLevel(value, hidden = false) {
+		for (const { rail, meter } of levels) {
+			meter.hidden = rail.hidden = hidden;
+			meter.value = value;
+			rail.style.setProperty('--mic-level', String(value));
+		}
+	}
 	function stopTest(result) {
 		const probe = test;
 		test = null;
@@ -363,8 +380,7 @@ export function createDevices(get, actions, setOutput, notify) {
 			stop(probe.stream);
 			if (probe.context?.state !== 'closed') probe.context?.close().catch(() => {});
 		}
-		quickVolume.hidden = volume.hidden = true;
-		quickVolume.value = volume.value = 0;
+		paintLevel(0, true);
 		micStatus(result);
 		micButton(
 			result === 'micFilterError'
@@ -376,11 +392,11 @@ export function createDevices(get, actions, setOutput, notify) {
 	}
 	const audioContext = (options) => new (window.AudioContext || window.webkitAudioContext)(options);
 	async function testMic() {
-		if (test) return stopTest(test.heard ? 'micHeard' : '');
+		if (test) return stopTest(test.result?.(true) || '');
 		if (get('listen').checked || state?.phase !== 'idle') return;
 		// Only this explicitly labelled retry may opt out of a failed filter.
 		if (micResult === 'micFilterError') noise.checked = false;
-		const probe = { abort: new AbortController(), heard: false };
+		const probe = { abort: new AbortController() };
 		test = probe;
 		micButton('stopTest');
 		micStatus('micStarting');
@@ -407,24 +423,54 @@ export function createDevices(get, actions, setOutput, notify) {
 			const signal = probe.abort.signal;
 			raw.addEventListener('ended', fail, { signal });
 			micStatus('micPreparing');
-			let blockedAt, started, node, samples, lastState;
-			// A pending resume() is not proof of a running graph. Bound each interruption
-			// and never reacquire the microphone without a new user gesture.
+			let blockedAt, started, node, samples, lastState, lastSound;
+			let lastClock = ctx.currentTime,
+				advancedAt = performance.now();
+			let restarting = false,
+				attempted = false;
+			const recent = (now) => lastSound !== undefined && now - lastSound < 2500;
+			probe.result = (manual) => {
+				const now = performance.now();
+				if (blockedAt !== undefined || (node && now - advancedAt > 900)) return 'micInterrupted';
+				if (recent(now)) return 'micHeard';
+				if (lastSound !== undefined) return 'micFaded';
+				return manual ? '' : 'micSilent';
+			};
+			// WebKit can report running while its audio clock has stopped. Try one
+			// bounded restart of this local graph, never a second capture request.
+			const restartClock = async () => {
+				restarting = attempted = true;
+				try {
+					await ctx.suspend();
+					if (test === probe) await ctx.resume();
+				} catch {
+					fail();
+				} finally {
+					restarting = false;
+				}
+			};
 			const measure = () => {
 				if (test !== probe) return;
 				const now = performance.now();
 				if (ctx.state === 'closed' || raw.readyState !== 'live') return fail();
 				const paused = ctx.state !== 'running';
-				if (paused && lastState !== ctx.state) ctx.resume().catch(() => {});
+				if (paused && !restarting && lastState !== ctx.state) ctx.resume().catch(() => {});
 				lastState = ctx.state;
-				if (paused || raw.muted) {
-					probe.heard = false;
-					quickVolume.value = volume.value = 0;
+				const clock = ctx.currentTime;
+				if (clock > lastClock) {
+					advancedAt = now;
+					lastClock = clock;
+				}
+				const stalled = now - advancedAt > 900;
+				if (paused || raw.muted || stalled || restarting) {
+					lastSound = undefined;
+					paintLevel(0, !node);
 					if (blockedAt === undefined) {
 						blockedAt = now;
 						micStatus('micRecovering');
 					}
-					if (now - blockedAt >= 2500) fail();
+					if (now - blockedAt >= 2500) return fail();
+					if (stalled && !paused && !raw.muted && !attempted) void restartClock();
 					return;
 				}
 				if (blockedAt !== undefined) {
@@ -436,15 +482,13 @@ export function createDevices(get, actions, setOutput, notify) {
 				let power = 0;
 				for (const sample of samples) power += sample * sample;
 				const rms = Math.sqrt(power / samples.length);
-				// Scale quiet speech logarithmically so a phone mic isn't visually flat.
-				quickVolume.value = volume.value = Math.max(
-					0,
-					Math.min(1, 1 + Math.log10(Math.max(rms, 1e-4)) / 4)
-				);
-				if (rms >= 0.0002) probe.heard = true;
-				const elapsed = now - started;
-				if (!probe.heard && elapsed >= 8000) return stopTest('micSilent');
-				micStatus(probe.heard ? 'micHeard' : elapsed >= 3000 ? 'micQuiet' : 'micListen');
+				paintLevel(Math.max(0, Math.min(1, 1 + Math.log10(Math.max(rms, 1e-4)) / 4)));
+				if (rms >= 0.0002) lastSound = now;
+				const quietFor = now - (lastSound ?? started);
+				if (quietFor >= 8000) return stopTest(probe.result(false));
+				if (recent(now)) micStatus('micHeard');
+				else if (lastSound !== undefined) micStatus('micFading');
+				else micStatus(quietFor >= 3000 ? 'micQuiet' : 'micListen');
 			};
 			probe.timer = setInterval(measure, 80);
 			measure();
@@ -474,15 +518,12 @@ export function createDevices(get, actions, setOutput, notify) {
 			probe.source = ctx.createMediaStreamSource(source);
 			probe.source.connect(node);
 			samples = new Float32Array(node.fftSize);
-			quickVolume.hidden = volume.hidden = false;
+			paintLevel(0);
 			started = performance.now();
 			measure();
 			if (test !== probe) return;
 			probe.end = setTimeout(() => {
-				if (test === probe)
-					stopTest(
-						blockedAt !== undefined ? 'micInterrupted' : probe.heard ? 'micHeard' : 'micSilent'
-					);
+				if (test === probe) stopTest(probe.result(false));
 			}, 15000);
 			enumerate();
 		} catch (error) {
