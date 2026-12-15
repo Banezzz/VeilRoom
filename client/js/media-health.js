@@ -119,7 +119,11 @@ const attempted = new WeakMap();
 function streamStatus(peer, session, video, screen) {
 	const q = peer.quality;
 	const stalled = screen ? q?.screenStalled : q?.cameraStalled;
-	if (peer.failed) return tr('连接失败，请重新入会', 'Connection failed · Rejoin');
+	const direct = session.profile.connection === 'direct';
+	if (peer.failed)
+		return direct
+			? tr('直连失败 · 可尝试 TURN', 'P2P failed · Try TURN')
+			: tr('连接失败，请重新入会', 'Connection failed · Rejoin');
 	if (session.reconnecting || q?.quality === 'reconnecting')
 		return tr('连接中断 · 正在重连', 'Reconnecting…');
 	if (!peer.connected) return tr('正在建立加密连接', 'Connecting securely…');
@@ -128,8 +132,11 @@ function streamStatus(peer, session, video, screen) {
 		if (!peer.muted && !peer.listenOnly && microphone?.muted) {
 			peer.quietSince ??= performance.now();
 			if (performance.now() - peer.quietSince > 5000)
-				return tr('语音传输中断', 'Audio interrupted');
+				return direct
+					? tr('直连无声音 · 可尝试 TURN', 'No P2P audio · Try TURN')
+					: tr('语音传输中断', 'Audio interrupted');
 		} else peer.quietSince = null;
+		if (session.profile.voiceOnly) return '';
 		if (peer.openingCamera) return tr('正在开启摄像头', 'Starting camera…');
 		if (!peer.video) return tr('摄像头已关闭', 'Camera off');
 		if (session.focus && peer.id !== session.selected)
@@ -261,7 +268,6 @@ export function renderMediaHealth(panel, session, meeting, actions) {
 		);
 	}
 	delivery(panel, session, meeting, actions);
-	if (session.profile.voiceOnly) return;
 	const shared = panel.querySelector('#call-presentation');
 	if (!shared) return;
 	const screen = shared.querySelector('video'),

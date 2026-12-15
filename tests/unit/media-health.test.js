@@ -75,3 +75,34 @@ it('sends no display receipt for a stale source and confirms pause only after bo
 		panel.remove();
 	}
 });
+
+it('surfaces a connected but silent direct audio link even without video or RTP reports', () => {
+	const panel = document.createElement('section');
+	panel.innerHTML =
+		'<div class="call-tile" data-peer="bob"><video></video></div><div id="call-presentation"><video></video><audio></audio></div>';
+	const mic = { muted: true };
+	const peer = { id: 'bob', connected: true, stream: { getAudioTracks: () => [mic] } };
+	const session = {
+		visible: true,
+		profile: { voiceOnly: true, connection: 'direct' },
+		peers: new Map([['bob', peer]]),
+	};
+	const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+	const status = () => {
+		renderMediaHealth(panel, session, {}, {});
+		return panel.querySelector('.call-tile .media-health')?.textContent || '';
+	};
+	try {
+		expect(status()).toBe('');
+		clock.mockReturnValue(6500);
+		expect(status()).toMatch(/TURN/);
+		mic.muted = false;
+		expect(status()).toBe('');
+		mic.muted = true;
+		peer.muted = true;
+		clock.mockReturnValue(15000);
+		expect(status()).toBe('');
+	} finally {
+		clock.mockRestore();
+	}
+});

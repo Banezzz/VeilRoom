@@ -702,8 +702,13 @@ export function createCallView(actions) {
 			get('policy').open = false;
 			setQuiet(false);
 			setupKey = null;
-			if (live) timer = setInterval(updateClock, 1000);
-			else {
+			if (live) {
+				timer = setInterval(() => {
+					updateClock();
+					// With zero inbound RTP the quality monitor has no samples to render.
+					current?.renderHealth?.(panel);
+				}, 1000);
+			} else {
 				if (document.fullscreenElement && container.contains(document.fullscreenElement))
 					document.exitFullscreen().catch(() => {});
 				gallery.render(state, 'grid');
