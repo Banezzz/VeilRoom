@@ -1,6 +1,6 @@
 {
   "name": "veilroom",
-  "version": "3.0.3",
+  "version": "3.0.4",
   "type": "module",
   "description": "VeilRoom · 支持混合后量子密钥交换的端到端加密聊天、音视频会议与屏幕共享",
   "main": "worker/index.js",
@@ -34,7 +34,6 @@
   "devDependencies": {
     "@vitest/coverage-v8": "^5.1.2",
     "autoprefixer": "^10.4.21",
-    "cssnano": "^7.0.7",
     "eslint": "^9.0.0",
     "eslint-plugin-security": "^3.0.0",
     "happy-dom": "^21.0.4",
