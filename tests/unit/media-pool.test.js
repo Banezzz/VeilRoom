@@ -310,6 +310,8 @@ it('spreads comparable meetings, steers away from load and never buys a better c
 		CALL_ACCOUNT_ID: 'a'.repeat(32),
 		CALL_ANALYTICS_TOKEN: 'test',
 	};
+	// Hold probe RTT equal so scheduler jitter cannot change the order under test.
+	vi.useFakeTimers({ toFake: ['Date'] });
 	let hot = false;
 	vi.stubGlobal(
 		'fetch',
