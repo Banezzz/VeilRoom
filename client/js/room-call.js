@@ -134,6 +134,7 @@ export function createRoomCall(room, render, available) {
 			supported,
 			voiceSupported,
 			phase: s?.phase || 'idle',
+			tryingRelay: !!s?.tryingRelay,
 			mode: profile?.connection || null,
 			voiceOnly: !!profile?.voiceOnly,
 			limit: profile?.limit,
@@ -1009,6 +1010,12 @@ export function createRoomCall(room, render, available) {
 			selfId: s.local.id,
 			voiceOnly: s.profile.voiceOnly,
 			accessCode: w?.token || s.token,
+			onRelay() {
+				if (current() && !w && s.phase === 'joining') {
+					s.tryingRelay = true;
+					render();
+				}
+			},
 			stream: s.stream,
 			screenStream: s.screenStream,
 			signal: s.abort.signal,
@@ -1287,7 +1294,18 @@ export function createRoomCall(room, render, available) {
 				'timeout',
 				'forbidden',
 			];
-			fail(s, known.includes(e?.message) ? messageFor(e.message) : message());
+			const connectivity = e?.pathFailure && s.tryingRelay;
+			fail(
+				s,
+				connectivity
+					? text(
+							'媒体连接和中继重试均失败。请尝试蜂窝网络，或检查代理是否允许 WebRTC 和 TCP 3478。',
+							'Media and relay connections failed. Try cellular data or check WebRTC and TCP 3478 on your proxy.'
+						)
+					: known.includes(e?.message)
+						? messageFor(e.message)
+						: message()
+			);
 		}
 	}
 	function active() {

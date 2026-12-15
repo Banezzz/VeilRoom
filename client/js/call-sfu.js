@@ -35,8 +35,11 @@ function waitFor(target, event, ready, signal, timeout) {
 	});
 }
 
-async function localSDP(pc, description, signal) {
+async function localSDP(pc, description, signal, privateSFU = false) {
 	await pc.setLocalDescription(description);
+	// ICE Lite waits for browser checks and ignores remote candidates. It only
+	// needs credentials and fingerprints. Avoid blocking on slow interface discovery.
+	if (privateSFU) return { type: description.type, sdp: description.sdp };
 	await waitFor(
 		pc,
 		'icegatheringstatechange',
@@ -61,7 +64,7 @@ async function request(accessCode, signal, session, operation, body) {
 	let response;
 	try {
 		response = await fetch(path, {
-			method: operation.endsWith('new') ? 'POST' : 'PUT',
+			method: operation.endsWith('new') || operation === 'ice' ? 'POST' : 'PUT',
 			headers,
 			body: JSON.stringify(body),
 			redirect: 'error',
@@ -87,7 +90,7 @@ async function request(accessCode, signal, session, operation, body) {
 	return result;
 }
 
-async function connect(accessCode, signal, fail) {
+async function connect(accessCode, signal, fail, relay) {
 	const session = await request(accessCode, signal, null, 'new');
 	signal.throwIfAborted();
 	if (
@@ -98,9 +101,11 @@ async function connect(accessCode, signal, fail) {
 		throw new Error('Invalid SFU session');
 	const pc = new RTCPeerConnection({
 		bundlePolicy: 'max-bundle',
-		iceServers: session.selfHosted ? [] : [{ urls: 'stun:stun.cloudflare.com:3478' }],
+		iceServers: session.selfHosted ? relay || [] : [{ urls: 'stun:stun.cloudflare.com:3478' }],
+		...(session.selfHosted && relay ? { iceTransportPolicy: 'relay' } : {}),
 	});
-	let offline;
+	let offline,
+		established = false;
 	const close = () => {
 		signal.removeEventListener('abort', close);
 		clearTimeout(offline);
@@ -109,6 +114,7 @@ async function connect(accessCode, signal, fail) {
 	signal.addEventListener('abort', close, { once: true });
 	pc.onconnectionstatechange = () => {
 		clearTimeout(offline);
+		if (!established) return;
 		if (pc.connectionState === 'failed') fail(connectionError('SFU connection failed'), pc);
 		if (pc.connectionState === 'disconnected')
 			offline = setTimeout(() => fail(connectionError('SFU disconnected'), pc), 5000);
@@ -119,8 +125,23 @@ async function connect(accessCode, signal, fail) {
 		sessionId: session.sessionId,
 		selfHosted: session.selfHosted === true,
 		dual: session.selfHosted === true && session.cameraLayers === 2,
-		ready: () =>
-			waitFor(pc, 'connectionstatechange', () => pc.connectionState === 'connected', signal, 15000),
+		canRelay: session.selfHosted === true && session.relayAvailable === true && !relay,
+		ready: async () => {
+			try {
+				await waitFor(
+					pc,
+					'connectionstatechange',
+					() => ['connected', 'failed'].includes(pc.connectionState),
+					signal,
+					session.selfHosted && !relay ? 8500 : 15000
+				);
+				if (pc.connectionState !== 'connected') throw connectionError('SFU ICE failed');
+				established = true;
+			} catch (error) {
+				if (signal.aborted) throw error;
+				throw Object.assign(connectionError('SFU connectivity timeout'), { pathFailure: true });
+			}
+		},
 		api: (op, body) => request(accessCode, signal, session, op, body),
 	};
 }
@@ -134,7 +155,12 @@ async function closeTracks(connection, entries, signal) {
 		if (connection.selfHosted && !transceiver.sender.track) transceiver.direction = 'inactive';
 		else transceiver.stop();
 	}
-	const sessionDescription = await localSDP(pc, await pc.createOffer(), signal);
+	const sessionDescription = await localSDP(
+		pc,
+		await pc.createOffer(),
+		signal,
+		connection.selfHosted
+	);
 	const result = await api('tracks/close', { tracks, sessionDescription, force: false });
 	await pc.setRemoteDescription(result.sessionDescription);
 	if (result.tracks.some((track) => track.errorCode && track.errorCode !== 'close_track_error')) {
@@ -149,6 +175,7 @@ export async function createSFU({
 	onScreen,
 	onQuality,
 	onAnnouncement,
+	onRelay,
 	onPublishing,
 	canReceiveScreen = () => true,
 	signal: parent,
@@ -175,6 +202,24 @@ export async function createSFU({
 		pressure = 0,
 		quality = 'auto',
 		documentPriority = false;
+	let relay, relayRequest;
+	async function rescue(connection, error) {
+		if (!error?.pathFailure || !connection?.canRelay || signal.aborted) throw error;
+		onRelay?.();
+		if (!relayRequest)
+			relayRequest = connection.api('ice', {}).then(({ iceServers }) => {
+				const servers = iceServers
+					.map((server) => ({
+						...server,
+						urls: server.urls.filter((u) => u.endsWith('?transport=tcp')),
+					}))
+					.filter((server) => server.urls.length);
+				if (!servers.length) throw error;
+				return servers;
+			});
+		relay = await relayRequest;
+		signal.throwIfAborted();
+	}
 	let reconnecting = false;
 	let replacements = 0;
 	const monitor = networkMonitor({
@@ -262,9 +307,22 @@ export async function createSFU({
 	}
 
 	async function publish(media) {
+		if (publisher) return publishOnce(media);
+		try {
+			await publishOnce([...media]);
+		} catch (error) {
+			await rescue(publisher, error);
+			publisher.close();
+			publisher = null;
+			for (const entry of local.values()) worker.postMessage({ tag: entry.tag });
+			local.clear();
+			await publishOnce([...media]);
+		}
+	}
+	async function publishOnce(media) {
 		if (voiceOnly && media.some(([role]) => role !== 'mic')) throw new Error('Unexpected media');
 		if (!media.length) return;
-		if (!publisher) publisher = await connect(() => accessCode, signal, fail);
+		if (!publisher) publisher = await connect(() => accessCode, signal, fail, relay);
 		const { pc, api, sessionId } = publisher;
 		// Separate encoded senders have separate authenticated frame counters and
 		// keys. The low track always uses the already filtered camera source.
@@ -286,7 +344,12 @@ export async function createSFU({
 			transceiver.sender.transform = new RTCRtpScriptTransform(worker, { tag: entry.tag });
 			return entry;
 		});
-		const sessionDescription = await localSDP(pc, await pc.createOffer(), signal);
+		const sessionDescription = await localSDP(
+			pc,
+			await pc.createOffer(),
+			signal,
+			publisher.selfHosted
+		);
 		const tracks = added.map(({ transceiver, trackName }) => ({
 			location: 'local',
 			mid: transceiver.mid,
@@ -355,7 +418,19 @@ export async function createSFU({
 	}
 
 	async function subscribe(entries) {
-		if (!subscriber) subscriber = await connect(() => accessCode, signal, recover);
+		if (subscriber) return subscribeOnce(entries);
+		try {
+			await subscribeOnce(entries);
+		} catch (error) {
+			await rescue(subscriber, error);
+			subscriber.close();
+			subscriber = null;
+			subscriptions.clear();
+			await subscribeOnce(entries);
+		}
+	}
+	async function subscribeOnce(entries) {
+		if (!subscriber) subscriber = await connect(() => accessCode, signal, recover, relay);
 		const { pc, api } = subscriber;
 		const tracks = entries.map(({ sessionId, trackName }) => ({
 			location: 'remote',
@@ -444,7 +519,12 @@ export async function createSFU({
 		};
 		await pc.setRemoteDescription(response.sessionDescription);
 		if (pending.size) throw new Error('Missing SFU track');
-		const sessionDescription = await localSDP(pc, await pc.createAnswer(), signal);
+		const sessionDescription = await localSDP(
+			pc,
+			await pc.createAnswer(),
+			signal,
+			subscriber.selfHosted
+		);
 		await api('renegotiate', { sessionDescription });
 		await subscriber.ready();
 		for (const id of new Set(entries.map((entry) => entry.id))) refresh(id);
@@ -617,6 +697,7 @@ export async function createSFU({
 			},
 			renew(token) {
 				accessCode = token;
+				relay = relayRequest = undefined;
 				announce(true);
 			},
 			setQuality(value, priority = false) {

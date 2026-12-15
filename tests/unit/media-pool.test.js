@@ -48,13 +48,14 @@ const metrics = (n, overrides = {}) => ({
 	jitter: 2,
 	...overrides,
 });
-const call = (env, path, token, body) =>
+const call = (env, path, token, body, owner) =>
 	worker.fetch(
 		new Request('https://room.example.com' + path, {
 			method: 'POST',
 			headers: {
 				Origin: 'https://room.example.com',
 				Authorization: 'Bearer ' + token,
+				...(owner ? { 'X-Session-Token': owner } : {}),
 				'Content-Type': 'application/json',
 			},
 			body: body && JSON.stringify(body),
@@ -329,3 +330,57 @@ it('spreads comparable meetings, steers away from load and never buys a better c
 	expect(await chooseRoute(env, 'sfu', true, '00000000')).toBe('n2');
 	expect(fetch).toHaveBeenCalledTimes(6);
 });
+
+it.each([true, false])(
+	'limits SFU rescue to the owning seat and its original gateway (TURN %s)',
+	async (turn) => {
+		const env = {
+			...config(),
+			MEDIA_NODES: JSON.stringify([{ ...entry, turn }]),
+			SFU_APP_SECRET: 'a'.repeat(40),
+		};
+		const { tickets } = managedFixture(env);
+		const sid = 'e'.repeat(64);
+		const issued = [];
+		vi.stubGlobal('fetch', async (url, { body }) => {
+			if (!url.startsWith(entry.control)) throw Error('Unexpected provider');
+			const { payload } = JSON.parse(body);
+			if (payload.op === 'health') return Response.json(metrics(entry, { turn }));
+			if (payload.op === 'session') return Response.json({ sessionId: sid });
+			if (payload.op === 'turn') {
+				issued.push(payload.op);
+				return Response.json({
+					username: '100:' + 'b'.repeat(32),
+					credential: 'ephemeral',
+					ttl: 100,
+				});
+			}
+			throw Error('Unexpected operation');
+		});
+		const base = '/api/calls/sfu/sessions/';
+		const [seat, otherSeat] = tickets.sfu;
+		const created = await call(env, base + 'new', seat, {});
+		expect(created.status).toBe(200);
+		const { ownerToken, relayAvailable } = await created.json();
+		expect(relayAvailable).toBe(turn);
+		const rescue = (token = seat, owner = ownerToken) =>
+			call(env, base + sid + '/ice', token, {}, owner);
+		expect((await rescue(otherSeat)).status).toBe(403);
+		expect((await rescue(seat, 'wrong')).status).toBe(403);
+		expect((await call(env, '/api/calls/turn', seat, {})).status).toBe(turn ? 403 : 404);
+		expect(issued).toHaveLength(0);
+		if (!turn) {
+			expect((await rescue()).status).toBe(403);
+			expect(issued).toHaveLength(0);
+			return;
+		}
+		const first = await rescue();
+		expect(first.status).toBe(200);
+		expect((await first.json()).iceServers[0].urls).toContain(
+			'turn:' + entry.ingress + ':3478?transport=tcp'
+		);
+		const rest = await Promise.all([rescue(), rescue(), rescue()]);
+		expect(rest.map((r) => r.status).sort()).toEqual([200, 200, 429]);
+		expect(issued).toHaveLength(3);
+	}
+);

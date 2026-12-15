@@ -15,7 +15,7 @@ const issuing = new WeakMap();
 const proofs = new WeakMap();
 const MAX_BODY_BYTES = 256 * 1024;
 const SESSION_PATH =
-	/^\/api\/calls\/sfu\/sessions\/([a-fA-F0-9]{32}(?:[a-fA-F0-9]{32})?)\/(tracks\/new|renegotiate|tracks\/close)$/;
+	/^\/api\/calls\/sfu\/sessions\/([a-fA-F0-9]{32}(?:[a-fA-F0-9]{32})?)\/(tracks\/new|renegotiate|tracks\/close|ice)$/;
 const isId = (id) => typeof id === 'string' && /^[a-f0-9]{32}$/i.test(id);
 const isSession = (id) => typeof id === 'string' && /^(?:[a-f0-9]{32}){1,2}$/i.test(id);
 const isSecret = (value) => typeof value === 'string' && /^[!-~]{16,512}$/.test(value);
@@ -251,7 +251,7 @@ function validMid(mid) {
 }
 
 function validBody(action, body) {
-	if (action === 'session' || action === 'turn') return fields(body);
+	if (action === 'session' || action === 'turn' || action === 'ice') return fields(body);
 	if (action === 'renegotiate') {
 		return fields(body, 'sessionDescription') && sdp(body.sessionDescription, 'answer');
 	}
@@ -304,7 +304,7 @@ function route(path) {
 	return {
 		sessionId: match[1],
 		action: match[2],
-		method: match[2] === 'tracks/new' ? 'POST' : 'PUT',
+		method: ['tracks/new', 'ice'].includes(match[2]) ? 'POST' : 'PUT',
 	};
 }
 
@@ -547,6 +547,12 @@ export async function handleCallRequest(request, env, url, room) {
 		if (!routeId || room.activePermit(ticket) !== lease) return fail(503);
 		const node = cfg.nodes.find((n) => n.id === routeId);
 		if (!node && routeId !== 'cloud') return fail(503);
+		// A private SFU seat can request relay assistance only for its own session
+		// and only on the same gateway. No cloud spending or route change.
+		if (action === 'ice') {
+			if (!node?.turn || !node.sfu || !sessionId) return fail(403);
+			if (!(await withinLimit(env, 'turn'))) return fail(429);
+		}
 		// Enforce the shared budget only at issuance. Existing sessions can always close.
 		if (
 			!node &&
@@ -585,7 +591,7 @@ export async function handleCallRequest(request, env, url, room) {
 			return json({ token, remaining: until - Date.now() });
 		}
 		const remaining = Math.ceil((ticket.expires - Date.now()) / 1000);
-		if (action === 'turn') {
+		if (action === 'turn' || action === 'ice') {
 			if (remaining < 60 || lease.turns >= 3) return fail(429);
 			lease.turns++;
 			room.savePermit(ticket);
@@ -625,7 +631,9 @@ export async function handleCallRequest(request, env, url, room) {
 			room.savePermit(ticket);
 			return json({
 				sessionId: data.sessionId,
-				...(node ? { selfHosted: true, cameraLayers: data.cameraLayers } : {}),
+				...(node
+					? { selfHosted: true, relayAvailable: node.turn, cameraLayers: data.cameraLayers }
+					: {}),
 				ownerToken: ownerMac(env, ticket, data.sessionId).toString('hex'),
 			});
 		} finally {

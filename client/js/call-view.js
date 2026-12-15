@@ -707,7 +707,9 @@ export function createCallView(actions) {
 					? 'waiting'
 					: 'active'
 			: !idle
-				? 'joining'
+				? state.tryingRelay
+					? 'joiningRelay'
+					: 'joining'
 				: !mt
 					? 'connecting'
 					: mt.policy.chatOnly
