@@ -842,10 +842,11 @@ export async function autofillRoomPwd(formPrefix = '') {
 	const hashParams = new URLSearchParams(hashStr);
 	const searchParams = new URLSearchParams(window.location.search);
 
-	if (!formPrefix && hashParams.has('invite')) {
-		const value = hashParams.get('invite');
+	if (!formPrefix && (hashParams.has('invite') || hashParams.has('i'))) {
+		const short = hashParams.has('i');
+		const value = hashParams.get(short ? 'i' : 'invite');
 		window.history.replaceState({}, '', location.pathname);
-		receiveInvitation(value);
+		receiveInvitation(value, '', short);
 		return;
 	}
 	const hasHashShare = hashParams.has('r') || hashParams.has('node');

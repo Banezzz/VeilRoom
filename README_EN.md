@@ -1,4 +1,4 @@
-# VeilRoom 3.1.0
+# VeilRoom 3.2.0
 
 [简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author Banezzz](https://github.com/Banezzz)
 
@@ -29,7 +29,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 - **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
 - **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` supports `fflate` workers and same-origin media encryption workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
-## Security Architecture (v3.1.0)
+## Security Architecture (v3.2.0)
 
 VeilRoom separates end-to-end content protection from the encrypted client-to-relay channel. Both use `@noble/*` for hybrid key agreement.
 
@@ -131,7 +131,9 @@ Limits include the initiator and apply to the call only. In a ten-person call ea
 - Open invitations from the room menu or meeting toolbar. The host can invite people to chat or to the matching voice/video preflight, choose default mute and optional password inclusion, set a ten-minute or one-hour lifetime and limit redemption to one use. Guests can share the room name only. QR generation runs locally.
 - Each new host invitation replaces the previous one. Confirm with a nickname to redeem. An encrypted password is filled in automatically. A protected room only asks for the password after redemption if the host omitted it. Older links without a password may show an optional field. One use applies at redemption even if the meeting is never joined. Revocation, replacement, expiry or an empty room cannot recall a password already received or prevent manual entry. An invitation grants neither host privileges nor automatic approval.
 - The `#invite=` fragment contains decryption material. A timed invitation also needs a relay-held share returned at redemption. Treat the complete URL, QR code and clipboard contents as sensitive. Legacy `#r=…&p=…` links still work.
-- New links use a compact, versioned fragment with the original domain and `#invite=`. Rich-text apps can display the meeting title and host. Plain-text apps receive the complete URL. Both forms carry the invitation secret. This client also opens six-part legacy links. Refresh an older client before opening a new link.
+- The default short URL uses your own domain and `#i=` followed by 44 characters (76 total on `privacy.curvlabs.xyz`). **Keep the issuing room tab online** after closing the dialog. Reloading, leaving, disconnecting or browser suspension can interrupt delivery. Guest short links last at most one hour.
+- Choose **Full link** for later sharing. The QR and clipboard follow the selected format. Both formats share one invitation, expiry and redemption count. A full link works independently of the temporary channel, subject to existing room and grant rules. Rich text can show the destination and domain. Plain text contains the actual URL. Use the current client for short links. Six-part legacy links still work.
+- Short URLs carry the destination and a SHA-256 commitment to the entire randomized sealed invitation. The issuing tab holds the sealed invitation in memory. Only after confirmation does the recipient fetch it over a separate hybrid post-quantum end-to-end encrypted connection, verify it and proceed to normal redemption. No third-party shortener or persistent lookup table is used. The relay still handles connection timing, routing identifiers and existing timed grants. Browser history, system clipboards and messaging apps may retain URLs. Share privately.
 - The host can turn automatic expiry off, clear after reading (10 or 60 seconds), clear after sending (5 or 30 minutes), or clear on meeting departure. Each client uses its own visibility and clock. No read receipts are sent. Background tabs and in-progress file transfers do not start read timers. Browser suspension can delay cleanup. Expiry removes local messages, associated in-memory transfers and previews. It cannot erase downloads, copies or material retained elsewhere.
 
 ### During a meeting

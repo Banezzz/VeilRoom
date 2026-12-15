@@ -1,3 +1,4 @@
+import { stopSharing } from './online-invite.js';
 import { receiveReaction, storedNote, changeScope, trackUnread, roomUnreadCount } from './chat-actions.js';
 import {
 	trackMessage,
@@ -282,6 +283,7 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 	let chatInst = null;
 	const callbacks = {
 		onServerClosed: (info) => {
+			stopSharing(newRd);
 			interruptFileReceipts(newRd.roomId);
 			const hasCredentials = Boolean(chatInst && chatInst.credentials);
 			const isReconnecting = info && typeof info.reconnecting === 'boolean'
@@ -590,6 +592,7 @@ export function exitRoom(discardAll = false) {
 	if (activeRoomIndex >= 0 && roomsData[activeRoomIndex]) {
 		const rd = roomsData[activeRoomIndex];
 		changeScope();
+		stopSharing(rd);
 		rd.call?.depart();
 
 		// 1. Disconnect chat instance

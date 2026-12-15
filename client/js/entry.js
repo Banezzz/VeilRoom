@@ -1,5 +1,6 @@
 import { getCurrentLanguage, setLanguage } from './util.i18n.js';
 import { toggleColorMode, resetColorModeToSystem } from './util.colorMode.js';
+import { shortKind } from './online-invite.js';
 import { inviteKind } from './invite-codec.js';
 import { receiveInvitation } from './invitations.js';
 import { roomPolicy } from './meeting-policy.js';
@@ -189,14 +190,21 @@ export function installEntryForm(form) {
 		if (!input.value.trim()) return false;
 		try {
 			const url = new URL(input.value.trim());
-			const value = new URLSearchParams(url.hash.slice(1)).get('invite');
-			if (url.origin !== location.origin || url.pathname !== '/' || !value || !inviteKind(value))
+			const parts = new URLSearchParams(url.hash.slice(1));
+			const short = parts.has('i');
+			const value = parts.get(short ? 'i' : 'invite');
+			if (
+				url.origin !== location.origin ||
+				url.pathname !== '/' ||
+				!value ||
+				!(short ? shortKind(value) : inviteKind(value))
+			)
 				throw Error();
 			input.value = '';
 			form.removeAttribute('data-invite-pasted');
 			room.required = true;
 			problem.textContent = '';
-			receiveInvitation(value, name.value.trim());
+			receiveInvitation(value, name.value.trim(), short);
 		} catch {
 			problem.textContent = t(
 				'请使用本站的完整邀请链接。',
