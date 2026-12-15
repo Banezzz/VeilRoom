@@ -158,6 +158,9 @@ export function createRoomCall(room, render, available) {
 			inviteCount: meeting?.participants.length || 0,
 			muted: !!s?.local?.muted,
 			video: !!s?.local?.video,
+			// Local selector values only. Never include hardware IDs in peer announcements.
+			micId: s?.micId || '',
+			cameraId: s?.cameraId || '',
 			cameraFacing: s?.camera?.getSettings?.().facingMode || s?.cameraFacing,
 			screen: !!s?.local?.screen,
 			busy: !!s?.busy,

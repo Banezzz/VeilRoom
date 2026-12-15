@@ -160,7 +160,12 @@ export function createDevices(get, actions, setOutput, notify) {
 		return { noise: noise.checked, mutedDetection: detect.checked };
 	}
 	function videoOptions() {
-		return { autoFrame: frame.checked, background, blurLevel: level.value, cameraFacing };
+		return {
+			autoFrame: frame.checked,
+			background,
+			blurLevel: level.value,
+			cameraFacing: videoRequest?.facing ?? cameraFacing,
+		};
 	}
 	function paintSettings() {
 		preblur.disabled = Boolean(background);
@@ -205,6 +210,15 @@ export function createDevices(get, actions, setOutput, notify) {
 		get('video-effects').hidden = get('image-effects').hidden = voiceOnly || !next?.blurSupported;
 		if (active) {
 			if (!next.busy) {
+				// A rejected replacement keeps its original track. The picker must
+				// show that committed selection, not the failed request.
+				for (const [input, id] of [
+					[mic, next.micId],
+					[camera, next.cameraId],
+				]) {
+					if (input.value !== id)
+						input.value = Array.from(input.options).some((o) => o.value === id) ? id : '';
+				}
 				noise.checked = !!next.noise;
 				detect.checked = !!next.mutedDetection;
 				frame.checked = !!next.autoFrame;
@@ -216,7 +230,17 @@ export function createDevices(get, actions, setOutput, notify) {
 				previousNotice = next.deviceNotice;
 			}
 		}
-		for (const el of [file, frame, level, noise, detect, get('bg-clear'), get('bg-choose')])
+		for (const el of [
+			mic,
+			camera,
+			file,
+			frame,
+			level,
+			noise,
+			detect,
+			get('bg-clear'),
+			get('bg-choose'),
+		])
 			el.disabled = !!next?.busy || !!next?.reconnecting;
 		paintSettings();
 	}
@@ -291,10 +315,12 @@ export function createDevices(get, actions, setOutput, notify) {
 		stopPreview();
 		hint(error);
 	}
-	async function previewCamera() {
+	async function previewCamera(facing = cameraFacing) {
 		stopPreview();
 		if (!get('video').checked || state?.phase !== 'idle' || state.voiceOnly) return;
-		const ticket = { abort: new AbortController() };
+		// Keep a requested lens provisional until it provides a usable preview.
+		// A failed flip must not lock the retry button to an unavailable camera.
+		const ticket = { abort: new AbortController(), facing };
 		videoRequest = ticket;
 		showResult('');
 		try {
@@ -302,8 +328,8 @@ export function createDevices(get, actions, setOutput, notify) {
 				video: {
 					width: { ideal: 640 },
 					height: { ideal: 360 },
-					deviceId: camera.value ? { exact: camera.value } : undefined,
-					facingMode: cameraFacing ? { exact: cameraFacing } : undefined,
+					deviceId: !facing && camera.value ? { exact: camera.value } : undefined,
+					facingMode: facing ? { exact: facing } : undefined,
 				},
 				audio: false,
 			});
@@ -322,6 +348,8 @@ export function createDevices(get, actions, setOutput, notify) {
 				if (!effect || videoRequest !== ticket) return;
 				preview.srcObject = new MediaStream([effect.track]);
 			} else preview.srcObject = stream;
+			cameraFacing = facing;
+			if (facing) camera.value = '';
 			preview.hidden = false;
 			get('enable-preview').hidden = true;
 			enumerate();
@@ -657,7 +685,7 @@ export function createDevices(get, actions, setOutput, notify) {
 		}
 	};
 	get('test-net').onclick = get('quick-net').onclick = checkLatency;
-	get('video').onchange = previewCamera;
+	get('video').onchange = () => previewCamera();
 	get('test-mic').onclick = get('quick-mic').onclick = testMic;
 	get('test-speaker').onclick = get('quick-speaker').onclick = testSpeaker;
 	get('switch-camera').onclick = get('flip').onclick = () => {
@@ -666,14 +694,14 @@ export function createDevices(get, actions, setOutput, notify) {
 			const active = state?.phase === 'active';
 			const facing = active
 				? state.cameraFacing
-				: videoRequest?.stream?.getVideoTracks()[0]?.getSettings?.().facingMode || cameraFacing;
+				: videoRequest?.stream?.getVideoTracks()[0]?.getSettings?.().facingMode ||
+					videoRequest?.facing ||
+					cameraFacing;
 			const target = facing === 'environment' ? 'user' : 'environment';
-			camera.value = '';
-			if (active) actions.device('facing', target);
-			else {
-				cameraFacing = target;
-				if (video.checked) previewCamera();
-			}
+			if (active) {
+				camera.value = '';
+				actions.device('facing', target);
+			} else if (video.checked) previewCamera(target);
 			return;
 		}
 		if (camera.options.length < 3) return;
