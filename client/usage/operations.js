@@ -1,3 +1,4 @@
+import { cloudLimitGB } from './capacity.js';
 import { forecast, incidents } from './forecast.js';
 const DAY = 86400000;
 const gb = 1e9;
@@ -245,17 +246,23 @@ export function operations(root, data, t) {
 			root,
 			'p',
 			t(
-				'自建无可用路径时才考虑云端。云端本周期可用至保护线',
-				'Cloud only when self-hosted paths are unavailable. Room below cloud cutoff'
+				'自建无可用路径时才考虑云端。距保护线余量（纯语音 / 视频和共享）',
+				'Cloud only when self-hosted paths are unavailable. Margin to cutoff (voice / video and sharing)'
 			) +
 				' · ' +
 				(data.account
-					? bytes(
-							Math.max(
-								0,
-								Math.min(900, data.stopGB) * gb - data.account.turnBytes - data.account.sfuBytes
+					? ['audio', 'gallery']
+							.map((scenario) =>
+								bytes(
+									Math.max(
+										0,
+										cloudLimitGB(data, scenario) * gb -
+											data.account.turnBytes -
+											data.account.sfuBytes
+									)
+								)
 							)
-						)
+							.join(' / ')
 					: '—')
 		);
 	if (data.siteDaily?.length) {

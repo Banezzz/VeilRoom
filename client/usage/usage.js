@@ -1,7 +1,7 @@
 import { incidents } from './forecast.js';
 import { operations } from './operations.js';
 import { nodePanel } from './nodes.js';
-import { estimate, groupSizes, scenarios } from './capacity.js';
+import { cloudLimitGB, estimate, groupSizes, scenarios } from './capacity.js';
 const $ = (id) => document.getElementById(id);
 const set = (id, value) => {
 	$(id).textContent = value;
@@ -133,8 +133,9 @@ function renderCapacity() {
 	const form = $('calculator');
 	const used = size(data.account);
 	const free = Math.max(0, data.includedGB - used);
-	const budget = Math.max(0, data.stopGB - used);
 	const choice = $('calc-scene').value;
+	const limit = cloudLimitGB(data, choice);
+	const budget = Math.max(0, limit - used);
 	const count = $('calc-count').valueAsNumber;
 	const minutes = $('calc-minutes').valueAsNumber;
 	const sessions = $('calc-calls').valueAsNumber;
@@ -154,7 +155,7 @@ function renderCapacity() {
 			t('  ·  距保护线 ', '  ·  Usable before limit ') +
 			balance(budget, used) +
 			t('  ·  安全预留 ', '  ·  Reserved ') +
-			volume(data.includedGB - data.stopGB)
+			volume(data.includedGB - limit)
 	);
 	set(
 		'capacity-route',
@@ -224,13 +225,18 @@ function renderCapacity() {
 		const warnings = [];
 		if (plan.exceeds)
 			warnings.push(
-				budget === 0
+				plan.safe === 0 && choice !== 'audio' && !data.blocked
 					? t(
-							'当前已停止新建 Cloudflare TURN 与 SFU 连接。',
-							'New Cloudflare TURN and SFU connections are paused.'
+							'已达到云端视频保护线。视频与共享暂停新建，纯语音仍可用。',
+							'Cloud video limit reached. New video and sharing connections are paused. Voice-only calls remain available.'
 						)
-					: t('此计划超出保护余量 ', 'Plan exceeds the threshold by ') +
-							volume(Math.max(0, plan.additional - budget)) +
+					: plan.safe === 0
+						? t(
+								'当前已停止新建 Cloudflare TURN 与 SFU 连接。',
+								'New Cloudflare TURN and SFU connections are paused.'
+							)
+						: t('此计划超出保护余量 ', 'Plan exceeds the threshold by ') +
+							volume(Math.max(0, plan.additional - plan.safe)) +
 							t('。', '.')
 			);
 		if (plan.rate > 0 && minutes > 55)
@@ -375,6 +381,7 @@ function valid(data) {
 		!data.includedGB ||
 		!count(data.pricePerGB) ||
 		!count(data.stopGB) ||
+		!count(data.videoStopGB) ||
 		data.stopGB > data.includedGB ||
 		typeof data.blocked !== 'boolean' ||
 		!Array.isArray(data.daily)
@@ -416,24 +423,46 @@ function renderTotals() {
 		data.stopGB > used
 			? t('，距保护线 ', ' · Remaining until limit ') + balance(data.stopGB - used, used)
 			: '';
-	set('guard', guardLabel + margin);
+	const videoMargin =
+		data.videoStopGB < data.stopGB
+			? t(' · 视频及共享保护线 ', ' · Video and sharing limit ') + volume(data.videoStopGB)
+			: '';
+	set('guard', guardLabel + margin + videoMargin);
 	const prior = data.daily.slice(0, -1);
 	const baseline = prior.length ? prior.reduce((sum, r) => sum + size(r), 0) / prior.length : 0;
 	const spike = prior.length >= 2 && size(data.daily.at(-1)) > Math.max(1, baseline * 2);
-	const warning = spike || used >= data.stopGB * 0.8 || projected >= data.stopGB;
+	const videoWarning =
+		data.videoStopGB < data.stopGB &&
+		(used >= data.videoStopGB * 0.8 || projected >= data.videoStopGB);
+	const warning =
+		videoWarning ||
+		data.videoBlocked ||
+		spike ||
+		used >= data.stopGB * 0.8 ||
+		projected >= data.stopGB;
 	const alert = data.blocked
 		? t('已暂停新的云端会议连接。', 'New cloud connections paused.')
-		: spike
+		: data.videoBlocked
 			? t(
-					'今日流量超过此前日均的两倍，请核对用量。',
-					'Traffic today exceeds twice the previous daily average.'
+					'云端视频和共享暂停新建，纯语音仍可用。',
+					'Cloud video and sharing paused. Voice-only calls remain available.'
 				)
-			: warning
+			: spike
 				? t(
-						'已达到保护线的 80% 或预计本期将触发保护。',
-						'Usage reached 80% of the limit or is projected to cross it.'
+						'今日流量超过此前日均的两倍，请核对用量。',
+						'Traffic today exceeds twice the previous daily average.'
 					)
-				: '';
+				: videoWarning
+					? t(
+							'已达到视频和共享保护线的 80% 或预计本期将触发保护。',
+							'Usage reached 80% of the video and sharing limit or is projected to cross it.'
+						)
+					: warning
+						? t(
+								'已达到保护线的 80% 或预计本期将触发保护。',
+								'Usage reached 80% of the limit or is projected to cross it.'
+							)
+						: '';
 	set('alert-summary', alert);
 	if (
 		notify &&
@@ -793,10 +822,13 @@ async function load(limit, edit) {
 		if (!response.ok) throw response.status;
 		const data = await response.json().catch(() => null);
 		if (data?.mode === 'hybrid' && data.account) {
-			data.stopGB = Math.min(data.stopGB, 900);
-			data.videoStopGB = Math.min(data.videoStopGB, data.stopGB);
+			data.stopGB = cloudLimitGB(data, 'audio');
 			data.ceilingGB = Math.min(data.ceilingGB, 900);
-			data.blocked = size(data.account) >= data.stopGB;
+			data.blocked = data.blocked || size(data.account) >= data.stopGB;
+		}
+		if (data?.account && Number.isFinite(data.stopGB)) {
+			data.videoStopGB = cloudLimitGB(data, 'gallery');
+			data.videoBlocked = !!data.videoBlocked || size(data.account) >= data.videoStopGB;
 		}
 		if (edit) {
 			if (request !== current || !snapshot) return;
