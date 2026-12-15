@@ -41,6 +41,26 @@ try {
 				console.log('PASS', name, type, 'retry and fragment retention');
 				await page.close();
 			}
+			const page = await browser.newPage();
+			let blocked = true;
+			let requests = 0;
+			await page.route('**/assets/index-*.js*', (route) => {
+				if (!blocked) return route.continue();
+				requests++;
+				return route.fulfill({
+					contentType: 'text/html',
+					body: '<!doctype html><title>Retired</title>',
+				});
+			});
+			await page.goto(url.href);
+			await page.waitForTimeout(6500);
+			assert.equal(requests, 4);
+			assert(await page.isHidden('#login-form .login-btn'));
+			blocked = false;
+			await page.click('#startup-retry button');
+			await page.waitForSelector('#login-form .login-btn', { timeout: 12000 });
+			assert.equal(new URL(page.url()).hash, url.hash);
+			console.log('PASS', name, 'bounded retries and manual recovery');
 		} finally {
 			await browser.close();
 		}

@@ -25,7 +25,11 @@
 		}, [350, 1300, 3600][attempt]);
 	};
 	document.addEventListener('error', retry, true);
-	document.addEventListener('veilroom-ready', () => document.removeEventListener('error', retry, true), {
-		once: true,
-	});
+	document.addEventListener(
+		'veilroom-ready',
+		() => document.removeEventListener('error', retry, true),
+		{
+			once: true,
+		}
+	);
 })();
