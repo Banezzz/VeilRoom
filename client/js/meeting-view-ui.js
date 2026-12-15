@@ -129,6 +129,14 @@ const labels = new Map(
 			'Speak now. The meter checks volume without recording or playback.',
 		],
 		micHeard: ['已检测到声音。', 'Sound detected.'],
+		micFading: [
+			'刚才有声音，现在没有输入。请再说几句话。',
+			'Input went quiet. Try speaking again.',
+		],
+		micFaded: [
+			'只检测到早先的声音。请检查麦克风、耳机和系统静音后再试。',
+			'No recent sound. Check the microphone, headset and system mute, then retry.',
+		],
 		micQuiet: [
 			'暂未检测到声音，请靠近麦克风说话。',
 			'No sound yet. Try speaking closer to the microphone.',
