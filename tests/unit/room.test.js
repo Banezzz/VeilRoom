@@ -366,7 +366,8 @@ describe('multi-room file reception, roomId cleanup, and connection lifecycle', 
 		expect(chatModule.addSystemMsg).toHaveBeenCalledWith(
 			expect.stringMatching(/password/i),
 			true,
-			expect.any(Number)
+			expect.any(Number),
+			rd.messages.at(-1)
 		);
 	});
 

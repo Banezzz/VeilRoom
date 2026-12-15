@@ -12,7 +12,7 @@ import {
 	roomsData,
 	switchRoom,
 } from '../../client/js/room.js';
-import { addMsg, addOtherMsg, setupImagePreview } from '../../client/js/chat.js';
+import { addMsg, addOtherMsg, addSystemMsg, setupImagePreview } from '../../client/js/chat.js';
 import { dismissChatNotifications } from '../../client/js/chat-expiry.js';
 import { notifyMessage } from '../../client/js/util.settings.js';
 import { sendVolumes } from '../../client/js/util.file.js';
@@ -58,6 +58,22 @@ afterEach(() => {
 });
 
 describe('ephemeral room payloads', () => {
+	it('keeps the reading position on notices and trims mounted system history with its records', () => {
+		const room = createRoom('off');
+		const area = document.getElementById('chat-area');
+		Object.defineProperties(area, { clientHeight: { value: 200 }, scrollHeight: { value: 1000 } });
+		area.scrollTop = 40;
+		addSystemMsg('first notice');
+		expect(area.scrollTop).toBe(40);
+		const other = createRoom('off');
+		switchRoom(roomsData.indexOf(room));
+		expect(area.textContent).toContain('first notice');
+		for (let i = 0; i < 500; i++) addSystemMsg('new notice ' + i);
+		expect(area.childElementCount).toBe(room.messages.length);
+		expect(area.textContent).not.toContain('first notice');
+		expect(other.messages).toEqual([]);
+	});
+
 	it('uses the authenticated send timestamp, caps future timestamps and never renders expired traffic', () => {
 		const room = createRoom('sent300');
 		receive(room, 'text_private', 'almost expired', Date.now() - 299000);

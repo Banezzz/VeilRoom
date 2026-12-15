@@ -142,14 +142,14 @@ function setRoomConnectionState(rd, state) {
 function appendRoomSystemMsg(rd, text) {
 	if (!rd || !rd.messages) return;
 	const ts = Date.now();
-	pushMessage(rd, {
+	const record = pushMessage(rd, {
 		type: 'system',
 		text,
 		timestamp: ts
 	});
 	const currentIdx = roomsData.indexOf(rd);
 	if (currentIdx !== -1 && activeRoomIndex === currentIdx) {
-		addSystemMsg(text, true, ts);
+		addSystemMsg(text, true, ts, record);
 	}
 }
 
@@ -433,11 +433,7 @@ export function handleClientSecured(idx, user) {
 		rd.knownUserIds.add(mergedUser.clientId);
 		const name = mergedUser.userName || mergedUser.username || mergedUser.name || t('ui.anonymous', 'Anonymous');
 		const msg = `${name} ${t('system.joined', 'joined the conversation')}`;
-		pushMessage(rd, {
-			type: 'system',
-			text: msg
-		});
-		if (activeRoomIndex === idx) addSystemMsg(msg, true);
+		appendRoomSystemMsg(rd, msg);
 		if (window.notifyMessage) {
 			window.notifyMessage(rd.roomName, 'system', msg);
 		}
@@ -462,11 +458,7 @@ export function handleClientLeft(idx, clientId) {
 	const user = rd.userMap[clientId];
 	const name = user ? (user.userName || user.username || user.name || 'Anonymous') : 'Anonymous';
 	const msg = `${name} ${t('system.left', 'left the conversation')}`;
-	pushMessage(rd, {
-		type: 'system',
-		text: msg
-	});
-	if (activeRoomIndex === idx) addSystemMsg(msg, true);
+	appendRoomSystemMsg(rd, msg);
 	rd.userList = rd.userList.filter(u => u.clientId !== clientId);
 	delete rd.userMap[clientId];
 	if (activeRoomIndex === idx) {
