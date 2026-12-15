@@ -139,7 +139,7 @@ function setRoomConnectionState(rd, state) {
 
 // Append a system message to a specific room and render if active
 // 向指定房间追加系统消息，仅在当前激活房间时立即渲染
-function appendRoomSystemMsg(rd, text) {
+export function appendRoomSystemMsg(rd, text) {
 	if (!rd || !rd.messages) return;
 	const ts = Date.now();
 	const record = pushMessage(rd, {
