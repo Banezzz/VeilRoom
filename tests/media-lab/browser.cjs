@@ -5,7 +5,7 @@ const { chromium } = require('playwright-core'),
 const mode = process.argv[2],
 	count = Number(process.argv[3] || 2);
 const [primary, backup, ...origins] = fs.readFileSync('/tmp/lab-net', 'utf8').trim().split('\n');
-const ingress = process.argv[4] === 'backup' ? backup : primary;
+let ingress = process.argv[4] === 'backup' ? backup : primary;
 const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 (async () => {
 	const b = await chromium.launch({
@@ -110,6 +110,40 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 			(n) => document.querySelector('.delivery-receipt')?.textContent.includes(n + '/' + n),
 			count - 1
 		);
+		if (process.argv[4] === 'handover') {
+			ingress = backup;
+			fs.writeFileSync('/tmp/ready-' + mode, 'ready');
+			for (const page of pages)
+				await page.waitForFunction(
+					async (addr) => {
+						const connected = checkMedia.peers.filter((pc) => pc.connectionState === 'connected');
+						if (!connected.length) return false;
+						for (const pc of connected) {
+							const stats = await pc.getStats();
+							const pair = [...stats.values()].find(
+								(v) => v.type === 'transport' && v.selectedCandidatePairId
+							);
+							if (
+								stats.get(stats.get(pair?.selectedCandidatePairId)?.remoteCandidateId)?.address !==
+								addr
+							)
+								return false;
+						}
+						return (
+							(await checkMedia.audio()).some((x) => x > 0) &&
+							Array.from(document.querySelectorAll('.call-tile[data-local=false] video')).some(
+								(v) => v.videoWidth > 0 && v.currentTime > 0.5
+							)
+						);
+					},
+					backup,
+					{ timeout: 49000 }
+				);
+			await z.waitForFunction(
+				() => document.querySelector('#call-content video')?.videoWidth === 640
+			);
+			console.log('PASS live handover', mode);
+		}
 		await a.click('#call-pause');
 		await z.waitForFunction(
 			() =>

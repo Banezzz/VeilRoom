@@ -63,6 +63,21 @@ sleep 2
 check(){ docker exec -e HOME=/tmp -u nobody "$prefix-qa" node "$@"; }
 check stats.cjs
 check policy.cjs n2 drain
+handover(){
+ check browser.cjs "$1" 2 handover &
+ pid=$!
+ for i in $(seq 1 60); do
+  if docker exec "$prefix-qa" test -f "/tmp/ready-$1";then break;fi
+  kill -0 "$pid" || { wait "$pid";return 1; }
+  sleep 1
+ done
+ check policy.cjs n2 active
+ if [ "$1" = relay ]; then check policy.cjs n1 off; else docker stop -t 1 "$prefix-udp1" >/dev/null; fi
+ wait "$pid"
+}
+handover relay
+check policy.cjs n1 active
+check policy.cjs n2 drain
 check browser.cjs sfu 10
 check policy.cjs n2 active
 check policy.cjs n1 drain
@@ -70,6 +85,7 @@ docker exec "$prefix-qa" tc qdisc add dev eth0 root netem delay 110ms 8ms loss 0
 check browser.cjs relay 2 backup
 check policy.cjs n1 active
 # Stop only the disposable primary's UDP forwarder. Its control API is still up.
-docker stop -t 1 "$prefix-udp1" >/dev/null
+check policy.cjs n2 drain
+handover sfu
 check browser.cjs sfu 3 backup
 docker exec "$prefix-qa" tc -s qdisc show dev eth0

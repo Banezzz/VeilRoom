@@ -144,8 +144,13 @@ it('keeps one backend for racing seats, never mixes sessions and forgets the pin
 	retired = true;
 	expect(await chooseRoute(env, 'relay', false)).toBe('n2');
 	await room.checkLimit('room-relay');
-	expect(meta.meetingId).toBeNull();
-	expect(meta.mediaRoute).toBeUndefined();
+	expect(meta.meetingId).toBeTruthy();
+	expect(meta.mediaRoute).toBe('n2');
+	const resumed = command('relay', 0, 'join', { meetingId: meta.meetingId, mode: meta.mode });
+	expect(resumed.state.participants).toHaveLength(12);
+	expect(resumed.token).not.toEqual(tickets.relay[0]);
+	expect((await call(env, '/api/calls/turn', resumed.token)).ok).toBe(true);
+	expect(selected.at(-1)).toBe('n2');
 	expect((await call(env, '/api/calls/turn', tickets.relay[0])).status).toBe(403);
 });
 it('will not attach an old asynchronous choice to a replacement meeting', async () => {
@@ -296,4 +301,29 @@ it('accepts operator-only policy changes without allowing browser-selected URLs'
 	expect(url).toEqual(entry.control + '/v1/control');
 	expect(request.headers['x-veil-mac']).toBe(mac(entry.key, request.body));
 	expect(request.body).not.toContain(env.CALL_USAGE_CODE);
+});
+
+it('spreads comparable meetings, steers away from load and never buys a better cloud score', async () => {
+	const env = {
+		...config(),
+		MEDIA_PROVIDER: 'hybrid',
+		CALL_ACCOUNT_ID: 'a'.repeat(32),
+		CALL_ANALYTICS_TOKEN: 'test',
+	};
+	let hot = false;
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async (url) => {
+			if (url.includes('cloudflare.com')) throw Error('Unexpected cloud read');
+			const n = url.startsWith(entry.control) ? entry : other;
+			return Response.json(
+				metrics(n, { loss: 10, jitter: 100, load: hot && n === entry ? 1 : 0.8 })
+			);
+		})
+	);
+	expect(await chooseRoute(env, 'sfu', true, '00000000')).toBe('n1');
+	expect(await chooseRoute(env, 'sfu', true, 'ffffffff')).toBe('n2');
+	hot = true;
+	expect(await chooseRoute(env, 'sfu', true, '00000000')).toBe('n2');
+	expect(fetch).toHaveBeenCalledTimes(6);
 });

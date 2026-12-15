@@ -22,6 +22,8 @@ export function providers(env) {
 		for (const n of nodes) {
 			const url = new URL(n.control);
 			if (
+				ids.has(url.origin) ||
+				ids.has(n.ingress) ||
 				typeof n.id !== 'string' ||
 				!/^n[1-9][0-9]{0,3}$/.test(n.id) ||
 				ids.has(n.id) ||
@@ -42,6 +44,8 @@ export function providers(env) {
 			)
 				return denied;
 			ids.add(n.id);
+			ids.add(url.origin);
+			ids.add(n.ingress);
 			keys.add(n.key);
 		}
 		return { mode, nodes };
@@ -83,6 +87,7 @@ export async function inspectNode(node, edit) {
 			ok: true,
 			ms: Date.now() - start,
 			state: r.state,
+			privateMs: finite(r.ms) ? r.ms : 0,
 			exhausted: r.exhausted === true,
 			turn: node.turn && r.turn === true,
 			sfu: node.sfu && r.sfu === true,
@@ -92,16 +97,27 @@ export async function inspectNode(node, edit) {
 		return { id: node.id, ok: false };
 	}
 }
-export function score(n) {
+export function score(n, kind = 'sfu') {
+	const rtt = n.ms + (kind === 'sfu' ? n.privateMs || 0 : 0);
 	return (
-		(35 * Math.min(1, n.ms / 500) +
-			25 * Math.min(1, n.loss / 10) +
+		(30 * Math.min(1, rtt / 600) +
+			20 * Math.min(1, n.loss / 10) +
 			15 * Math.min(1, n.jitter / 100) +
-			10 * Math.min(1, n.mbps / n.capacity) +
-			5 * Math.min(1, n.load) +
-			10 * (n.limitGB ? Math.min(1, n.usedGB / n.limitGB) : 0)) /
+			10 * Math.min(1, n.load) +
+			15 * Math.min(1, n.mbps / n.capacity) +
+			10 * Math.min(1, n.sessions / n.maxSessions)) /
 		n.weight
 	);
+}
+// Pick a room once. Near-equal paths share admissions without moving live media.
+export function bestRoute(reports, kind, seed = 0, skip) {
+	const ready = reports
+		.filter((n) => n.id !== skip && eligible(n, kind))
+		.sort((a, b) => score(a, kind) - score(b, kind));
+	if (!ready.length) return null;
+	const weights = ready.map((n) => Math.exp((score(ready[0], kind) - score(n, kind)) / 10));
+	let pick = (seed / 4294967296) * weights.reduce((sum, x) => sum + x, 0);
+	return (ready.find((_, i) => (pick -= weights[i]) < 0) || ready[0]).id;
 }
 export function eligible(n, kind, current = false) {
 	return (
@@ -114,14 +130,21 @@ export function eligible(n, kind, current = false) {
 			(n.state === 'active' && n.mbps < n.capacity && n.sessions < n.maxSessions && n.load < 1))
 	);
 }
-export async function chooseRoute(env, mode, cloudReady) {
+export async function chooseRoute(env, mode, cloudReady, meetingId = '', skip, seats = 1) {
 	const config = providers(env);
 	const kind = mode.endsWith('sfu') ? 'sfu' : 'turn';
 	const reports = await Promise.all(config.nodes.filter((n) => n[kind]).map((n) => inspectNode(n)));
-	const candidates = reports.filter((n) => eligible(n, kind)).sort((a, b) => score(a) - score(b));
-	const best = candidates[0];
+	const seed = Number.parseInt(meetingId.slice(0, 8), 16) || 0;
+	const best = bestRoute(
+		reports.filter((n) => n.sessions + seats * (kind === 'sfu' ? 2 : 1) <= n.maxSessions),
+		kind,
+		seed,
+		skip
+	);
+	if (best) return best;
 	if (
 		config.mode === 'hybrid' &&
+		skip !== 'cloud' &&
 		cloudReady &&
 		env.CALL_ANALYTICS_TOKEN &&
 		env.CALL_ACCOUNT_ID &&
@@ -130,19 +153,14 @@ export async function chooseRoute(env, mode, cloudReady) {
 		try {
 			const report = await budgetSnapshot(env);
 			const gb = (report.account.turnBytes + report.account.sfuBytes) / 1e9;
-			const threshold = gb < 600 ? 45 : gb < 750 ? 70 : gb < 800 ? 90 : Infinity;
-			if (
-				!report.blocked &&
-				(!report.videoBlocked || mode.startsWith('voice-')) &&
-				gb < 900 &&
-				(!best || score(best) > threshold)
-			)
+
+			if (!report.blocked && (!report.videoBlocked || mode.startsWith('voice-')) && gb < 900)
 				return 'cloud';
 		} catch {
 			/* No unmetered fallback on a failed read. */
 		}
 	}
-	return best?.id || null;
+	return null;
 }
 
 // Pin once in the authoritative room. Never read a provider or route from a browser.
@@ -152,7 +170,7 @@ export async function selectRoute(env, room, ticket, cloudReady) {
 	const meta = room.mediaMeta(ticket);
 	if (!meta || meta.meetingId !== ticket.meetingId) return null;
 	if (meta.mediaRoute) return meta.mediaRoute;
-	const route = await chooseRoute(env, ticket.mode, cloudReady);
+	const route = await chooseRoute(env, ticket.mode, cloudReady, ticket.meetingId);
 	if (meta.meetingId !== ticket.meetingId || !room.activePermit(ticket)) return null;
 	if (!meta.mediaRoute && !route) room.noRoute?.(ticket);
 	if (!meta.mediaRoute && route) {

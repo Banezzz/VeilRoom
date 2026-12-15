@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { meetingAccess, handleCallRequest } from '../worker/calls.js';
-import { providers, inspectNode, eligible, releaseSeat } from '../worker/providers.js';
+import { providers, inspectNode, eligible, bestRoute, releaseSeat } from '../worker/providers.js';
 import { MeetingDirectory } from '../shared/meeting.js';
 
 export function managedBackend(clients, send) {
@@ -79,10 +79,19 @@ export function managedBackend(clients, send) {
 				report.state === 'off' ||
 				report.exhausted ||
 				(r.failures = (r.failures || 0) + 1) >= 2
-			)
-				meetings.retireRoute(channel, r.meta.meetingId);
+			) {
+				const { mediaRoute, mode, meetingId } = r.meta;
+				const next = bestRoute(list, mode.endsWith('sfu') ? 'sfu' : 'turn', 0, mediaRoute);
+				meetings.migrate(
+					channel,
+					meetingId,
+					mediaRoute,
+					next,
+					report?.state === 'off' ? 'off' : report?.exhausted ? 'limit' : 'unreachable'
+				);
+			}
 		}
-	}, 30000);
+	}, 8000);
 	poll.unref();
 	async function handle(req, res) {
 		try {

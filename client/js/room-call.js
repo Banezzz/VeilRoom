@@ -334,10 +334,70 @@ export function createRoomCall(room, render, available) {
 		p.quality = report;
 		render();
 	}
+	// A server-authorized change replaces only the WebRTC transports. Keep local
+	// tracks, mute state, active screen and chat. Never re-open a capture device.
+	async function reroute(s, meetingId) {
+		s.meetingId = meetingId;
+		s.reconnecting = true;
+		s.nonce = crypto.randomUUID();
+		s.retries = 0;
+		clearTimeout(s.retryTimer);
+		const valid = () => session === s && s.meetingId === meetingId;
+		s.sfu?.close();
+		s.sfu = null;
+		for (const [id, p] of s.peers) {
+			p.link?.close();
+			p.observation?.cancel();
+			s.meter.forget(id);
+			s.totals?.forget(id);
+		}
+		s.peers.clear();
+		s.selected = null;
+		s.pinned = null;
+		resetReceipts(s);
+		securityEvent(
+			text('媒体线路正在切换，重新协商加密密钥。', 'Changing route and rotating media keys.')
+		);
+		render();
+		try {
+			const ticket = await controller.command('join', { meetingId, mode: s.mode });
+			if (!valid()) return;
+			if (!ticket.token || ticket.state.meetingId !== meetingId || ticket.state.mode !== s.mode)
+				throw Error('stale');
+			s.token = ticket.token;
+			if (s.mode.endsWith('sfu')) await startSFU(s);
+			else {
+				const cfg = await meshConfig('relay', s.token, s.abort.signal);
+				if (!valid()) return;
+				s.config = cfg;
+			}
+			if (!valid()) return;
+			s.reconnecting = false;
+			broadcast(s);
+			for (const [id, info] of invites) attach(s, id, info);
+			s.collab?.sync();
+			render();
+		} catch {
+			if (valid()) fail(s, networkError());
+		}
+	}
 	function changed(previous, event) {
 		const next = controller.state,
 			s = session;
 		if (previous?.meetingId !== next?.meetingId) invites.clear();
+		if (
+			event === 'reroute' &&
+			s?.phase === 'active' &&
+			s.seated &&
+			next?.participants.includes(self()) &&
+			next.mode === s.mode &&
+			!s.mode.endsWith('direct') &&
+			next.meetingId &&
+			s.meetingId !== next.meetingId
+		) {
+			void reroute(s, next.meetingId);
+			return;
+		}
 		if (s?.seated && (s.meetingId !== next?.meetingId || !next.participants.includes(self()))) {
 			leave(
 				event === 'kick' || event === 'expired' || event === 'budget' || event === 'route-ended'
@@ -464,7 +524,13 @@ export function createRoomCall(room, render, available) {
 			securityEvent(
 				text('成员加入，正在轮换媒体密钥。', 'A participant joined. Rotating media keys.')
 			);
-		else securityEvent(text('新成员加入通话，可在成员列表核对身份。','A participant joined. Check their safety number in People.'));
+		else
+			securityEvent(
+				text(
+					'新成员加入通话，可在成员列表核对身份。',
+					'A participant joined. Check their safety number in People.'
+				)
+			);
 		if (s.sfu) Promise.resolve(s.sfu.add(id)).catch(failed);
 		else {
 			p.link = meshPeer({
@@ -591,8 +657,12 @@ export function createRoomCall(room, render, available) {
 			render();
 		}
 		if (type === 'mesh' && !peer.failed) peer.link?.receive(data);
-		if (type === 'sfu' && s.sfu)
-			Promise.resolve(s.sfu.receive(id, data)).catch(() => fail(s, networkError()));
+		if (type === 'sfu' && s.sfu) {
+			const current = s.sfu;
+			Promise.resolve(current.receive(id, data)).catch(() => {
+				if (current === s.sfu && !s.reconnecting) fail(s, networkError());
+			});
+		}
 		if (type === 'reaction') reaction(peer, data);
 		if (type === 'caption' && !peer.muted) caption(s, peer.name, data);
 		if (type === 'collab') s.collab?.receive(id, data);
@@ -669,9 +739,21 @@ export function createRoomCall(room, render, available) {
 		broadcast(s);
 		return fanout(s, 'setVideo', null).catch(() => fail(s, networkError()));
 	}
+	function waitForRoute(s, generation) {
+		if (session !== s || s.meetingId !== generation) return;
+		s.reconnecting = true;
+		room.chat?.sendMeeting?.('budget', crypto.randomUUID());
+		clearTimeout(s.retryTimer);
+		s.retryTimer = setTimeout(() => {
+			if (s.meetingId === generation) fail(s, networkError());
+		}, 28000);
+		render();
+	}
 	async function startSFU(s) {
+		const generation = s.meetingId;
 		const { createSFU } = await import('./call-sfu.js');
-		const current = () => session === s;
+		const current = () => session === s && s.meetingId === generation;
+		if (!current()) return;
 		const sfu = await createSFU({
 			selfId: s.local.id,
 			voiceOnly: s.profile.voiceOnly,
@@ -679,7 +761,7 @@ export function createRoomCall(room, render, available) {
 			stream: s.stream,
 			screenStream: s.screenStream,
 			signal: s.abort.signal,
-			send: (id, data) => s.peers.has(id) && signal(s, id, 'sfu', data),
+			send: (id, data) => current() && s.peers.has(id) && signal(s, id, 'sfu', data),
 			onStream(id, stream) {
 				const p = s.peers.get(id);
 				if (p && current()) {
@@ -705,7 +787,7 @@ export function createRoomCall(room, render, available) {
 			onQuality: (id, report) => qualityReport(s, id, report),
 			onError: (e) => {
 				if (!current()) return;
-				if (s.phase === 'active' && e?.retryable && !s.retries) {
+				if (s.phase === 'active' && e?.retryable && (s.retries || 0) < 1) {
 					s.retries = 1;
 					s.reconnecting = true;
 					s.sfu = null;
@@ -729,10 +811,11 @@ export function createRoomCall(room, render, available) {
 							for (const [id, info] of invites) attach(s, id, info);
 							select(s);
 						} catch {
-							fail(s, networkError());
+							if (current()) waitForRoute(s, generation);
 						}
 					}, 1200);
-				} else fail(s, networkError());
+				} else if (s.phase === 'active' && e?.retryable) waitForRoute(s, generation);
+				else fail(s, networkError());
 			},
 		});
 		if (!current()) return sfu.close();
