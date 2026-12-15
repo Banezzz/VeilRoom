@@ -138,7 +138,22 @@ export async function verifyCalls(pages, timeout, screenshot) {
 	for (const page of pages) {
 		await page.eval(`(${syntheticDevices.toString()})()`);
 	}
-	for (const page of pages) await joinDirect(page, 'standard', page === alice, timeout);
+	// A call starting must not silently enable a waiting guest's microphone.
+	for (const page of [bob, carol]) {
+		await wait(page, "!document.getElementById('call-toggle').disabled");
+		if (await page.eval("document.getElementById('call-body').hidden")) await click(page, 'toggle');
+		await wait(page, "!document.getElementById('call-ready').hidden");
+	}
+	if (!(await bob.eval("document.getElementById('call-start-muted').checked")))
+		await click(bob, 'start-muted');
+	await click(carol, 'listen');
+	await joinDirect(alice, 'standard', true, timeout);
+	for (const page of [bob, carol])
+		await wait(page, "/join/i.test(document.getElementById('call-join').textContent) && document.getElementById('call-mode').value === 'direct' && document.getElementById('call-kind').value === 'standard'");
+	assert(await bob.eval("document.getElementById('call-start-muted').checked"));
+	assert(await carol.eval("document.getElementById('call-listen').checked"));
+	await click(carol, 'listen');
+	for (const page of [bob, carol]) await joinDirect(page, 'standard', false, timeout);
 	const audio = [];
 	for (const page of pages) {
 		await wait(page, `document.querySelectorAll('${remote}[data-connected=true]').length === 2`);

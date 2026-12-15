@@ -102,11 +102,15 @@ export function createCallView(actions) {
 		if (message) noticeTimer = setTimeout(() => notify(), 5000);
 	}
 
-	function clearInputs() {
+	// Release capture separately from the user's privacy choices. Only switching
+	// rooms may reset a choice to join muted or without a microphone.
+	function clearInputs(resetPrivacy = false) {
 		devices.clear();
 		code.value = '';
-		consent.checked = get('video').checked = get('listen').checked = get('preblur').checked = false;
-		get('start-muted').checked = !!current?.meeting?.policy.muted || !!current?.invitation?.muted;
+		consent.checked = get('video').checked = get('preblur').checked = false;
+		if (resetPrivacy) get('listen').checked = get('start-muted').checked = false;
+		if (current?.meeting?.policy.muted || current?.invitation?.muted)
+			get('start-muted').checked = true;
 	}
 
 	function showDialog(id) {
@@ -189,7 +193,7 @@ export function createCallView(actions) {
 		}
 		reportVisibility();
 	});
-	window.addEventListener('pagehide', clearInputs);
+	window.addEventListener('pagehide', () => clearInputs());
 
 	function updateUnread() {
 		get('unread').hidden = !unread;
@@ -431,7 +435,11 @@ export function createCallView(actions) {
 		]);
 		if (setupKey !== key) {
 			setupKey = key;
-			clearInputs();
+			// A new meeting ID invalidates consent, not the local preview or mic check.
+			consent.checked = false;
+			code.value = '';
+			if (policy?.muted || current.invitation?.muted) get('start-muted').checked = true;
+			if (current.voiceOnly) get('video').checked = get('preblur').checked = false;
 			for (const item of mode.options) {
 				item.hidden =
 					!['auto', 'direct'].includes(item.value) &&
@@ -691,7 +699,7 @@ export function createCallView(actions) {
 			closeDialogs();
 			clearInterval(timer);
 			notify();
-			clearInputs();
+			clearInputs(changed);
 			if (changed || idle) devices.reset();
 			previousPresenter = previousPin = null;
 			layout = layoutBeforeShare = 'auto';
