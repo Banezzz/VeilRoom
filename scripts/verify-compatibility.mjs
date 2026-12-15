@@ -62,6 +62,16 @@ const local = loopback
 			experimental: { disableExperimentalWarning: true, disableDevRegistry: true },
 		});
 const origin = loopback ? 'http://localhost' : 'http://127.0.0.1:' + local.port;
+async function checkCollapsedCallBar(page) {
+	await page.waitForSelector('#call-panel[data-phase="idle"] #call-toggle[aria-expanded="false"]');
+	const gap = await page.evaluate(() => {
+		const chat = document.querySelector('#chat-area').getBoundingClientRect();
+		const bar = document.querySelector('#call-panel .call-bar').getBoundingClientRect();
+		return chat.top - bar.bottom;
+	});
+	assert(Math.abs(gap) <= 1.5, 'Unexpected gap below the collapsed call bar: ' + gap + 'px');
+}
+
 async function checkPhone(page) {
 	await page.click('#call-flip');
 	await page.click('#call-flip');
@@ -255,6 +265,14 @@ try {
 				}
 				await p.click('#login-form .login-btn');
 				await p.waitForSelector('#call-toggle');
+				if (!i) {
+					phase = 'collapsed call bar';
+					await checkCollapsedCallBar(p);
+					await p.click('#call-toggle');
+					await p.waitForSelector('#call-body');
+					await p.click('#call-toggle');
+					await checkCollapsedCallBar(p);
+				}
 				await p.click('#call-toggle');
 				if (!support) {
 					await p.waitForFunction(() => document.querySelector('#call-join').disabled);
@@ -393,6 +411,7 @@ try {
 						window.checkMedia.captured.every((track) => track.readyState === 'ended') &&
 						window.checkMedia.peers.every((pc) => pc.connectionState === 'closed')
 				);
+			await checkCollapsedCallBar(pages[0]);
 			const versions = [...browsers].map(([engine, browser]) => engine + ' ' + browser.version());
 			console.log(
 				'PASS',
