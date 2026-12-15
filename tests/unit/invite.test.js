@@ -3,6 +3,7 @@ import {
 	sealInvite,
 	openInvite,
 	receiveInvitation,
+	refreshInvitation,
 	showInvitations,
 } from '../../client/js/invitations.js';
 import { sha256Hex } from '../../shared/relay-crypto.js';
@@ -115,6 +116,72 @@ it('ignores a late redemption failure after the invitation was dismissed', async
 		pending.reject(new Error('Expired'));
 		await expect(result).resolves.toBeUndefined();
 		expect(dialog.isConnected).toBe(false);
+	} finally {
+		document.querySelectorAll('.invite-sheet').forEach((el) => el.remove());
+		vi.unstubAllGlobals();
+	}
+});
+
+it.each(['used', 'expired'])(
+	'removes a stale %s link and QR while the host dialog stays open',
+	async (reason) => {
+		vi.useFakeTimers();
+		const grant = { i: 'b'.repeat(32), k: 'a'.repeat(64), e: Date.now() + 60_000 };
+		const meeting = { policy: {}, inviteUntil: grant.e };
+		const room = {
+			roomName: 'Lab',
+			password: '',
+			call: {
+				state: () => ({ isOwner: true, meeting }),
+				invite: async () => ({ grant }),
+			},
+		};
+		showInvitations(room);
+		const dialog = document.querySelector('.invite-sheet[open]');
+		try {
+			await dialog.querySelector('form').onsubmit({ preventDefault() {} });
+			expect(dialog.querySelector('#invite-url').value).toContain('#invite=');
+			if (reason === 'used') {
+				meeting.inviteUntil = 0;
+				refreshInvitation(room);
+			} else vi.advanceTimersByTime(60000);
+			expect(dialog.querySelector('#invite-url').value).toBe('');
+			expect(dialog.querySelector('canvas').width).toBe(0);
+			expect(dialog.querySelector('.invite-result').hidden).toBe(true);
+			expect(dialog.querySelector('#revoke-invite').hidden).toBe(true);
+			expect(dialog.querySelector('#create-invite').disabled).toBe(false);
+		} finally {
+			dialog.close();
+			dialog.remove();
+			vi.useRealTimers();
+		}
+	}
+);
+
+it('retries a failed join without spending a one-use grant again', async () => {
+	const grant = { i: 'a'.repeat(32), k: 'b'.repeat(64) };
+	const fragment = await sealInvite({ room: 'Lab', kind: 'voice', password: 'test' }, grant);
+	const redeem = vi.fn(async () => grant.k);
+	const cancel = vi.fn();
+	const joinRoom = vi.fn(() => cancel);
+	vi.stubGlobal('NodeCrypt', { redeem });
+	vi.stubGlobal('joinRoom', joinRoom);
+	try {
+		receiveInvitation(fragment, 'Guest');
+		const dialog = document.querySelector('.invite-sheet[open]');
+		const form = dialog.querySelector('form');
+		const submit = () => form.onsubmit({ preventDefault() {} });
+		await submit();
+		expect(dialog.open).toBe(true);
+		joinRoom.mock.calls[0][4](false);
+		expect(form.querySelector('button').disabled).toBe(false);
+		expect(dialog.open).toBe(true);
+		await submit();
+		expect(cancel).toHaveBeenCalledTimes(1);
+		expect(redeem).toHaveBeenCalledTimes(1);
+		expect(joinRoom).toHaveBeenCalledTimes(2);
+		joinRoom.mock.calls[1][4](true);
+		expect(dialog.open).toBe(false);
 	} finally {
 		document.querySelectorAll('.invite-sheet').forEach((el) => el.remove());
 		vi.unstubAllGlobals();

@@ -41,6 +41,7 @@ import {
 
 import { createRoomCall } from './room-call.js';
 import { createCallView } from './call-view.js';
+import { refreshInvitation } from './invitations.js';
 
 // Maximum messages to keep per room to prevent memory growth
 // 每个房间最大消息数量，防止内存增长
@@ -274,7 +275,9 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 	const sidebarUsername = $id('sidebar-username');
 	if (sidebarUsername) sidebarUsername.textContent = userName;
 	setSidebarAvatar(userName);
-	let closed = false;
+	// A closed socket can still reconnect. Settle the entry only once the
+	// relay handshake succeeds or the user discards this specific attempt.
+	let pending = true;
 	const getRoomIndex = () => roomsData.indexOf(newRd);
 	let chatInst = null;
 	const callbacks = {
@@ -295,10 +298,7 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 					appendRoomSystemMsg(newRd, msg);
 				}
 			}
-			if (onResult && !closed) {
-				closed = true;
-				onResult(false);
-			}
+			if (pending) onResult?.(false);
 		},
 		onReconnectFailed: () => {
 			const changed = setRoomConnectionState(newRd, 'disconnected');
@@ -308,10 +308,7 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 					t('system.reconnect_failed', 'Unable to reconnect to room. Please refresh or rejoin.')
 				);
 			}
-			if (onResult && !closed) {
-				closed = true;
-				onResult(false);
-			}
+			if (pending) onResult?.(false);
 		},
 		onServerSecured: () => {
 			discoverCallServices();
@@ -323,9 +320,10 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 				const chatContainer = $id('chat-container');
 				if (chatContainer) chatContainer.style.display = '';
 			}
-			if (onResult && !closed) {
-				closed = true;
-				onResult(true);
+			if (pending) {
+				pending = false;
+				onResult?.(true);
+				onResult = null;
 			}
 			appendRoomSystemMsg(newRd, t('system.secured', 'connection secured'));
 		},
@@ -338,6 +336,7 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 		onMeeting: (message) => {
 			rememberExpiry(newRd, message.state?.policy);
 			newRd.call.update(message);
+			refreshInvitation(newRd);
 		},
 		onClientDecryptFailed: () => {
 			appendRoomSystemMsg(
@@ -352,7 +351,13 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 	chatInst = new window.NodeCrypt({ ...window.config, meetingPolicy }, callbacks);
 	chatInst.setCredentials(userName, roomName, password);
 	newRd.chat = chatInst;
-	chatInst.connect();
+	if (chatInst.connect() === false) callbacks.onServerClosed({ reconnecting: false });
+	return () => {
+		if (!pending || roomsData[activeRoomIndex] !== newRd) return;
+		pending = false;
+		onResult = null;
+		exitRoom();
+	};
 }
 
 // Handle the client list update
