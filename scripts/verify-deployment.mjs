@@ -4,7 +4,10 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { checkProof } from '../client/js/release-proof.js';
 
-const site = new URL(process.argv[2] || 'https://privacy.curvlabs.xyz/');
+const local = process.argv[2] === '--local';
+const site = new URL(
+	local ? 'http://localhost/' : process.argv[2] || 'https://privacy.curvlabs.xyz/'
+);
 if (
 	site.href !== site.origin + '/' ||
 	(site.protocol !== 'https:' &&
@@ -15,10 +18,20 @@ const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const bytes = readFileSync('dist/build-proof.json');
 const proof = JSON.parse(bytes);
 const commit = git('rev-parse', 'HEAD');
-if (git('status', '--porcelain') || !checkProof(proof, { repository: proof.repository, commit }))
+const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
+if (
+	git('status', '--porcelain') ||
+	!checkProof(proof, { repository: proof.repository, commit, version })
+)
 	throw new Error('Check out a clean trusted commit and rebuild with npm run build.');
 const sha = (data) => createHash('sha256').update(data).digest('hex');
 async function compare(path, expectedSize, expectedHash) {
+	if (local) {
+		const file = readFileSync('dist/' + path);
+		if (file.length !== expectedSize || sha(file) !== expectedHash)
+			throw new Error('Mismatch: ' + path);
+		return;
+	}
 	const url = new URL(path === 'index.html' ? '/' : path, site);
 	const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(30000) });
 	if (!response.ok) throw new Error(path + ' HTTP ' + response.status);
@@ -32,7 +45,7 @@ async function compare(path, expectedSize, expectedHash) {
 	if (size !== expectedSize || hash.digest('hex') !== expectedHash)
 		throw new Error('Mismatch: ' + path);
 }
-console.log(proof.repository, commit, site.origin);
+console.log(proof.repository, version, commit, local ? 'local build' : site.origin);
 console.log('Local manifest SHA-256', sha(bytes));
 await compare('build-proof.json', bytes.length, sha(bytes));
 for (const file of proof.files) await compare(file.path, file.bytes, file.sha256);
