@@ -1,103 +1,10 @@
 import QR from 'qrcode';
-import { sha256Hex } from '../../shared/relay-crypto.js';
+import { inviteKind, openInvite, sealInvite } from './invite-codec.js';
+export { openInvite, sealInvite };
 import { getCurrentLanguage } from './util.i18n.js';
 import '../css/private-dialog.css';
 
 const t = (zh, en) => (getCurrentLanguage() === 'zh' ? zh : en);
-const encoder = new TextEncoder();
-const encode = (bytes) =>
-	btoa(String.fromCharCode(...bytes))
-		.replaceAll('+', '-')
-		.replaceAll('/', '_')
-		.replace(/=+$/, '');
-const decode = (str) =>
-	Uint8Array.from(atob(str.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));
-async function keyFor(secret, share) {
-	const material = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveKey']);
-	return crypto.subtle.deriveKey(
-		{
-			name: 'HKDF',
-			hash: 'SHA-256',
-			salt: encoder.encode(share),
-			info: encoder.encode('NodeCrypt/invite/v2'),
-		},
-		material,
-		{ name: 'AES-GCM', length: 256 },
-		false,
-		['encrypt', 'decrypt']
-	);
-}
-
-export async function sealInvite({ room, password, kind, muted, needsPassword }, grant) {
-	const channel = sha256Hex(room);
-	const secret = crypto.getRandomValues(new Uint8Array(32));
-	const iv = crypto.getRandomValues(new Uint8Array(12));
-	const prefix = [channel, grant?.i || 'room', kind].join('.');
-	const plaintext = encoder.encode(
-		JSON.stringify([room, password, !!muted, needsPassword ?? null])
-	);
-	try {
-		const cipher = await crypto.subtle.encrypt(
-			{ name: 'AES-GCM', iv, additionalData: encoder.encode(prefix) },
-			await keyFor(secret, grant?.k || ''),
-			plaintext
-		);
-		return [prefix, encode(secret), encode(iv), encode(new Uint8Array(cipher))].join('.');
-	} finally {
-		secret.fill(0);
-		plaintext.fill(0);
-	}
-}
-export async function openInvite(fragment, redeem) {
-	const [channel, code, kind, raw, iv, cipher, ...extra] = fragment.split('.');
-	if (
-		extra.length ||
-		!/^[a-f0-9]{64}$/.test(channel) ||
-		!['chat', 'voice', 'video'].includes(kind) ||
-		!(code === 'room' || /^[a-f0-9]{32}$/.test(code)) ||
-		raw?.length !== 43 ||
-		iv?.length !== 16 ||
-		!cipher ||
-		cipher.length > 2600
-	)
-		throw new Error('Invalid invitation');
-	const share = code === 'room' ? '' : await redeem(channel, code);
-	const secret = decode(raw);
-	const plaintext = new Uint8Array(
-		await crypto.subtle.decrypt(
-			{
-				name: 'AES-GCM',
-				iv: decode(iv),
-				additionalData: encoder.encode([channel, code, kind].join('.')),
-			},
-			await keyFor(secret, share),
-			decode(cipher)
-		)
-	);
-	try {
-		const [room, password, muted, needsPassword] = JSON.parse(new TextDecoder().decode(plaintext));
-		if (
-			typeof room !== 'string' ||
-			!room.trim() ||
-			room.length > 32 ||
-			typeof password !== 'string' ||
-			password.length > 64 ||
-			sha256Hex(room) !== channel
-		)
-			throw new Error('Invalid invitation');
-		return {
-			room,
-			password,
-			kind,
-			muted: muted === true,
-			...(typeof needsPassword === 'boolean' ? { needsPassword } : {}),
-		};
-	} finally {
-		secret.fill(0);
-		plaintext.fill(0);
-	}
-}
-
 function modal(html) {
 	const el = document.createElement('dialog');
 	el.className = 'private-dialog invite-sheet';
@@ -290,7 +197,7 @@ export function showInvitations(rd) {
 // Do not spend one-use invitations on link previews, crawlers or page reloads.
 export function receiveInvitation(fragment, nickname = '') {
 	history.replaceState({}, '', location.pathname);
-	const kind = fragment.split('.')[2];
+	const kind = inviteKind(fragment);
 	const title =
 		kind === 'voice'
 			? t('加入语音会议', 'Join voice meeting')
