@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 const unknown = { repository: '', commit: '' };
@@ -71,19 +71,38 @@ function addIntegrity(dir) {
 		const digest = sha256(readFileSync(join(dir, file)), 'base64');
 		return tag.slice(0, -1) + ' integrity="sha256-' + digest + '">';
 	});
-	writeFileSync(index, secured);
+	const helper = 'startup-v1.js';
+	const hash = sha256(readFileSync(join(dir, helper)), 'base64');
+	const recovery = `<script crossorigin src="./${helper}" integrity="sha256-${hash}"></script>`;
+	if (!secured.includes('<script type="module"')) throw Error('Missing room entry');
+	writeFileSync(index, secured.replace('<script type="module"', recovery + '\n  <script type="module"'));
 }
 
-export function buildProof(mode) {
+export function buildProof(mode, group) {
 	const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 	const identity = { ...buildIdentity(mode), version };
 	return {
 		name: 'veilroom-build-proof',
 		apply: 'build',
-		config: () => ({ define: { __VEILROOM_BUILD__: JSON.stringify(identity) } }),
+		config: () => ({
+			define: {
+				__VEILROOM_BUILD__: JSON.stringify(identity),
+				__VEILROOM_EFFECTS__: JSON.stringify('/bundles/' + group + '/effects/'),
+			},
+		}),
 		writeBundle: {
 			order: 'post',
-			handler({ dir }) {
+			handler({ dir }, bundle) {
+				// Imports fetched after the entry can hit another release. Keep the
+				// complete room and frame cipher inside the authenticated bundle.
+				for (const item of Object.values(bundle)) {
+					if (item.type !== 'chunk') continue;
+					if (item.imports.length || item.dynamicImports.length)
+						throw Error('Bundle imports must be static and self-contained: ' + item.fileName);
+				}
+				const folder = join(dir, 'bundles', group);
+				mkdirSync(folder, { recursive: true });
+				renameSync(join(dir, 'effects'), join(folder, 'effects'));
 				addIntegrity(dir);
 				if (mode !== 'production') return;
 				// Include public/ assets copied outside the JS bundler. Use portable slash
@@ -99,6 +118,10 @@ export function buildProof(mode) {
 				});
 				const proof = JSON.stringify({ schema: 1, ...identity, files });
 				writeFileSync(join(dir, 'build-proof.json'), proof);
+				// Cloudflare consumes _headers at upload. This public header is a
+				// consistency hint only. GitHub's digest remains the trust anchor.
+				if (identity.commit)
+					writeFileSync(join(dir, '_headers'), '/*\n  X-VeilRoom-Build: ' + identity.commit + '\n');
 			},
 		},
 	};

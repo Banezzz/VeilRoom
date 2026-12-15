@@ -1,4 +1,4 @@
-# VeilRoom 3.0.4
+# VeilRoom 3.0.5
 
 [简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author Banezzz](https://github.com/Banezzz)
 
@@ -29,7 +29,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 - **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
 - **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` supports `fflate` workers and same-origin media encryption workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
-## Security Architecture (v3.0.4)
+## Security Architecture (v3.0.5)
 
 VeilRoom separates end-to-end content protection from the encrypted client-to-relay channel. Both use `@noble/*` for hybrid key agreement.
 
@@ -158,7 +158,10 @@ VeilRoom does not record calls or persist media, media keys, captions, board str
 Use HTTPS (or localhost) and a current Chrome, Edge, Firefox or Safari with [WebRTC encoded transforms](https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransform) and the relevant codecs (Opus for audio, VP8 for video). Incompatible browsers retain chat. Calls never downgrade encryption. Screen sharing requires `getDisplayMedia`.
 
 ### Interruptions and recovery
-- If a script or stylesheet fails to load, use Reload. The invitation fragment stays in the URL during retry. Rooms load SFU support with the entry script so the first call can start after a release changes asset names.
+- During a deployment, the browser retries entry scripts or stylesheets up to three times with integrity checks intact. Use Reload if needed. The invitation fragment is preserved. Active calls are never automatically reloaded.
+- Firefox listen-only mode requests no microphone permission. Direct access can be limited on some networks without capture permission. After an explicit microphone or camera grant, the app renegotiates the direct route and rebuilds expired connections with fresh keys. To stay listen-only, ask the host about TURN or SFU when available.
+- While waiting for first-time mic, camera or screen permissions, click the same control again to cancel. You may still need to dismiss the system picker.
+- Changing invitation options clears the pending result. Generate a new link and revoke any previously shared revocable links separately. Zooming a message outside the mobile visual viewport does not mark it read or start its read-to-expire timer.
 - You can mute or stop live video and sharing while awaiting device permissions or reconnecting. A late grant cannot restart a stopped source. Switching sources while paused keeps screen video and audio paused until you resume.
 - If direct audio is missing, check the other participant’s mute state. If retrying fails, the host can start another meeting with TURN or SFU when available. Connection policy never changes automatically in response to this warning.
 - Incomplete attachments release received volumes when the sender leaves, the receiving connection closes, or no new volume arrives for 120 seconds. Resend the file. System notices follow the 500-message history limit and keep the scroll position while you read older messages.
@@ -321,7 +324,9 @@ npm run build
 node scripts/verify-deployment.mjs https://privacy.curvlabs.xyz
 ```
 
-The check covers the room page, scripts, styles, media processing components, models and other listed static files. Entry scripts, preloads and stylesheets also use browser subresource integrity (SRI). This relies on trusted source, build infrastructure and GitHub records. It cannot attest everything already running in memory, third-party scripts, targeted responses, the operator dashboard, server behavior or logging. Compare safety numbers through an independent channel.
+The check covers the room page, scripts, styles, media processing components, models and other listed static files. Entry scripts and stylesheets also use browser subresource integrity (SRI). This relies on trusted source, build infrastructure and GitHub records. It cannot attest everything already running in memory, third-party scripts, targeted responses, the operator dashboard, server behavior or logging. Compare safety numbers through an independent channel.
+
+The room script includes QR, SFU and the encoded-frame worker. Denoising and blur assets use content-based paths under `/bundles/<hash>/effects/`. Keep the generated `_headers` file on deployment. The build header only helps detect version changes and bound retries. GitHub digests and file verification remain mandatory for a match. Retry after a deployment change and pause sensitive sharing if discrepancies persist.
 
 **Self-hosting.** The [main workflow](.github/workflows/main.yml) calls [CI](.github/workflows/ci.yml). After success, an isolated job with `statuses: write` publishes the `VeilRoom / browser SHA-256` status. Enable Actions and those permissions on the public repository. Set the Workers Builds variable `VEILROOM_REPOSITORY` to your own `owner/repo` for production and previews, matching GitHub exactly. The build reads `WORKERS_CI_COMMIT_SHA`. Avoid edge injection and asset rewriting. Preview branches, unidentified builds and standalone Docker images may have no verifiable main record.
 
@@ -358,6 +363,8 @@ Use `npm run verify:e2e -- --voice --calls` to combine audio and video checks in
 Run `node scripts/verify-microphone.mjs` after building with `PLAYWRIGHT_MODULE` pointing to a Playwright installation with WebKit and Chromium. Set `CHROME_BIN` to use an installed Chrome. Synthetic input covers permission delays, interruption, silent input, retry and capture disposal. Check the physical microphone separately in iPhone Safari.
 
 With the corresponding browsers installed, run `node scripts/verify-microphone.mjs firefox webkit chromium` for all three engines. Run `node scripts/verify-compatibility.mjs Firefox` to verify rising audio energy, decoded video frames and playback clocks at both ends. Headless Linux needs a working audio clock such as a virtual PulseAudio sink. Run `node tests/unit/local-effects-browser.js webkit` or substitute `firefox` to check denoising, mute and cleanup.
+
+Run `node scripts/verify-compatibility.mjs --mixed` with `--upgrade` and `--camera-first` for both Firefox calling directions and listener upgrades. Use `--late-upgrade` only on networks where direct ICE times out before device permission. Firefox uses built-in fake devices in a disposable profile.
 
 Also test Safari on an actual iPhone. Alternate speech and silence in preflight, then join a call, switch lenses, mute during permission prompts and return from the background. Have the other participant verify moving video and silence during mute. Check playback recovery and device release on leave. WebKit emulation does not exercise iOS hardware or system interruptions.
 

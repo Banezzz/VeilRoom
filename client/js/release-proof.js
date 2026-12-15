@@ -55,8 +55,25 @@ const request = {
 	redirect: 'error',
 	referrerPolicy: 'no-referrer',
 };
-async function read(url, limit, signal) {
-	const res = await fetch(url, { ...request, signal });
+// A header can only veto a response, never authenticate it. Each accepted
+// file still has to match the digest covered by the GitHub Actions record.
+export class ReleaseChanged extends Error {}
+export async function fetchBuildFile(url, commit, signal) {
+	for (const delay of [0, 300, 900, 1800]) {
+		signal?.throwIfAborted();
+		if (delay) {
+			await new Promise((resolve) => setTimeout(resolve, delay));
+			signal?.throwIfAborted();
+		}
+		const response = await fetch(url, { ...request, signal });
+		const marker = response.headers.get('X-VeilRoom-Build');
+		if (!commit || !marker || marker === commit) return response;
+		await response.body?.cancel();
+	}
+	throw new ReleaseChanged('Deployment changed during verification');
+}
+async function read(url, limit, signal, commit) {
+	const res = await fetchBuildFile(url, commit, signal);
 	if (!res.ok || !res.body) throw new Error('unavailable');
 	const reader = res.body.getReader(),
 		chunks = [];
@@ -109,13 +126,13 @@ export async function verifyRelease(
 	if (!record) return { state: 'unpublished' };
 	let proof;
 	try {
-		const raw = await read(origin + '/build-proof.json', 128 * 1024, signal);
+		const raw = await read(origin + '/build-proof.json', 128 * 1024, signal, commit);
 		const fingerprint = await digest(raw);
 		if (fingerprint !== record.expected)
 			return { ...record, state: 'mismatch', file: 'build-proof.json' };
 		proof = JSON.parse(decode(raw));
-	} catch {
-		return { ...record, state: 'unavailable' };
+	} catch (error) {
+		return { ...record, state: error instanceof ReleaseChanged ? 'changed' : 'unavailable' };
 	}
 	if (!checkProof(proof, build)) return { ...record, state: 'invalid' };
 	const total = proof.files.length;
@@ -127,7 +144,8 @@ export async function verifyRelease(
 			const bytes = await read(
 				origin + '/' + (path === 'index.html' ? '' : path),
 				file.bytes + 1024 * 1024,
-				signal
+				signal,
+				commit
 			);
 			if (
 				bytes.byteLength !== file.bytes ||
@@ -136,8 +154,12 @@ export async function verifyRelease(
 			) {
 				return { ...record, state: 'mismatch', file: path };
 			}
-		} catch {
-			return { ...record, state: 'unavailable', file: path };
+		} catch (error) {
+			return {
+				...record,
+				state: error instanceof ReleaseChanged ? 'changed' : 'unavailable',
+				file: path,
+			};
 		}
 		done++;
 	}

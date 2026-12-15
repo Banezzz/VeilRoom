@@ -89,6 +89,42 @@ describe('ephemeral room payloads', () => {
 		expect(document.querySelector('.message-expiry')).toBeNull();
 	});
 
+	it('waits for the visible part of a zoomed page before reading or expiring a message', () => {
+		const viewport = Object.assign(new EventTarget(), {
+			offsetLeft: 0, offsetTop: 0, width: 200, height: 300,
+		});
+		vi.stubGlobal('visualViewport', viewport);
+		try {
+			document.body.insertAdjacentHTML('beforeend', '<div class="chat-input-area"></div>');
+			const room = createRoom('read10');
+			receive(room, 'text', 'below the keyboard');
+			const area = document.getElementById('chat-area');
+			const bubble = area.lastElementChild;
+			area.getBoundingClientRect = () => ({ top: 0, bottom: 700, left: 0, right: 400 });
+			bubble.getBoundingClientRect = () => ({
+				top: 500, bottom: 540, left: 220, right: 320, height: 40,
+			});
+			vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+			vi.spyOn(document, 'elementFromPoint').mockReturnValue(bubble);
+			vi.advanceTimersByTime(12000);
+			expect(room.unreadCount).toBe(1);
+			expect(room.messages).toHaveLength(1);
+			viewport.offsetTop = 260;
+			viewport.dispatchEvent(new Event('scroll'));
+			vi.advanceTimersByTime(500);
+			expect(room.unreadCount).toBe(1);
+			viewport.width = 390;
+			viewport.dispatchEvent(new Event('resize'));
+			vi.advanceTimersByTime(500);
+			expect(room.unreadCount).toBe(0);
+			expect(room.messages).toHaveLength(1);
+			vi.advanceTimersByTime(10000);
+			expect(room.messages).toHaveLength(0);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it('shares unread state between the meeting badge and chat while preserving offscreen messages', () => {
 		document.body.insertAdjacentHTML('beforeend',
 			'<span id="call-unread" hidden></span><div class="chat-input-area"></div>');

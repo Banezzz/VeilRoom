@@ -70,6 +70,15 @@ export function createRoomCall(room, render, available) {
 		const s = session,
 			meeting = controller.state;
 		const profile = s?.profile || profileForRoom();
+		// A device switch keeps the live source's stop or mute action.
+		// A first activation instead offers cancellation until publication.
+		const pending = s?.busy?.pending && !s.busy.pending.signal.aborted ? s.busy.kind : null;
+		const pendingStart =
+			(pending === 'mic' && s.local.listenOnly) ||
+			(pending === 'camera' && !s.local.video) ||
+			(pending === 'screen' && !s.local.screen)
+				? pending
+				: null;
 		const participants =
 			s?.phase === 'active'
 				? [s.local, ...s.peers.values()].map((p) => {
@@ -152,6 +161,7 @@ export function createRoomCall(room, render, available) {
 			cameraFacing: s?.camera?.getSettings?.().facingMode || s?.cameraFacing,
 			screen: !!s?.local?.screen,
 			busy: !!s?.busy,
+			pendingStart,
 			focus: !!s?.focus,
 			startedAt: s?.startedAt,
 			screenPaused: !!s?.screenPaused,
@@ -212,7 +222,7 @@ export function createRoomCall(room, render, available) {
 		return room.chat.sendCallSignal(id, {
 			type,
 			mode: s.mode,
-			session: s.nonce,
+			session: s.peers.get(id)?.localSession || s.nonce,
 			meetingId: s.meetingId,
 			target: s.peers.get(id)?.session,
 			data,
@@ -717,13 +727,13 @@ export function createRoomCall(room, render, available) {
 		select(s);
 		render();
 	}
-	function attach(s, id, info) {
+	function attach(s, id, info, localSession = s.peers.get(id)?.localSession || s.nonce) {
 		if (
 			session !== s ||
 			s.phase !== 'active' ||
 			s.reconnecting ||
 			info.mode !== s.mode ||
-			info.session === s.nonce ||
+			info.session === localSession ||
 			!isMember(id)
 		)
 			return;
@@ -742,6 +752,7 @@ export function createRoomCall(room, render, available) {
 		if (s.peers.size >= s.profile.limit - 1) return;
 		p = {
 			...info,
+			localSession,
 			id,
 			name: room.userMap?.[id]?.username || '',
 			stream: null,
@@ -778,7 +789,7 @@ export function createRoomCall(room, render, available) {
 				config: s.config,
 				voiceOnly: s.profile.voiceOnly,
 				offerer: s.local.id < id,
-				localSession: s.nonce,
+				localSession,
 				remoteSession: info.session,
 				remoteId: id,
 				stream: s.stream,
@@ -886,7 +897,7 @@ export function createRoomCall(room, render, available) {
 			return;
 		}
 		const peer = s.peers.get(id);
-		if (!peer || msg.target !== s.nonce || peer.session !== msg.session) return;
+		if (!peer || msg.target !== peer.localSession || peer.session !== msg.session) return;
 		if (
 			type === 'displayReceipt' &&
 			s.local?.screen &&
@@ -985,6 +996,8 @@ export function createRoomCall(room, render, available) {
 		);
 	}
 	function cameraOff(s) {
+		cancelCapture(s, 'camera');
+		s.openingCamera = false;
 		const published = s.stream.getVideoTracks()[0];
 		if (published) {
 			s.stream.removeTrack(published);
@@ -1330,6 +1343,23 @@ export function createRoomCall(room, render, available) {
 	function cancelCapture(s, kind) {
 		if (s.busy && (!kind || s.busy.kind === kind)) s.busy.pending?.abort();
 	}
+	function refreshCaptureRoute(s) {
+		if (s.profile.connection !== 'direct') return;
+		// A listener may have exhausted the ICE timeout before granting
+		// capture. Closed connections cannot restart. Give only those
+		// pairs fresh signaling identities, transforms and sender keys.
+		let restored = 0;
+		for (const [id, peer] of s.peers) {
+			if (!peer.failed) continue;
+			const info = invites.get(id);
+			if (!info || info.session !== peer.session || !isMember(id)) continue;
+			restored++;
+			peer.observation?.cancel();
+			s.peers.delete(id);
+			attach(s, id, info, crypto.randomUUID());
+		}
+		if (s.peers.size > restored) networkChange();
+	}
 	async function replaceMic(deviceId, unmute = false, prefs = active()?.audioPrefs) {
 		const s = active();
 		if (!s || s.busy) return;
@@ -1379,6 +1409,8 @@ export function createRoomCall(room, render, available) {
 			audio.setMuted(s.local.muted);
 			s.stream.addTrack(audio.track);
 			await fanout(s, 'setAudio', audio.track);
+			if (session !== s || s.audio !== audio) return;
+			if (unmute && !s.camera) refreshCaptureRoute(s);
 			broadcast(s);
 		} catch {
 			if (committed) fail(s, networkError());
@@ -1394,11 +1426,9 @@ export function createRoomCall(room, render, available) {
 	async function changeCamera(source, deviceId, facing) {
 		const s = session;
 		if (s?.phase !== 'active' || s.profile.voiceOnly) return;
-		if (!source) {
-			cancelCapture(s, 'camera');
-			return cameraOff(s);
-		}
+		if (!source) return cameraOff(s);
 		if (s.reconnecting || s.busy) return;
+		const firstCapture = source === 'on' && s.local.listenOnly && !s.camera;
 		const signal = beginCapture(s, 'camera');
 		if (!s.local.video) {
 			s.openingCamera = true;
@@ -1456,6 +1486,7 @@ export function createRoomCall(room, render, available) {
 			s.local.video = true;
 			s.lostCamera = 0;
 			s.openingCamera = false;
+			if (firstCapture) refreshCaptureRoute(s);
 			broadcast(s);
 		} catch {
 			if (raw !== s.camera) raw?.stop();
@@ -1514,6 +1545,11 @@ export function createRoomCall(room, render, available) {
 			m = controller.state;
 		if (s?.phase !== 'active' || s.profile.voiceOnly) return;
 		if (s.local.screen && !replace) return stopShare(s, true);
+		if (!replace && s.busy?.kind === 'screen') {
+			cancelCapture(s, 'screen');
+			render();
+			return;
+		}
 		if (s.reconnecting || s.busy) return;
 		if (!owner() && !m.policy.allowShare) return;
 		if (!presentingNow(self()) && (m.presenters?.length || 0) >= (m.policy.multiShare ? 2 : 1)) {
@@ -1619,6 +1655,11 @@ export function createRoomCall(room, render, available) {
 		const s = session;
 		if (s?.phase !== 'active' || (s.reconnecting && s.local.muted)) return;
 		s.muteRequested = false;
+		if (s.local.listenOnly && s.busy?.kind === 'mic') {
+			cancelCapture(s, 'mic');
+			render();
+			return;
+		}
 		if (s.local.listenOnly) return replaceMic(s.micId, true);
 		s.local.muted = !s.local.muted;
 		s.audio?.setMuted(s.local.muted);
@@ -1691,7 +1732,11 @@ export function createRoomCall(room, render, available) {
 			render();
 		},
 		camera: () =>
-			changeCamera(session?.camera ? null : 'on', session?.cameraId, session?.cameraFacing),
+			changeCamera(
+				session?.camera || session?.busy?.kind === 'camera' ? null : 'on',
+				session?.cameraId,
+				session?.cameraFacing
+			),
 		blur() {
 			const s = active();
 			if (!s || s.busy || s.profile.voiceOnly || s.background) return;

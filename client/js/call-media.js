@@ -1,3 +1,5 @@
+import FrameWorker from './call-frame-worker.js?worker&inline';
+
 export const KEY = /^[A-Za-z0-9+/]{43}=$/;
 
 // Audio-only profiles have distinct wire modes. Legacy clients cannot mistake
@@ -58,5 +60,5 @@ export function newSecret() {
 }
 
 export function mediaWorker() {
-	return new Worker(new URL('./call-frame-worker.js', import.meta.url), { type: 'module' });
+	return new FrameWorker();
 }

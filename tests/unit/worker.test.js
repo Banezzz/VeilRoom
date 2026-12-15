@@ -417,8 +417,17 @@ describe('ChatRoom & Worker WebSocket security, sharding, and PQ v3 signaling', 
 		expect(csp).not.toContain("script-src 'self' blob:");
 		expect(csp).toContain("worker-src 'self' blob:");
 		expect(csp).not.toContain('wasm-unsafe-eval');
+		const retired = await worker.fetch(
+			makeWorkerRequest('https://privacy.curvlabs.xyz/assets/index-retired.js'), env, {}
+		);
+		expect(retired.status).toBe(404);
+		expect(await retired.text()).toBe('');
+		expect(retired.headers.get('cache-control')).toBe('no-store');
+		env.ASSETS.fetch = async () => new Response('/* worker */', {
+			headers: { 'Content-Type': 'text/javascript' }
+		});
 		const noise = await worker.fetch(
-			makeWorkerRequest('https://privacy.curvlabs.xyz/effects/noise-engine.js'), env, {}
+			makeWorkerRequest('https://privacy.curvlabs.xyz/bundles/' + 'b'.repeat(32) + '/effects/noise-engine.js'), env, {}
 		);
 		expect(noise.headers.get('content-security-policy')).toBe(
 			"default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'none'"

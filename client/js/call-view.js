@@ -341,6 +341,9 @@ export function createCallView(actions) {
 							? tr('directOnly')
 							: tr(current.mode + 'Info')
 		);
+		if (ready && available && direct && get('listen').checked && !mt?.directOnly) {
+			setText(get('info'), get('info').textContent + ' ' + tr('listenerRoute'));
+		}
 		get('code').hidden = !ready || !needCode;
 		code.disabled = get('code').hidden;
 		if (code.disabled) code.value = '';
@@ -543,7 +546,9 @@ export function createCallView(actions) {
 		get('share-mask').checked = !!current.mask;
 		showDialog('sharing');
 	}
-	onclick('share', () => (current.screen ? actions.share() : sharingOptions()));
+	onclick('share', () =>
+		current.screen || current.pendingStart === 'screen' ? actions.share() : sharingOptions()
+	);
 	onclick('stop-share', () => actions.share());
 	onclick('share-options', sharingOptions);
 	onclick('replace', sharingOptions);
@@ -620,6 +625,9 @@ export function createCallView(actions) {
 		const mt = current.meeting;
 		const busy = current.busy || current.reconnecting;
 		const audioOnly = current.voiceOnly;
+		const cancelMic = current.pendingStart === 'mic';
+		const cancelCamera = current.pendingStart === 'camera';
+		const cancelScreen = current.pendingStart === 'screen';
 		const blocked =
 			!current.screen &&
 			((!current.isOwner && !mt?.policy.allowShare) ||
@@ -628,22 +636,33 @@ export function createCallView(actions) {
 		control(
 			'mute',
 			current.muted,
-			current.listenOnly ? 'enableMic' : current.muted ? 'unmute' : 'mute',
+			cancelMic
+				? 'cancelMic'
+				: current.listenOnly
+					? 'enableMic'
+					: current.muted
+						? 'unmute'
+						: 'mute',
 			// Only listen-only participants need a new capture to enable the mic.
-			(busy && current.listenOnly) || (current.reconnecting && current.muted)
+			(busy && current.listenOnly && !cancelMic) || (current.reconnecting && current.muted)
 		);
 		control(
 			'camera',
 			current.video,
-			current.video ? 'cameraOff' : 'camera',
-			busy && !current.video
+			cancelCamera ? 'cancelCamera' : current.video ? 'cameraOff' : 'camera',
+			busy && !current.video && !cancelCamera
 		);
 		control('save-data', current.qualityMode === 'low', 'saveData', busy);
 		setText(
 			get('mute').querySelector('span'),
-			tr(current.listenOnly ? 'listener' : current.muted ? 'micOff' : 'micOn')
+			tr(
+				cancelMic ? 'cancel' : current.listenOnly ? 'listener' : current.muted ? 'micOff' : 'micOn'
+			)
 		);
-		setText(get('camera').querySelector('span'), tr(current.video ? 'camOn' : 'camOff'));
+		setText(
+			get('camera').querySelector('span'),
+			tr(cancelCamera ? 'cancel' : current.video ? 'camOn' : 'camOff')
+		);
 		setText(
 			get('captions').querySelector('span'),
 			tr(current.captions ? 'stopCaptions' : 'captions')
@@ -652,8 +671,14 @@ export function createCallView(actions) {
 		control(
 			'share',
 			current.screen,
-			current.screen ? 'shareOff' : blocked ? 'shareLocked' : 'share',
-			(busy && !current.screen) || blocked
+			cancelScreen
+				? 'cancelShare'
+				: current.screen
+					? 'shareOff'
+					: blocked
+						? 'shareLocked'
+						: 'share',
+			!cancelScreen && ((busy && !current.screen) || blocked)
 		);
 		control(
 			'pause',

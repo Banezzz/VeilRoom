@@ -1,3 +1,4 @@
+import QR from 'qrcode';
 import '../css/trust.css';
 import { getCurrentLanguage } from './util.i18n.js';
 
@@ -40,9 +41,8 @@ export function addCodeCheck(modal, room, id, code) {
 	section.querySelector('details').ontoggle = async (e) => {
 		if (!e.target.open || !canvas.hidden || activeCode(room, id) !== code) return;
 		try {
-			const QR = await import('qrcode');
 			if (!modal.isConnected || activeCode(room, id) !== code) return;
-			await QR.default.toCanvas(canvas, code, { width: 164, margin: 4, errorCorrectionLevel: 'M' });
+			await QR.toCanvas(canvas, code, { width: 164, margin: 4, errorCorrectionLevel: 'M' });
 			canvas.hidden = false;
 		} catch {
 			msg.textContent = text(

@@ -79,10 +79,20 @@ export function visibleBubble(node) {
 	if (!node?.isConnected || document.hidden || !document.hasFocus()) return false;
 	const box = node.getBoundingClientRect();
 	const chat = node.parentElement.getBoundingClientRect();
-	const left = Math.max(0, box.left, chat.left),
-		top = Math.max(0, box.top, chat.top);
-	const right = Math.min(innerWidth, box.right, chat.right),
-		bottom = Math.min(innerHeight, box.bottom, chat.bottom);
+	// The keyboard and pinch zoom can hide a bubble inside the layout viewport.
+	// Hit testing alone can still find it outside the visible rectangle.
+	const viewport = window.visualViewport;
+	const x = viewport?.offsetLeft ?? 0;
+	const y = viewport?.offsetTop ?? 0;
+	const left = Math.max(0, x, box.left, chat.left);
+	const top = Math.max(0, y, box.top, chat.top);
+	const right = Math.min(innerWidth, x + (viewport?.width ?? innerWidth), box.right, chat.right);
+	const bottom = Math.min(
+		innerHeight,
+		y + (viewport?.height ?? innerHeight),
+		box.bottom,
+		chat.bottom
+	);
 	if (right <= left || bottom - top < Math.min(22, box.height)) return false;
 	return node.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
 }
@@ -411,6 +421,8 @@ export function updateComposer() {
 		area?.addEventListener('scroll', checkVisibleMessages, { passive: true });
 		window.addEventListener('focus', checkVisibleMessages);
 		window.addEventListener('resize', checkVisibleMessages);
+		window.visualViewport?.addEventListener('resize', checkVisibleMessages);
+		window.visualViewport?.addEventListener('scroll', checkVisibleMessages);
 		document.addEventListener('visibilitychange', checkVisibleMessages);
 		document.addEventListener('close', checkVisibleMessages, true);
 	}

@@ -1,3 +1,4 @@
+import QR from 'qrcode';
 import { sha256Hex } from '../../shared/relay-crypto.js';
 import { getCurrentLanguage } from './util.i18n.js';
 import '../css/private-dialog.css';
@@ -144,8 +145,11 @@ export function showInvitations(rd) {
 	const output = el.querySelector('.invite-result'),
 		status = el.querySelector('[role=status]');
 	const link = el.querySelector('#invite-url'),
-		revoke = el.querySelector('#revoke-invite');
+		revoke = el.querySelector('#revoke-invite'),
+		submit = el.querySelector('#create-invite');
+	let revision = 0;
 	const clear = () => {
+		revision++;
 		output.hidden = true;
 		link.value = '';
 		el.querySelector('canvas').width = 0;
@@ -163,19 +167,27 @@ export function showInvitations(rd) {
 	update();
 	el.querySelector('.dismiss').onclick = () => el.close();
 	revoke.onclick = async () => {
+		if (revoke.disabled) return;
+		submit.disabled = revoke.disabled = true;
 		try {
 			await call.invite('revoke');
+			if (!el.open) return;
 			update();
 			status.textContent = t('旧邀请已失效。', 'Link revoked.');
 		} catch {
-			status.textContent = t('无法撤销，请确认房主身份。', 'Host permission required.');
+			if (el.open)
+				status.textContent = t('无法撤销，请确认房主身份。', 'Host permission required.');
+		} finally {
+			submit.disabled = revoke.disabled = false;
 		}
 	};
 	form.onsubmit = async (e) => {
 		e.preventDefault();
+		if (submit.disabled) return;
 		clear();
-		const submit = form.querySelector('#create-invite');
-		submit.disabled = true;
+		// Settings can change while awaiting a grant or encrypting the fragment.
+		const requested = revision;
+		submit.disabled = revoke.disabled = true;
 		try {
 			const payload = {
 				room: rd.roomName,
@@ -187,9 +199,10 @@ export function showInvitations(rd) {
 			const grant = canLimit
 				? (await call.invite('invite', { ttl: Number(ttl.value), once: once.checked })).grant
 				: null;
+			if (!el.open || requested !== revision) return;
 			if (canLimit && !grant) throw new Error('Invitation unavailable');
 			const value = location.origin + '/#invite=' + (await sealInvite(payload, grant));
-			if (!el.open) return;
+			if (!el.open || requested !== revision) return;
 			link.value = value;
 			output.hidden = false;
 			revoke.hidden = !grant;
@@ -197,7 +210,6 @@ export function showInvitations(rd) {
 				'持有链接即可使用此邀请。请勿公开二维码。',
 				'The link grants access. Keep the QR code private.'
 			);
-			const { default: QR } = await import('qrcode');
 			if (el.open && link.value === value)
 				await QR.toCanvas(el.querySelector('canvas'), value, {
 					errorCorrectionLevel: 'M',
@@ -205,19 +217,30 @@ export function showInvitations(rd) {
 					scale: 5,
 				});
 		} catch {
+			if (!el.open || requested !== revision) return;
 			status.textContent = t(
 				'邀请或二维码生成失败，请重试。',
 				'Could not create the link or QR. Try again.'
 			);
 		} finally {
-			submit.disabled = false;
+			submit.disabled = revoke.disabled = false;
+			if (el.open && requested !== revision) {
+				update();
+				status.textContent = t(
+					'选项已更改，请重新生成邀请。',
+					'Settings changed. Create a new link.'
+				);
+			}
 		}
 	};
 	el.querySelector('#copy-invite').onclick = async () => {
+		const requested = revision;
 		try {
 			await navigator.clipboard.writeText(link.value);
+			if (!el.open || requested !== revision) return;
 			status.textContent = t('邀请链接已复制。', 'Link copied.');
 		} catch {
+			if (!el.open || requested !== revision) return;
 			link.select();
 			status.textContent = t('请手动复制链接。', 'Copy the selected link.');
 		}
@@ -311,6 +334,7 @@ export function receiveInvitation(fragment, nickname = '') {
 			});
 			el.close();
 		} catch {
+			if (!el.open) return;
 			el.querySelector('[role=status]').textContent = t(
 				'邀请不可用，可能已到期、被撤销或已兑换。请联系房主。',
 				'Invitation expired, revoked or used. Ask the host for a new link.'

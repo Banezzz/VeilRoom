@@ -2,6 +2,8 @@ import { getCurrentLanguage } from './util.i18n.js';
 
 const text = (zh, en) => (getCurrentLanguage() === 'zh' ? zh : en);
 const Context = () => globalThis.AudioContext || globalThis.webkitAudioContext;
+const effectsBase = typeof __VEILROOM_EFFECTS__ === 'string' ? __VEILROOM_EFFECTS__ : '/effects/';
+
 export const canDenoise = () =>
 	Boolean(
 		globalThis.isSecureContext &&
@@ -49,7 +51,7 @@ export function microphoneHealth(notice) {
 }
 
 async function loadNoiseModel(signal) {
-	const response = await fetch('/effects/rnnoise.wasm', {
+	const response = await fetch(effectsBase + 'rnnoise.wasm', {
 		mode: 'same-origin',
 		credentials: 'omit',
 		redirect: 'error',
@@ -130,13 +132,13 @@ export async function createLocalAudio(
 				const startup = async () => {
 					const [model] = await Promise.all([
 						loadNoiseModel(events.signal),
-						context.audioWorklet.addModule('/effects/noise-processor.js', { credentials: 'omit' }),
+						context.audioWorklet.addModule(effectsBase + 'noise-processor.js', { credentials: 'omit' }),
 						resumed,
 					]);
 					if (closed || context.state !== 'running') throw new Error('noise');
 					// Keep WASM in the dedicated worker. Passing a compiled module
 					// through the page or worklet is blocked in Firefox and WebKit.
-					engine = new Worker('/effects/noise-engine.js', { type: 'module' });
+					engine = new Worker(effectsBase + 'noise-engine.js', { type: 'module' });
 					processor = new AudioWorkletNode(context, 'nc-rnnoise', {
 						channelCount: 1,
 						channelCountMode: 'explicit',

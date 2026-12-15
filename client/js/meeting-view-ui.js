@@ -61,6 +61,13 @@ const labels = new Map(
 		],
 		listen: ['仅收听，不申请麦克风权限', 'Listen only · No microphone permission'],
 		listener: ['仅收听', 'Listening'],
+		listenerRoute: [
+			'部分网络下仅收听可能无法直连。请房主在可用时选择中继。',
+			'Some networks block listen-only direct calls. Ask the host about a relay if available.',
+		],
+		cancelMic: ['取消开启麦克风', 'Cancel microphone request'],
+		cancelCamera: ['取消开启摄像头', 'Cancel camera request'],
+		cancelShare: ['取消屏幕共享申请', 'Cancel screen sharing request'],
 		enableMic: ['授权并开启麦克风', 'Allow and unmute microphone'],
 		approval: ['新成员需审批', 'Require approval'],
 		sharing: ['允许成员共享屏幕', 'Allow participants to present'],

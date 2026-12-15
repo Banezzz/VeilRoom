@@ -93,3 +93,50 @@ it('never contacts GitHub for unknown builds or reports success when offline', a
 	expect(fetcher).not.toHaveBeenCalled();
 	expect(await verifyRelease(build, origin)).toMatchObject({ state: 'offline' });
 });
+
+it('retries a stale edge response but still checks the bytes from the matching release', async () => {
+	const fetcher = await serve({ file: 'assets/app.js' });
+	const normal = fetcher.getMockImplementation();
+	let count = 0;
+	fetcher.mockImplementation((url) => {
+		if (url.endsWith('/assets/app.js') && !count++)
+			return new Response('previous deployment', {
+				headers: { 'X-VeilRoom-Build': 'd'.repeat(40) },
+			});
+		return normal(url);
+	});
+	expect(await verifyRelease(build, origin)).toMatchObject({
+		state: 'mismatch',
+		file: 'assets/app.js',
+	});
+	expect(count).toBe(2);
+});
+
+it('reports version skew separately when all responses are for another build', async () => {
+	const fetcher = await serve();
+	const normal = fetcher.getMockImplementation();
+	fetcher.mockImplementation((url) =>
+		url.endsWith('/build-proof.json')
+			? new Response('other', { headers: { 'X-VeilRoom-Build': 'd'.repeat(40) } })
+			: normal(url)
+	);
+	expect(await verifyRelease(build, origin)).toMatchObject({ state: 'changed' });
+	expect(fetcher).toHaveBeenCalledTimes(5);
+});
+
+it('completes only after the expected deployment and every verified asset arrive', async () => {
+	const fetcher = await serve();
+	const normal = fetcher.getMockImplementation();
+	let skew = true;
+	fetcher.mockImplementation((url) => {
+		if (url.endsWith('/build-proof.json') && skew) {
+			skew = false;
+			return new Response('retired', {
+				headers: { 'X-VeilRoom-Build': 'd'.repeat(40) },
+			});
+		}
+		return normal(url);
+	});
+	expect(await verifyRelease(build, origin)).toMatchObject({ state: 'match', total: 3 });
+	expect(skew).toBe(false);
+});

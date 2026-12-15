@@ -1,3 +1,5 @@
+const effectsBase = typeof __VEILROOM_EFFECTS__ === 'string' ? __VEILROOM_EFFECTS__ : '/effects/';
+
 export const canBlur = () =>
 	Boolean(
 		globalThis.Worker &&
@@ -25,7 +27,7 @@ export function blurredCamera(track, signal, onFailure, options = { blur: true }
 		video.muted = true;
 		const canvas = document.createElement('canvas');
 		const ctx = canvas.getContext('2d');
-		const worker = new Worker('/effects/blur-engine.js', { type: 'module' });
+		const worker = new Worker(effectsBase + 'blur-engine.js', { type: 'module' });
 		let output, timer, watchdog, started;
 		let processing = 30;
 		let closed = false;

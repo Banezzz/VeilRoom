@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-VeilRoom (`v3.0.4`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
+VeilRoom (`v3.0.5`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
 
 ## Project identity and compatibility
 
@@ -68,7 +68,7 @@ SERVER (two deployment options)
   └── server/server.js  # Node.js 22 ESM WebSocket server (ws@^8, imports ../shared/relay-crypto-core.js)
 ```
 
-### Security Model (Full-Stack Post-Quantum v3.0.4)
+### Security Model (Full-Stack Post-Quantum v3.0.5)
 
 VeilRoom strictly separates peer-to-peer content encryption from relay signaling, using audited `@noble/*` pure-JS cryptography on both layers:
 
@@ -103,7 +103,7 @@ VeilRoom strictly separates peer-to-peer content encryption from relay signaling
 
 ## Build Configuration
 
-- **Vite** builds `client/` and the required shared browser code into `dist/`. Self-host MediaPipe and RNNoise runtime assets under `/effects/`. The manifest enables installation on compatible browsers without an offline content cache. Keep the standalone build free of the operator page.
+- **Vite** builds `client/` and the required shared browser code into `dist/`. Self-host MediaPipe and RNNoise runtime assets under `/bundles/<hash>/effects/`. The manifest enables installation on compatible browsers without an offline content cache. Keep the standalone build free of the operator page.
 - **wrangler.toml** configures Cloudflare Workers with Durable Objects binding
 - **Dockerfile** uses `node:22-alpine` builders + `alpine:3.21` runtime, copies `shared/` into both build stages and `/app/shared/`, includes `/app/server/package.json` (`"type": "module"`), and symlinks `/app/node_modules -> /app/server/node_modules`
 - Manual chunk splitting: `crypto-libs` (`@noble/*` only)

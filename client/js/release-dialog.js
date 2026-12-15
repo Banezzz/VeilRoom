@@ -25,7 +25,10 @@ function pageMatches(html) {
 			root.querySelectorAll('script,link[rel="stylesheet"],link[rel="modulepreload"]'),
 			(node) => [
 				node.tagName,
-				node.getAttribute('src') || node.getAttribute('href'),
+				(node.getAttribute('src') || node.getAttribute('href') || '').replace(
+					/^(\.\/assets\/index-[\w-]+\.(?:js|css))\?retry=[1-3]$/,
+					'$1'
+				),
 				node.getAttribute('integrity'),
 				node.getAttribute('type'),
 				node.textContent,
@@ -111,6 +114,10 @@ function openVerification() {
 				'No matching GitHub build record yet. CI may still be running.'
 			),
 			invalid: t('构建清单无效，无法确认版本。', 'Invalid build manifest. Version unconfirmed.'),
+			changed: t(
+				'站点版本正在切换或页面已过期，核验未通过。请稍后重试。若持续出现，请结束通话后重新打开页面。',
+				'Deployment changed or this tab is out of date. Verification incomplete. Retry later or reopen after the call.'
+			),
 			mismatch: t(
 				'内容不一致。请暂停分享敏感信息，核对版本后重试。',
 				'Mismatch. Pause sensitive sharing and review the version before retrying.'
