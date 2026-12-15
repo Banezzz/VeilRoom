@@ -551,7 +551,8 @@ export class ChatRoom {
 						const reports = await Promise.all(
 							pool.nodes.map((n) => (n.id === mediaRoute ? health : inspectNode(n)))
 						);
-						const preferred = groupUpgrade(reports, room, group);
+						if (this.meetings.rooms.get(channel) !== room || room.meta.meetingId !== meetingId || room.meta.checkedSamples !== group.count) return;
+      const preferred = groupUpgrade(reports, room, group);
 						if (preferred)
 							this.meetings.migrate(channel, meetingId, mediaRoute, preferred, 'quality');
 					}

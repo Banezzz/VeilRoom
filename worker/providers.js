@@ -180,7 +180,8 @@ function blended(report, kind, group) {
 }
 export function groupUpgrade(reports, room, group) {
 	const { mediaRoute, mode, moves } = room.meta;
-	if (!group || group.count < 2 || moves || !mediaRoute || mediaRoute === 'cloud') return null;
+	if (!group || group.count < 2 || (moves || 0) >= 3 || !mediaRoute || mediaRoute === 'cloud')
+		return null;
 	const kind = mode.endsWith('sfu') ? 'sfu' : 'turn';
 	const current = reports.find((n) => n.id === mediaRoute);
 	if (!current || !eligible(current, kind, true)) return null;

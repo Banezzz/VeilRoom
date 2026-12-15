@@ -67,18 +67,22 @@ check(){ docker exec -e TEST_PROBES=1 -e HOME=/tmp -u nobody "$prefix-qa" node "
 check stats.cjs
 check policy.cjs n2 drain
 handover(){
- check browser.cjs "$1" 2 handover &
+ local size=${2:-2}
+ check browser.cjs "$1" "$size" handover &
  pid=$!
- for i in $(seq 1 60); do
-  if docker exec "$prefix-qa" test -f "/tmp/ready-$1";then break;fi
+ for i in $(seq 1 110); do
+  if docker exec "$prefix-qa" test -f "/tmp/ready-$1$size";then break;fi
   kill -0 "$pid" || { wait "$pid";return 1; }
   sleep 1
  done
  check policy.cjs n2 active
- if [ "$1" = relay ]; then check policy.cjs n1 off; else docker stop -t 1 "$prefix-udp1" >/dev/null; fi
+ if [ "$1" = relay ] || [ "$size" = 6 ]; then check policy.cjs n1 off; else docker stop -t 1 "$prefix-udp1" >/dev/null; fi
  wait "$pid"
 }
 handover relay
+check policy.cjs n1 active
+check policy.cjs n2 drain
+handover sfu 6
 check policy.cjs n1 active
 check policy.cjs n2 drain
 check browser.cjs sfu 10

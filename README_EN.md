@@ -116,7 +116,7 @@ Limits include the initiator and apply to the call only. In a ten-person call ea
 4. **Manage.** The host can lock the meeting, request a mute, remove participants, transfer the role or end the call for everyone. A mute request requires the recipient's agreement. Locking, denying or removing a participant does not remove them from chat.
 5. **Leave.** An admitted member can take over after an explicit host departure. A disconnected host can recover within 20 seconds using a one-time proof held in the same page's memory. Reloading or closing the page loses that proof. The relay handles succession on the next synchronization after the grace period. Empty rooms lose their settings.
 
-**Automatic selection** prefers SFU, then TURN. Direct calls require consent. When enabled, the optional **Test routes on join** control sends short parallel WebRTC probes. Candidate gateways see the connecting IP. Chat and direct calls do not probe. Each meeting uses one route. A substantial improvement for the group can trigger one coordinated quality change in addition to failure recovery.
+**Automatic selection** prefers SFU, then TURN. Direct calls require consent. When enabled, the optional **Test routes on join** control sends short parallel WebRTC probes. Candidate gateways see the connecting IP. Chat and direct calls do not probe. Each meeting uses one route. The server re-evaluates the actual roster as people join or leave. A substantial improvement can trigger a coordinated change for everyone. No headcount input is required.
 
 ### Invitations and message lifetime
 

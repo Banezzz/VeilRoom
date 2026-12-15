@@ -126,7 +126,7 @@ it.each([5, 10])(
 		expect(groupUpgrade(reports, room, group)).toBe('n2');
 		const drained = reports.map((r) => (r.id === 'n2' ? { ...r, state: 'drain' } : r));
 		expect(bestRoute(drained, 'sfu', 0, undefined, group)).toBe('n3');
-		room.meta.moves = 1;
+		room.meta.moves = 3;
 		expect(groupUpgrade(reports, room, group)).toBeNull();
 	}
 );
@@ -151,4 +151,54 @@ it('waits for a stable roster and issued media sessions before a quality move', 
 	m.lease.turns++;
 	expect(reconsider(room, group)).toBe(true);
 	expect(reconsider(room, group)).toBe(false);
+});
+
+it('rechecks a growing roster after cooldown and moves every seat in the same revision', () => {
+	vi.useFakeTimers();
+	try {
+		const { room, command } = managedFixture(env());
+		const r = room.meetings.rooms.get('room-sfu');
+		r.release = vi.fn();
+		for (let i = 4; i < 16; i++) command('sfu', i, 'leave');
+		const active = () => [...r.members.values()].filter((m) => m.lease);
+		expect(active()).toHaveLength(4);
+		r.meta.mediaRoute = 'n1';
+		for (const { lease } of active()) {
+			lease.scores = { n1: 40, n2: 28 };
+			lease.sessions = ['one'];
+		}
+		vi.advanceTimersByTime(11000);
+		expect(reconsider(r, groupScores(r))).toBe(true);
+		expect(groupUpgrade(reports.slice(0, 2), r, groupScores(r))).toBeNull();
+		const original = r.meta.meetingId;
+		for (let i = 4; i < 6; i++)
+			expect(command('sfu', i, 'join', { mode: 'voice-sfu', meetingId: original }).ok).toBe(true);
+		expect(active()).toHaveLength(6);
+		for (const { lease } of active().slice(4)) {
+			lease.scores = { n1: 100, n2: 0 };
+			lease.sessions = ['two'];
+		}
+		vi.advanceTimersByTime(11000);
+		const group = groupScores(r);
+		expect(reconsider(r, group)).toBe(true);
+		const preferred = groupUpgrade(reports.slice(0, 2), r, group);
+		expect(preferred).toBe('n2');
+		expect(room.meetings.migrate('room-sfu', original, 'n1', preferred, 'quality')).toBe(true);
+		for (let i = 0; i < 6; i++) {
+			const result = command('sfu', i, 'sync');
+			expect(result.state.meetingId).toBe(r.meta.meetingId);
+			expect(result.state.participants).toHaveLength(6);
+		}
+		expect(r.meta.meetingId).not.toBe(original);
+		expect(r.release).toHaveBeenCalledTimes(6);
+		expect(groupScores(r).count).toBe(6);
+		command('sfu', 5, 'leave');
+		for (const { lease } of active()) lease.sessions = ['new'];
+		vi.advanceTimersByTime(12000);
+		expect(reconsider(r, groupScores(r))).toBe(false);
+		vi.advanceTimersByTime(90000);
+		expect(reconsider(r, groupScores(r))).toBe(true);
+	} finally {
+		vi.useRealTimers();
+	}
 });

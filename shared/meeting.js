@@ -98,6 +98,8 @@ function stop(room) {
 	delete room.meta.mediaRoute;
 	delete room.meta.moves;
 	delete room.meta.checkedSamples;
+	delete room.meta.lastMove;
+	delete room.meta.rosterChanged;
 	room.meta.presenters = [];
 	room.meta.locked = false;
 	for (const m of room.members.values()) {
@@ -109,6 +111,8 @@ function leave(room, id) {
 	const member = room.members.get(id);
 	if (!active(member)) return;
 	release(room, member);
+	room.meta.rosterChanged = Date.now();
+	delete room.meta.checkedSamples;
 	room.meta.presenters = room.meta.presenters.filter((who) => who !== id);
 	if (![...room.members.values()].some(active)) stop(room);
 }
@@ -175,6 +179,8 @@ function start(room, mode, backend) {
 	delete room.meta.mediaRoute;
 	delete room.meta.moves;
 	delete room.meta.checkedSamples;
+	delete room.meta.lastMove;
+	delete room.meta.rosterChanged;
 	room.meta.meetingId = nonce();
 }
 
@@ -198,6 +204,8 @@ function admitParticipant(room, id, msg, backend) {
 	const changed = !active(member);
 	if (changed) {
 		if ([...members.values()].filter(active).length >= limit) return { error: 'full' };
+		meta.rosterChanged = Date.now();
+		delete meta.checkedSamples;
 		member.lease = {
 			epoch: nonce(),
 			until: managed ? Date.now() + LEASE_MS : 0,
@@ -417,13 +425,14 @@ export class MeetingDirectory {
 		}
 		for (const member of r.members.values()) {
 			if (!active(member)) continue;
-			const { until } = member.lease;
+			const { until, scores, sampledAt, probed } = member.lease;
 			release(r, member);
-			member.lease = { epoch: nonce(), until, sessions: [], turns: 0 };
+			member.lease = { epoch: nonce(), until, sessions: [], turns: 0, scores, sampledAt, probed };
 		}
 		m.meetingId = nonce();
 		m.mediaRoute = to;
 		m.moves = (m.moves || 0) + 1;
+		m.lastMove = Date.now();
 		r.failures = 0;
 		this.observe?.(r, { from, to, reason });
 		this.notify(r, { changed: true, event: 'reroute' });

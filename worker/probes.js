@@ -77,15 +77,16 @@ export function groupScores(room) {
 	return { count: samples.length, costs, last };
 }
 
-// Let joining browsers finish media negotiation. A stable roster can trigger
-// at most one proactive migration, with no further moves for small fluctuations.
+// Let joining browsers finish media negotiation. Re-evaluate on a changed roster,
+// leaving a cooldown after any prior move and reserving moves for outages.
 export function reconsider(room, group) {
 	if (
 		!group ||
 		group.count < 2 ||
-		room.meta.moves ||
+		(room.meta.moves || 0) >= 3 ||
+		(room.meta.lastMove && Date.now() - room.meta.lastMove < 90000) ||
 		group.count === room.meta.checkedSamples ||
-		Date.now() - group.last < 10000
+		Date.now() - Math.max(room.meta.rosterChanged || 0, group.last) < 10000
 	)
 		return false;
 	for (const { lease } of room.members.values()) {

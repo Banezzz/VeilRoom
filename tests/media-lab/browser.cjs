@@ -73,7 +73,7 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 			await p.fill('#userName', 'Peer' + i);
 			await p.fill('#roomName', room);
 			await p.fill('#password', pw);
-			if (!i) {
+			if (!i && count !== 6) {
 				await p.click('.room-policy-open');
 				await p.selectOption('#room-mode', mode);
 				await p.selectOption('#room-kind', 'standard');
@@ -86,6 +86,14 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 			await p.click('#call-join');
 			await p.waitForSelector('#call-panel[data-phase=active]');
 			console.log('joined', i);
+			if (count === 6 && i === 3) {
+				for (const member of pages)
+					await untilVerified(
+						member,
+						async () => (await checkMedia.audio()).filter((v) => v > 0).length >= 3
+					);
+				console.log('PASS four callers before two late arrivals');
+			}
 		}
 		for (const p of pages) {
 			await p.waitForFunction(() =>
@@ -137,7 +145,7 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 		if (process.argv[4] === 'handover') {
 			ingress = backup;
 			assert.notEqual(primary, backup);
-			fs.writeFileSync('/tmp/ready-' + mode, 'ready');
+			fs.writeFileSync('/tmp/ready-' + mode + count, 'ready');
 			for (const page of pages)
 				await untilVerified(
 					page,

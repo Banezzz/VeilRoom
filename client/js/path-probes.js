@@ -5,7 +5,7 @@ export function summarize(times) {
 	if (!valid.length) return null;
 	const ordered = valid.slice().sort((a, b) => a - b);
 	const median = ordered[Math.floor(ordered.length / 2)];
-	const variation = valid.slice(1).reduce((sum, v, i) => sum + Math.abs(v - valid[i]), 0);
+	const variation = valid.slice(1).reduce((sum, v, i) => sum + Math.abs(v - valid.at(i)), 0);
 	return [
 		Math.round(Math.min(2000, median)),
 		Math.round(Math.min(2000, variation / Math.max(1, valid.length - 1))),
@@ -49,8 +49,8 @@ function sample({ pc, channel }, answer, signal) {
 		channel.onmessage = (e) => {
 			if (typeof e.data !== 'string' || !/^p[0-7]$/.test(e.data)) return;
 			const i = Number(e.data[1]);
-			if (sent[i] === undefined || times[i] !== null) return;
-			times[i] = performance.now() - sent[i];
+			if (sent.at(i) === undefined || times.at(i) !== null) return;
+			times.splice(i, 1, performance.now() - sent.at(i));
 			if (times.every(Number.isFinite)) finish();
 		};
 		channel.onerror = channel.onclose = finish;
@@ -100,7 +100,7 @@ export async function measurePaths(count, token, parent) {
 		);
 		const { answers } = await post('', offers, signal);
 		if (answers.length !== count) return;
-		const values = await Promise.all(links.map((link, i) => sample(link, answers[i], signal)));
+		const values = await Promise.all(links.map((link, i) => sample(link, answers.at(i), signal)));
 		if (values.some(Boolean) && !parent.aborted)
 			await post('/report', values, AbortSignal.any([parent, AbortSignal.timeout(1100)]));
 	} catch {
