@@ -48,23 +48,15 @@ export function microphoneHealth(notice) {
 	};
 }
 
-function loadNoiseModule(signal) {
-	return new Promise((resolve, reject) => {
-		const loader = new Worker('/effects/noise-engine.js', { type: 'module' });
-		const abort = () => finish(null);
-		const timeout = setTimeout(abort, 15000);
-		function finish(result) {
-			clearTimeout(timeout);
-			signal.removeEventListener('abort', abort);
-			loader.terminate();
-			if (result) resolve(result);
-			else reject(new Error('noise'));
-		}
-		loader.onerror = loader.onmessageerror = abort;
-		loader.onmessage = ({ data }) => finish(data);
-		signal.addEventListener('abort', abort, { once: true });
-		if (signal.aborted) abort();
+async function loadNoiseModel(signal) {
+	const response = await fetch('/effects/rnnoise.wasm', {
+		mode: 'same-origin',
+		credentials: 'omit',
+		redirect: 'error',
+		signal,
 	});
+	if (!response.ok) throw new Error('noise');
+	return response.arrayBuffer();
 }
 
 // The processor never sees the opted-in muted-speech detector's private branch.
@@ -73,7 +65,7 @@ export async function createLocalAudio(
 	raw,
 	{ signal, muted, noise, mutedDetection, onNotice, onFailure, preflightContext }
 ) {
-	let context, monitor, timer, processor, input, detector, destination;
+	let context, monitor, timer, processor, engine, input, detector, destination;
 	let outgoing = raw;
 	let closed = false;
 	let sending = raw;
@@ -90,6 +82,7 @@ export async function createLocalAudio(
 		clearInterval(timer);
 		processor?.port.postMessage('close');
 		processor?.port.close();
+		engine?.terminate();
 		input?.disconnect();
 		detector?.disconnect();
 		monitor?.disconnect();
@@ -135,26 +128,33 @@ export async function createLocalAudio(
 			if (noise) {
 				if (context.sampleRate !== 48000) throw new Error('noise');
 				const startup = async () => {
-					const [module] = await Promise.all([
-						loadNoiseModule(events.signal),
+					const [model] = await Promise.all([
+						loadNoiseModel(events.signal),
 						context.audioWorklet.addModule('/effects/noise-processor.js', { credentials: 'omit' }),
 						resumed,
 					]);
 					if (closed || context.state !== 'running') throw new Error('noise');
+					// Keep WASM in the dedicated worker. Passing a compiled module
+					// through the page or worklet is blocked in Firefox and WebKit.
+					engine = new Worker('/effects/noise-engine.js', { type: 'module' });
 					processor = new AudioWorkletNode(context, 'nc-rnnoise', {
 						channelCount: 1,
 						channelCountMode: 'explicit',
 						outputChannelCount: [1],
-						processorOptions: { module },
 					});
 					await new Promise((resolve, reject) => {
-						processor.onprocessorerror = () => {
+						const fail = () => {
 							reject(new Error('noise'));
 							failure();
 						};
+						engine.onerror = engine.onmessageerror = processor.onprocessorerror = fail;
 						processor.port.onmessage = ({ data }) => {
 							if (data === 'ready') resolve();
+							else fail();
 						};
+						const { port1, port2 } = new MessageChannel();
+						processor.port.postMessage('init', [port1]);
+						engine.postMessage(model, [model, port2]);
 					});
 				};
 				let timeout;

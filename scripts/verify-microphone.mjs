@@ -216,23 +216,25 @@ async function verify(name, origin) {
 						.getElementById('call-mic-result')
 						.textContent.includes('noise reduction could not start')
 			);
-			if (await page.isVisible('#call-volume')) {
-				assert(
-					await page.evaluate(
-						() => micLab.contexts.filter((c) => c.state === 'running').length === 1
-					)
-				);
-				console.log('PASS', name, 'noise filter startup with one running context');
-				await page.uncheck('#call-noise');
-			} else {
-				assert.equal(name, 'webkit');
-				assert(await page.isChecked('#call-noise'));
-				assert.match(
-					await page.innerText('#call-test-mic'),
-					/Turn off AI noise reduction and retry/
-				);
-				console.log('PASS', name, 'blocked filter stops capture and requires explicit opt-out');
-			}
+			assert(await page.isVisible('#call-volume'), 'Expected the local filter to start');
+			assert(
+				await page.evaluate(() => micLab.contexts.filter((c) => c.state === 'running').length === 1)
+			);
+			console.log('PASS', name, 'noise filter startup with one running context');
+			await page.uncheck('#call-noise');
+			await stopped();
+			// A failed model download must never open an unfiltered mic automatically.
+			await page.route('**/effects/rnnoise.wasm', (route) => route.abort(), { times: 1 });
+			await page.check('#call-noise');
+			await page.click('#call-test-mic');
+			await page.waitForFunction(() =>
+				document
+					.getElementById('call-mic-result')
+					.textContent.includes('noise reduction could not start')
+			);
+			assert(await page.isChecked('#call-noise'));
+			assert.match(await page.innerText('#call-test-mic'), /Turn off AI noise reduction and retry/);
+			console.log('PASS', name, 'blocked filter stops capture and requires explicit opt-out');
 			await stopped();
 			await page.click('#call-test-mic');
 			assert(!(await page.isChecked('#call-noise')));
