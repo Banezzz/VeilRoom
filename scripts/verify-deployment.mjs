@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { checkProof } from '../client/js/release-proof.js';
+import { checkProof, fetchBuildFile } from '../client/js/release-proof.js';
 
 const local = process.argv[2] === '--local';
 const site = new URL(
@@ -33,7 +33,7 @@ async function compare(path, expectedSize, expectedHash) {
 		return;
 	}
 	const url = new URL(path === 'index.html' ? '/' : path, site);
-	const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(30000) });
+	const response = await fetchBuildFile(url, commit, AbortSignal.timeout(30000));
 	if (!response.ok) throw new Error(path + ' HTTP ' + response.status);
 	const hash = createHash('sha256');
 	let size = 0;
