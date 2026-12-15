@@ -51,7 +51,7 @@ WRANGLER_PID=$!
 
 ## Product identity
 
-On a clean profile, switch languages on the welcome screen and check the logo loads. Verify the title, help, footer, picture-in-picture window, manifest and operator page show VeilRoom. The footer links to `Banezzz/VeilRoom` and credits only `Banezzz`. Check the manifest keeps the root ID and both icons load as PNGs. With an existing profile, verify preferences survive and the welcome dialog stays dismissed. Preserve the original `LICENSE` text in the built `LICENSE.txt`.
+On a clean profile, switch languages in the lobby and check the logo loads. Verify the title, help, footer, picture-in-picture window, manifest and operator page show VeilRoom. The footer links to `Banezzz/VeilRoom` and credits only `Banezzz`. Check the manifest keeps the root ID and both icons load as PNGs. With an existing profile, verify preferences survive and the lobby remains immediately usable. Preserve the original `LICENSE` text in the built `LICENSE.txt`.
 
 ## Verify build
 
@@ -75,7 +75,7 @@ For manual checks see [room controls](features/room-controls.md) and [privacy](f
 
 ## Operator usage checks
 
-Use a disposable local Worker and deterministic usage data for [the dashboard and admission checks](features/room-controls.md). Authenticate same-origin `POST /stats/api/usage` and `POST /stats/api/policy` on `/stats` with an independent operator password. Exercise valid and invalid integer thresholds on disposable storage only. Check the UTC cycle, time estimates, five-minute anonymous media mix, projections, notifications and pause/resume behavior. A managed meeting must end after confirmed total exhaustion. A failed query blocks issuance without asserting exhaustion. Direct P2P requires renewed consent. The browser harness cannot validate a provider invoice. Keep only sanitized totals.
+On the hosted site, check the GitHub and email challenge for the page, both API routes and operator assets while the public room remains accessible. Use an isolated cookie fixture to check that real browser requests send the operator cookie only under /stats. Use a disposable local Worker and deterministic usage data for [the dashboard and admission checks](features/room-controls.md). Authenticate same-origin `POST /stats/api/usage` and `POST /stats/api/policy` on `/stats` with an independent operator password. Exercise valid and invalid integer thresholds on disposable storage only. Check the UTC cycle, time estimates, five-minute anonymous media mix, projections, notifications and pause/resume behavior. A managed meeting must end after confirmed total exhaustion. A failed query blocks issuance without asserting exhaustion. Direct P2P requires renewed consent. The browser harness cannot validate a provider invoice. Keep only sanitized totals.
 
 ## Doctor
 
@@ -132,7 +132,7 @@ npm run verify:e2e -- --evidence-dir /tmp/verify-veilroom-proof
 ```
 
 What the core harness drives through real user UI controls:
-1. First-visit Welcome wizard (`#welcome-modal` -> language selection -> `#welcome-continue`) and room login (`#userName`, `#roomName`, `#password`, `#login-form .login-btn`).
+1. Create and join tabs with four presets and room login (`#userName`, `#roomName`, `#password`, `#login-form .login-btn`).
 2. Mutual peer Post-Quantum Hybrid (`X25519 + ML-KEM-768 · AES-256-GCM`) handshake completion (observable via `#member-list .member-name` and `data-safety-number` in both tabs), strict Safety Number parity (`aliceSeesBob === bobSeesAlice`), `.member-verify-btn` -> `.safety-number-modal` open/close without toggling private mode, and encrypted public messaging (`.input-message-input`, `.send-message-btn`).
 3. Small file (~2 KB random binary) upload via `.chat-attach-btn` -> `#file-upload-input` (`DOM.setFileInputFiles`) -> `.file-upload-send-btn`, encrypted relay, Bob's `.file-download-btn` click, `fflate` blob-worker decompression, real browser file download to disk, and Node SHA-256 byte-for-byte match.
 4. Multi-volume file (~350 KB incompressible random binary, spanning 4 x 96 KB volumes) upload, chunked relay within the 512 KB Worker frame cap, Bob's download click, decompression, and SHA-256 byte-for-byte match.

@@ -20,7 +20,7 @@ Every feature document in this directory opens with an `H1` title and a brief us
 
 ## Feature Index
 
-- [join-and-messaging.md](join-and-messaging.md) covers room policy, member-initiated calls, direct and managed admission, encrypted chat and private messages, expiration, the welcome wizard and random room credentials.
+- [join-and-messaging.md](join-and-messaging.md) covers room policy, member-initiated calls, direct and managed admission, encrypted chat and private messages, expiration, the bilingual lobby and random room credentials.
 - [file-transfer.md](file-transfer.md) covers encrypted files and archives, 96 KB volumes, SHA-256 integrity, expiry, preview and cache cleanup and concurrent screen sharing.
 - [share-link-and-privacy.md](share-link-and-privacy.md) covers timed and single-use invitations, local QR generation, legacy links, role separation, privacy and emergency controls, local effects, CSP and identity verification.
 - [room-controls.md](room-controls.md) covers meeting lifecycle, dual presentations, local processing, audio controls, collaboration, picture-in-picture, PWA installation, cost policies, room switching and preferences.

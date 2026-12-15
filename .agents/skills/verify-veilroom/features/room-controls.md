@@ -25,8 +25,8 @@ Room controls let a user join additional rooms in the same session, switch betwe
 
 - Select `#room-mode`, `#room-kind` and `#room-expiry` when creating a room. Between meetings, the host can use `#call-kind`, `#call-mode`, `#call-expiry`, `#call-default-muted`, `#call-allow-share`, `#call-multi-share` and `#call-approval`. Apply changes with `#call-configure`.
 - With approval enabled, use `#call-request` as a guest. The host approves in `#call-people`. Only restricted managed rooms need the host to use `#call-access`. Direct callers must select `#call-consent` themselves. Review `#call-setup-devices`, `#call-listen` and `#call-start-muted` before `#call-join`.
-- During the meeting try `#call-chat`, `#call-people`, `#call-devices`, `#call-share`, `#call-hand`, `#call-react`, `#call-board` and `#call-captions`. Use `#call-tools` for `#call-pip` or `#call-poll`. Use `#call-leave` to hang up individually or `#call-end` as host to end for everyone.
-- Open `/stats` on the main site with a dedicated operator password. No room join or separate hostname is needed. Test changes only on a disposable deployment.
+- During the meeting try `#call-chat`, `#call-people`, `#call-devices`, `#call-share`, `#call-hand`, `#call-react`, `#call-board` and `#call-captions`. Open `#call-tools` for the board, captions, data saver, PiP and polls, plus hand and reactions on narrow screens. Use `#call-leave` to hang up individually or `#call-end` as host to end for everyone.
+- Open `/stats` on the main site through Access, then use a dedicated operator password. No room join or separate hostname is needed. Test changes only on a disposable deployment.
 - Click `.join-room` (`Enter a Room`) in `#sidebar` to open `.login-modal` (`#login-form-modal`), fill `#userName-modal`, `#roomName-modal`, `#password-modal` (optionally using `#togglePasswordBtn-modal` or `#randomNodeBtn-modal`), and click `.login-btn` (or `.login-modal-close` to dismiss).
 - Click any `.room` item in `#room-list` to switch active rooms.
 - Click `#more-btn` in `#main-header` and choose `Clear Chat & Cache` (`.more-menu-item[data-action="clear"]`) to purge local room messages/cache, or `Exit` (`.more-menu-item[data-action="exit"]`) to leave the active room.
@@ -61,6 +61,9 @@ Preconditions:
 - **Check exhaustion and recovery.** At the effective overall line, reject new managed issuance. Confirm a metered active room ends its managed meeting on the next successful budget check (about one minute). Chat remains available. A new P2P meeting needs each caller’s consent. Verify that analytics failure blocks issuance but does not by itself assert quota exhaustion. Test zero and the next UTC cycle. No test may change production thresholds.
 - **Verify operator feedback.** Check daily, site and account totals, default quality, bitrate and participant assumptions, meeting-time estimates, manual refresh, 60-second updates and a 30-second cache. Exercise forecast, threshold and daily anomaly warnings with notifications enabled and disabled. Reset the volatile five-minute samples and verify that the saved numeric policy and provider usage are unchanged.
 - **Proof.** Capture before/after screenshots and `localStorage` settings snapshot in `--evidence-dir`.
+
+- **Meeting layout.** Check the device and delay tests before joining. In duo layout drag the self-view and test keyboard movement. Resize the chat sidebar and check grid, speaker, presentation, focus, compact and touch zoom. Check a 320 px portrait layout and rotate.
+- **Presentation receipts.** Confirm that each change of source, pause or resume starts a fresh revision. Verify that a paused receiver detaches audio and video before acknowledging. Verify document priority and the 5 fps eco profile.
 
 ## Gotchas
 

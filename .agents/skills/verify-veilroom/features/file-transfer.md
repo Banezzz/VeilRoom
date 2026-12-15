@@ -41,6 +41,8 @@ Preconditions:
 - **Emergency exit.** With disposable files only, press `Alt+Shift+X` while a transfer and a synthetic meeting are active. Confirm all rooms disconnect, capture indicators clear and the login view returns. Never expect downloaded files to disappear from disk.
 - **Proof.** Persist `report.json`, `alice.png`, and `bob.png` in `--evidence-dir`, confirming both file cards appear in Alice's and Bob's UI and exact SHA-256 hashes match on disk.
 
+- **Scoped retry.** Simulate an interrupted send. Retry from the original sender after switching the current composer to another recipient. Only the original peer may receive the file. Changing group membership must require a fresh selection. Verify expiry clears the failed transfer and retry control.
+
 ## Gotchas
 
 - File download tests deliberately write synthetic files to disk. Keep media tracks, keys, access codes and raw signaling out of file transfers, chat history and test artifacts.
