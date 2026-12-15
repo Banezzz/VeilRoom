@@ -206,22 +206,22 @@ export function groupUpgrade(reports, room, group) {
 		seats.every(({ lease }) => !lease.scores || Number.isFinite(lease.scores[id]));
 	if (!measured(mediaRoute)) return null;
 	const next = bestRoute(
-		reports.filter(
-			(n) => measured(n.id) && n.sessions + seats.length * (kind === 'sfu' ? 2 : 1) <= n.maxSessions
-		),
+		reports.filter((n) => measured(n.id)),
 		kind,
 		0,
 		mediaRoute,
-		group
+		group,
+		seats.length
 	);
 	const candidate = reports.find((n) => n.id === next);
 	return candidate && blended(current, kind, group) - blended(candidate, kind, group) >= 15
 		? next
 		: null;
 }
-export function bestRoute(reports, kind, seed = 0, skip, group) {
+export function bestRoute(reports, kind, seed = 0, skip, group, seats = 1) {
+	const needed = seats * (kind === 'sfu' ? 2 : 1);
 	const ready = reports
-		.filter((n) => n.id !== skip && eligible(n, kind))
+		.filter((n) => n.id !== skip && eligible(n, kind) && n.sessions + needed <= n.maxSessions)
 		.sort((a, b) => blended(a, kind, group) - blended(b, kind, group));
 	if (!ready.length) return null;
 	const weights = ready.map((n) =>
@@ -248,13 +248,7 @@ export async function chooseRoute(env, mode, cloudReady, meetingId = '', skip, s
 	const kind = mode.endsWith('sfu') ? 'sfu' : 'turn';
 	const reports = await Promise.all(config.nodes.filter((n) => n[kind]).map((n) => inspectNode(n)));
 	const seed = Number.parseInt(meetingId.slice(0, 8), 16) || 0;
-	const best = bestRoute(
-		reports.filter((n) => n.sessions + seats * (kind === 'sfu' ? 2 : 1) <= n.maxSessions),
-		kind,
-		seed,
-		skip,
-		group
-	);
+	const best = bestRoute(reports, kind, seed, skip, group, seats);
 	if (best) return best;
 	if (
 		config.mode === 'hybrid' &&

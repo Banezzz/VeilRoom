@@ -1,5 +1,5 @@
 import {deflateSync,inflateSync} from 'fflate';
-import {findSource,topology,routeSet,maintenanceTarget} from './topology.js';
+import {findSource,topology,routeSet,maintenanceTarget,recoveryTarget} from './topology.js';
 import { groupScores, reconsider } from './probes.js';
 import { observeRoutes } from './activity.js';
 import { groupUpgrade, providers, inspectNode, eligible, releaseSeat, chooseRoute } from './providers.js';
@@ -579,14 +579,14 @@ export class ChatRoom {
  const destination=maintenanceTarget(room,reports);
  if(destination){this.meetings.migrate(channel,meetingId,mediaRoute,destination,'maintenance',new Map());return;}
  }
- if(all&&all.some(n=>split.has(n.id)&&(!eligible(n,'sfu',true)||n.bridgeFailure))){
- if((room.failures=(room.failures||0)+1)<2)return;
- const healthy=all.filter(n=>eligible(n,'sfu')&&n.sessions+room.members.size*2<=n.maxSessions);
- if(healthy.length)this.meetings.migrate(channel,meetingId,mediaRoute,healthy[0].id,'bridge',new Map());
- else await replace('unreachable');
- return;
- }
- if (health && eligible(health, mode.endsWith('sfu') ? 'sfu' : 'turn', true)) {
+				if (all && all.some((n) => split.has(n.id) && (!eligible(n, 'sfu', true) || n.bridgeFailure))) {
+					if ((room.failures = (room.failures || 0) + 1) < 2) return;
+					const target = recoveryTarget(room, all);
+					if (target) this.meetings.migrate(channel, meetingId, mediaRoute, target, 'bridge', new Map());
+					else await replace('unreachable');
+					return;
+				}
+				if (health && eligible(health, mode.endsWith('sfu') ? 'sfu' : 'turn', true)) {
 					room.failures = 0;
 					const group = groupScores(room);
 					if (reconsider(room, group)) {

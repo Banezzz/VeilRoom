@@ -1,7 +1,8 @@
 // Only compute a split when every seat has fresh measurements and the operator
 // supplied a link cost for each pair. No client can select a relay address.
 import { signedRequest } from '../shared/media-gateway.js';
-import { eligible, score } from './providers.js';
+import { bestRoute, eligible, score } from './providers.js';
+import { groupScores } from './probes.js';
 
 export function topology(nodes, reports, room, now = Date.now()) {
 	const m = room.meta;
@@ -127,6 +128,14 @@ export function routeSet(room) {
 		room.meta.mediaRoute,
 		...Array.from(room.members.values(), (m) => m.lease?.route).filter(Boolean),
 	]);
+}
+
+// A room includes chat-only members. Only leases need new media sessions.
+// A broken bridge does not disqualify a working SFU from hosting everyone.
+export function recoveryTarget(room, reports, skip) {
+	const kind = room.meta.mode.endsWith('sfu') ? 'sfu' : 'turn';
+	const seats = [...room.members.values()].filter((member) => member.lease).length;
+	return bestRoute(reports, kind, 0, skip, groupScores(room), seats);
 }
 
 export function maintenanceTarget(room, reports) {

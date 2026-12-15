@@ -384,3 +384,36 @@ it.each([true, false])(
 		expect(issued).toHaveLength(3);
 	}
 );
+
+it('keeps a split meeting on the healthy private gateway when only chat spectators fill the room', async () => {
+	const { room, command } = managedFixture({ ...config(), SFU_APP_SECRET: 'x'.repeat(40) });
+	room.state.waitUntil = vi.fn();
+	const channel = 'room-sfu';
+	const meeting = room.meetings.rooms.get(channel);
+	for (let i = 3; i < 16; i++) command('sfu', i, 'leave');
+	expect(meeting.members.size).toBe(16);
+	const seats = [...meeting.members.values()].filter(({ lease }) => lease);
+	expect(seats).toHaveLength(3);
+	meeting.meta.mediaRoute = 'n1';
+	seats[0].lease.route = 'n2';
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async (url) => {
+			const primary = url.startsWith(entry.control);
+			return Response.json(
+				metrics(primary ? entry : other, {
+					sfu: primary,
+					sessions: primary ? 4 : 0,
+					maxSessions: 32,
+				})
+			);
+		})
+	);
+	for (let i = 0; i < 2; i++) {
+		meeting.checkedAt = 0;
+		await room.checkLimit(channel);
+	}
+	expect(meeting.meta.mediaRoute).toBe('n1');
+	expect(meeting.meta.cascadeBlocked).toBe(true);
+	expect(seats.every(({ lease }) => lease?.route === 'n1')).toBe(true);
+});
