@@ -84,7 +84,8 @@ export const deviceSettings = `
 
 export const previewWindow = `<div id="call-preview">
 	<video id="call-preview-video" autoplay playsinline muted hidden></video>
-	<span data-call-label="previewOff"></span>
+	<span class="call-device-icon">${button('enable-preview', 'camera', 'previewCamera', true)}</span>
+	<small data-call-label="localOnly"></small>
 </div>`;
 
 // Camera previews, microphone checks and speaker tests never join a PeerConnection.
@@ -96,6 +97,26 @@ export function createDevices(get, actions, setOutput, notify) {
 	const preview = get('preview-video');
 	const volume = get('volume');
 	const message = get('device-message');
+	const quickVolume = get('quick-volume');
+	const quickResult = get('test-result');
+	const video = get('video');
+	const muted = get('start-muted');
+	function showResult(value) {
+		setText(message, value);
+		setText(quickResult, value);
+	}
+	function paintInputs() {
+		const quiet = get('listen').checked || muted.checked;
+		muted.closest('label').classList.toggle('is-off', quiet);
+		video.closest('label').classList.toggle('is-off', !video.checked);
+		setText(muted.parentElement.querySelector('span'), tr(quiet ? 'micOff' : 'micJoin'));
+		setText(video.parentElement.querySelector('span'), tr(video.checked ? 'camOn' : 'camOff'));
+		muted.setAttribute('aria-label', tr('mutedStart'));
+		video.setAttribute('aria-label', tr('cameraDevice'));
+		quickVolume.setAttribute('aria-label', tr('microphone'));
+	}
+	muted.onchange = paintInputs;
+	get('enable-preview').onclick = () => video.click();
 	const inputs = new Map([
 		['audioinput', { select: mic, name: 'microphone' }],
 		['videoinput', { select: camera, name: 'cameraDevice' }],
@@ -124,7 +145,7 @@ export function createDevices(get, actions, setOutput, notify) {
 			setText(node, displayLabel(node.dataset.effect));
 	}
 	function hint(value) {
-		if (get('devices-dialog').open) setText(message, value);
+		if (get('devices-dialog').open) showResult(value);
 		else notify(value);
 	}
 	function audioOptions() {
@@ -215,7 +236,7 @@ export function createDevices(get, actions, setOutput, notify) {
 				if (ticket === enumeration) options(list);
 			})
 			.catch(() => {
-				if (ticket === enumeration) setText(message, tr('deviceError'));
+				if (ticket === enumeration) showResult(tr('deviceError'));
 			});
 	}
 	options([]);
@@ -231,6 +252,8 @@ export function createDevices(get, actions, setOutput, notify) {
 		stop(pending?.stream);
 		preview.srcObject = null;
 		preview.hidden = true;
+		get('enable-preview').hidden = false;
+		paintInputs();
 	}
 	function previewFailure(ticket, error) {
 		if (ticket !== videoRequest) return;
@@ -243,7 +266,7 @@ export function createDevices(get, actions, setOutput, notify) {
 		if (!get('video').checked || state?.phase !== 'idle' || state.voiceOnly) return;
 		const ticket = { abort: new AbortController() };
 		videoRequest = ticket;
-		setText(message, '');
+		showResult('');
 		try {
 			const stream = await navigator.mediaDevices.getUserMedia({
 				video: {
@@ -269,6 +292,7 @@ export function createDevices(get, actions, setOutput, notify) {
 				preview.srcObject = new MediaStream([effect.track]);
 			} else preview.srcObject = stream;
 			preview.hidden = false;
+			get('enable-preview').hidden = true;
 			enumerate();
 		} catch {
 			previewFailure(ticket, tr('deviceError'));
@@ -284,7 +308,8 @@ export function createDevices(get, actions, setOutput, notify) {
 			clearTimeout(test.end);
 			test = null;
 		}
-		volume.hidden = true;
+		quickVolume.hidden = volume.hidden = true;
+		setText(get('quick-mic').querySelector('span'), tr('quickMic'));
 		volume.value = 0;
 		setText(get('test-mic').querySelector('span'), tr('testMic'));
 	}
@@ -294,8 +319,9 @@ export function createDevices(get, actions, setOutput, notify) {
 		if (get('listen').checked || state?.phase !== 'idle') return;
 		const probe = { abort: new AbortController() };
 		test = probe;
-		setText(message, '');
+		showResult('');
 		setText(get('test-mic').querySelector('span'), tr('stopTest'));
+		setText(get('quick-mic').querySelector('span'), tr('stopTest'));
 		try {
 			const ctx = audioContext();
 			probe.context = ctx;
@@ -327,11 +353,11 @@ export function createDevices(get, actions, setOutput, notify) {
 			node.fftSize = 512;
 			ctx.createMediaStreamSource(new MediaStream([probe.device.track])).connect(node);
 			const data = new Float32Array(node.fftSize);
-			volume.hidden = false;
+			quickVolume.hidden = volume.hidden = false;
 			probe.timer = setInterval(() => {
 				node.getFloatTimeDomainData(data);
 				const power = data.reduce((sum, v) => sum + v * v, 0);
-				volume.value = Math.min(1, Math.sqrt(power / data.length) * 7);
+				quickVolume.value = volume.value = Math.min(1, Math.sqrt(power / data.length) * 7);
 			}, 80);
 			probe.end = setTimeout(stopTest, 15000);
 			stream.getAudioTracks()[0].onended = () => {
@@ -341,12 +367,12 @@ export function createDevices(get, actions, setOutput, notify) {
 		} catch {
 			if (test !== probe) return;
 			stopTest();
-			setText(message, tr('deviceError'));
+			showResult(tr('deviceError'));
 		}
 	}
 
 	async function testSpeaker() {
-		setText(message, '');
+		showResult('');
 		let finish;
 		try {
 			const ctx = audioContext();
@@ -378,7 +404,7 @@ export function createDevices(get, actions, setOutput, notify) {
 			setTimeout(finish, 2000);
 			await audio.play();
 		} catch {
-			if (!finish || tones.has(finish)) setText(message, tr('speakerError'));
+			if (!finish || tones.has(finish)) showResult(tr('speakerError'));
 			finish?.();
 		}
 	}
@@ -387,6 +413,7 @@ export function createDevices(get, actions, setOutput, notify) {
 		network?.abort();
 		const check = new AbortController();
 		network = check;
+		showResult(tr('checking'));
 		const started = performance.now();
 		const timeout = setTimeout(() => check.abort(), 5000);
 		try {
@@ -400,9 +427,9 @@ export function createDevices(get, actions, setOutput, notify) {
 			});
 			if (!result.ok) throw new Error('Unavailable');
 			if (network === check)
-				setText(message, tr('latency') + ' · ' + Math.round(performance.now() - started) + ' ms');
+				showResult(tr('latency') + ' · ' + Math.round(performance.now() - started) + ' ms');
 		} catch {
-			if (network === check) setText(message, tr('networkError'));
+			if (network === check) showResult(tr('networkError'));
 		} finally {
 			clearTimeout(timeout);
 		}
@@ -422,7 +449,7 @@ export function createDevices(get, actions, setOutput, notify) {
 		level.value = 'strong';
 		paintSettings();
 		previousNotice = null;
-		setText(message, '');
+		showResult('');
 	}
 	function reset() {
 		clear();
@@ -436,6 +463,10 @@ export function createDevices(get, actions, setOutput, notify) {
 		const voiceOnly = next?.voiceOnly;
 		const listener = active ? next.listenOnly : get('listen').checked;
 		settingsUI(next, active, listener, voiceOnly);
+		if (!active) paintInputs();
+		get('quick-mic').hidden = listener;
+		get('flip').hidden = !active || !next.video || camera.options.length < 3;
+		get('flip').disabled = get('switch-camera').disabled = !!next?.busy || !!next?.reconnecting;
 		show('local-test', !active);
 		show('test-mic', !active && !listener);
 		show('mic-id', !listener);
@@ -457,16 +488,32 @@ export function createDevices(get, actions, setOutput, notify) {
 	speaker.onchange = async () => {
 		if (!(await setOutput(speaker.value))) {
 			speaker.value = '';
-			setText(message, tr('speakerError'));
+			showResult(tr('speakerError'));
 		}
 	};
-	get('test-net').onclick = checkLatency;
+	get('test-net').onclick = get('quick-net').onclick = checkLatency;
 	get('video').onchange = previewCamera;
-	get('test-mic').onclick = testMic;
-	get('test-speaker').onclick = testSpeaker;
-	get('switch-camera').onclick = () => {
-		camera.selectedIndex = (camera.selectedIndex % (camera.options.length - 1)) + 1;
+	get('test-mic').onclick = get('quick-mic').onclick = testMic;
+	get('test-speaker').onclick = get('quick-speaker').onclick = testSpeaker;
+	get('switch-camera').onclick = get('flip').onclick = () => {
+		if (camera.options.length < 3) return;
+		const stream =
+			state.phase === 'active'
+				? state.participants.find((p) => p.local)?.stream
+				: videoRequest?.stream;
+		const id = stream?.getVideoTracks()[0]?.getSettings?.().deviceId || camera.value;
+		const options = Array.from(camera.options).slice(1);
+		const selected = options.findIndex((option) => option.value === id);
+		// Prefer a rear camera on phones with multiple lenses. On unknown
+		// hardware cycle the available devices instead of assuming their order.
+		const rear = /back|rear|environment|后置|背面/i;
+		const front = /front|user|前置|正面/i;
+		const match = options.at(selected)?.label || '';
+		const target = rear.test(match) ? front : front.test(match) ? rear : null;
+		camera.value =
+			(target && options.find((o) => o.value !== id && target.test(o.label)))?.value ||
+			options.at(((selected < 0 ? 0 : selected) + 1) % options.length).value;
 		camera.onchange();
 	};
-	return { render, enumerate, reset, clear, stopChecks, audioOptions, videoOptions };
+	return { render, enumerate, reset, clear, stopChecks, audioOptions, videoOptions, paintInputs };
 }

@@ -16,8 +16,8 @@ const dialog = (id, title, html) => `
 
 const setup = `
 	<div id="call-setup">
-		<div id="call-policy">
-			<strong data-call-label="roomPolicy"></strong>
+		<details id="call-policy">
+			<summary>${icon('gear')} <span data-call-label="roomPolicy"></span>${icon('expand')}</summary>
 			<div class="call-options">
 				<label class="call-field">
 					<span data-call-label="kind"></span>
@@ -39,7 +39,7 @@ const setup = `
 				<small data-call-label="unsaved"></small>
 				${button('configure', null, 'save', true)}
 			</div>
-		</div>
+		</details>
 		<div class="call-admission">
 			<div>
 				<strong id="call-policy-summary"></strong>
@@ -48,7 +48,16 @@ const setup = `
 			${button('request', null, 'request', true)}
 		</div>
 		<div id="call-ready">
-			${previewWindow}
+			<div class="call-checks">
+				${previewWindow}
+				<div id="call-probes">
+					${button('quick-mic', 'mic', 'quickMic', true)}
+					${button('quick-speaker', 'speaker', 'quickSpeaker', true)}
+					${button('quick-net', 'wifi', 'quickNetwork', true)}
+				</div>
+				<meter id="call-quick-volume" min="0" max="1" value="0" aria-label="Microphone" hidden></meter>
+				<output id="call-test-result" role="status"></output>
+			</div>
 			<div class="call-ready-options">
 				<label class="call-field" id="call-code">
 					<span data-call-label="access"></span>
@@ -59,9 +68,13 @@ const setup = `
 					<input type="checkbox" id="call-consent" autocomplete="off">
 					<span data-call-label="consent"></span>
 				</label>
+				<strong class="call-preflight-title" data-call-label="test"></strong>
+				<div class="call-input-switches">
+					<label class="call-check"><input type="checkbox" id="call-start-muted" autocomplete="off">${icon('mic')}<span></span></label>
+					<label class="call-check"><input type="checkbox" id="call-video" autocomplete="off">${icon('camera')}<span></span></label>
+				</div>
 				${check('listen', 'listen')}
-				${check('start-muted', 'mutedStart')}
-				<div class="call-actions">${check('video', 'video')}${check('preblur', 'blur')}</div>
+				${check('preblur', 'blur')}
 				<div class="call-actions call-start">
 					${button('setup-devices', 'gear', 'devices', true)}
 					<button type="button" id="call-join" disabled></button>
@@ -75,22 +88,24 @@ const toolbar = `
 	<div id="call-bottom">
 		<div id="call-share-bar" class="call-actions" hidden>
 			<strong id="call-share-state"></strong>
+			<div id="call-delivery"></div>
 			${button('pause', null, 'pause', true)}
 			${button('replace', null, 'move', true)}
 			${button('stop-share', null, 'shareOff', true)}
 		</div>
 		<div class="call-toolbar" role="group">
 			<div id="call-controls">
-				${button('mute', 'mic', 'mute')}
-				${button('camera', 'camera', 'camera')}
+				${button('mute', 'mic', 'mute', true)}
+				${button('camera', 'camera', 'camera', true)}
+				${button('flip', 'switch', 'facing')}
 				<div class="call-split">
 					${button('share', 'share', 'share')}
 					${button('share-options', 'expand', 'shareOptions')}
 				</div>
-				${button('hand', 'hand', 'hand')}
-				${button('react', 'smile', 'reactions')}
-				${button('captions', 'cc', 'captions')}
-				${button('board', 'board', 'board')}
+				<div id="call-social">
+					${button('hand', 'hand', 'hand', true)}
+					${button('react', 'smile', 'reactions', true)}
+				</div>
 				<button type="button" id="call-chat" data-tip="chat">${icon('chat')}<span id="call-unread" hidden></span></button>
 				${button('devices', 'gear', 'devices')}
 			</div>
@@ -151,12 +166,20 @@ export function panelTemplate() {
 			</div>
 			<span id="call-reconnect" hidden data-call-label="reconnecting"></span>
 			<div id="call-layout">
+				${button('immersive', 'duo', 'duo')}
 				${button('focus', 'grid', 'grid')}
 				${button('speaker', 'focus', 'speaker')}
 				${button('present', 'share', 'present')}
+				${button('zen', 'quiet', 'quiet')}
 			</div>
 			${button('full', 'fullscreen', 'fullscreenMeeting')}
 			<button type="button" id="call-people" data-tip="people">${icon('people')}<span id="call-count"></span><span id="call-requests" hidden></span></button>
+		</div>
+		<div id="call-extra" class="call-options" hidden>
+			${button('captions', 'cc', 'captions', true)}
+			${button('board', 'board', 'board', true)}
+			${button('save-data', 'wifi', 'saveData', true)}
+			<small data-call-label="dataHint"></small>
 		</div>
 		<div id="call-error" role="alert"></div>
 		<div id="call-notice" role="status"></div>

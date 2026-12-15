@@ -1,3 +1,4 @@
+import { attachChatResize } from './meeting-view-gestures.js';
 import { privacyHotkey, shortcutFor, showPrivacy, updatePrivacy } from './privacy-center.js';
 import { createMeetingTools } from './meeting-tools.js';
 import '../css/calls.css';
@@ -32,6 +33,7 @@ export function createCallView(actions) {
 	chatClose.hidden = true;
 	chatClose.innerHTML = icon('close');
 	panel.after(chatClose);
+	const labelResizer = attachChatResize(container, panel);
 
 	let current;
 	const preflight = new WeakSet();
@@ -40,14 +42,36 @@ export function createCallView(actions) {
 	let side = '';
 	let unread = 0;
 	let setupKey;
-	let layout = 'grid';
+	let layout = 'auto';
+	let quiet = false;
+	let priorQuality = 'auto';
 	let previousPresenter;
+	let hadCamera;
 	let previousPin;
 	let layoutBeforeShare;
 	let stage = false;
 	let lastVisible;
 	const active = () => current?.phase === 'active';
 	const tools = createMeetingTools(get, actions, notify);
+	const toolSheet = get('tools-dialog');
+	const extra = get('extra');
+	toolSheet.querySelector('.call-dialog-title').after(extra);
+	extra.hidden = false;
+	extra.addEventListener(
+		'click',
+		(event) => {
+			if (event.target.closest('button') && toolSheet.open) toolSheet.close();
+		},
+		true
+	);
+	const social = get('social');
+	function arrangeControls() {
+		const small = panel.clientWidth < 650;
+		if (small && social.parentElement !== extra) extra.prepend(social);
+		else if (!small && social.parentElement === extra) get('chat').before(social);
+	}
+	if (window.ResizeObserver) new ResizeObserver(arrangeControls).observe(panel);
+	else window.addEventListener('resize', arrangeControls);
 	const gallery = createGallery(
 		get,
 		{
@@ -103,6 +127,14 @@ export function createCallView(actions) {
 	}
 
 	const narrow = window.matchMedia('(max-width: 768px)');
+	// Mobile browsers can shrink only the visual viewport for a soft keyboard.
+	const viewport = window.visualViewport;
+	function viewportHeight() {
+		if (viewport && narrow.matches && viewport.scale === 1 && stage && side === 'chat')
+			container.style.setProperty('--meeting-height', Math.round(viewport.height) + 'px');
+		else container.style.removeProperty('--meeting-height');
+	}
+	viewport?.addEventListener('resize', viewportHeight);
 	if (window.ResizeObserver) {
 		const barSize = new ResizeObserver(() =>
 			container.style.setProperty('--meeting-controls', get('bottom').offsetHeight + 'px')
@@ -110,7 +142,11 @@ export function createCallView(actions) {
 		barSize.observe(get('bottom'));
 	}
 	function reportVisibility() {
-		const visible = active() && stage && !document.hidden && !(side === 'chat' && narrow.matches);
+		const visible =
+			active() &&
+			!document.hidden &&
+			!(side === 'chat' && narrow.matches) &&
+			(stage || panel.classList.contains('is-compact'));
 		if (active() && visible !== lastVisible) {
 			lastVisible = visible;
 			actions.visible(visible);
@@ -135,7 +171,7 @@ export function createCallView(actions) {
 		if (!stage || side === 'chat') return;
 		for (const change of records) {
 			for (const node of change.addedNodes) {
-				if (node.matches?.('.bubble.other')) unread++;
+				if (node.matches?.('.bubble.other') || node.querySelector?.('.bubble.other')) unread++;
 			}
 		}
 		updateUnread();
@@ -144,7 +180,9 @@ export function createCallView(actions) {
 
 	function setSide(target) {
 		side = target;
+		if (target && quiet) setQuiet(false);
 		container.dataset.callSide = side;
+		viewportHeight();
 		chatClose.hidden = side !== 'chat';
 		control('people', side === 'people', 'people');
 		control('chat', side === 'chat', 'chat');
@@ -159,6 +197,7 @@ export function createCallView(actions) {
 	chatClose.onclick = () => setSide('');
 	function expand(open) {
 		stage = !!(active() && open);
+		if (!stage) setQuiet(false);
 		container.classList.toggle('meeting-view', stage);
 		panel.classList.toggle('is-compact', active() && !stage);
 		body.hidden = !open;
@@ -215,6 +254,8 @@ export function createCallView(actions) {
 		get('allow-share').closest('label').hidden = get('multi-share').closest('label').hidden =
 			form.voiceOnly;
 		get('policy-save').hidden = !dirty;
+		get('policy').classList.toggle('has-changes', Boolean(dirty));
+		if (dirty && canEdit) get('policy').open = true;
 		get('configure').disabled = !dirty || !current.connected;
 		const here = mt && (owner || mt.admitted.includes(current.selfId));
 		const waiting = mt?.waiting.includes(current.selfId);
@@ -287,6 +328,7 @@ export function createCallView(actions) {
 		get('video').closest('label').hidden = current.voiceOnly;
 		get('preblur').closest('label').hidden = current.voiceOnly || !current.blurSupported;
 		get('start-muted').disabled = get('listen').checked;
+		devices.paintInputs();
 		join.disabled =
 			!ready ||
 			!supported ||
@@ -396,12 +438,25 @@ export function createCallView(actions) {
 		}
 		if (current.pinned && current.pinned !== previousPin) layout = 'speaker';
 		previousPin = current.pinned;
-		control('focus', layout === 'grid', 'grid');
-		control('speaker', layout === 'speaker', 'speaker');
-		control('present', layout === 'present', 'present');
+		const pair = current.participants.length === 2 && !current.voiceOnly;
+		const effective =
+			layout === 'auto' ? (pair ? 'duo' : current.focus ? 'speaker' : 'grid') : layout;
+		get('immersive').hidden = !pair;
+		control('immersive', effective === 'duo', 'duo');
+		control('focus', effective === 'grid', 'grid');
+		control('speaker', effective === 'speaker', 'speaker');
+		control('present', effective === 'present', 'present');
 		get('present').hidden = !presenter;
-		gallery.render(current, layout);
+		gallery.render(current, effective);
 	}
+	function setQuiet(value) {
+		quiet = value;
+		panel.classList.toggle('call-quiet', quiet);
+		control('zen', quiet, quiet ? 'exitQuiet' : 'quiet');
+		if (quiet && side) setSide('');
+	}
+	onclick('zen', () => setQuiet(!quiet));
+	onclick('immersive', () => chooseLayout('auto'));
 	onclick('focus', () => chooseLayout('grid'));
 	onclick('speaker', () => chooseLayout('speaker'));
 	onclick('present', () => chooseLayout('present'));
@@ -431,6 +486,13 @@ export function createCallView(actions) {
 			actions.blur();
 	});
 	get('quality').onchange = () => actions.quality(get('quality').value);
+	onclick('save-data', () => {
+		if (current.qualityMode === 'low') actions.quality(priorQuality);
+		else {
+			priorQuality = current.qualityMode || 'auto';
+			actions.quality('low');
+		}
+	});
 	onclick('hand', () => actions.hand());
 	onclick('react', () => showDialog('reaction'));
 	get('reactions').onclick = (event) => {
@@ -499,7 +561,8 @@ export function createCallView(actions) {
 	document.addEventListener('keydown', (event) => {
 		if (event.defaultPrevented || event.repeat || document.querySelector('dialog[open]')) return;
 		if (event.key === 'Escape') {
-			if (side) setSide('');
+			if (quiet) setQuiet(false);
+			else if (side) setSide('');
 			else if (!body.hidden) {
 				expand(false);
 				toggle.focus();
@@ -543,6 +606,17 @@ export function createCallView(actions) {
 			busy
 		);
 		control('camera', current.video, current.video ? 'cameraOff' : 'camera', busy);
+		control('save-data', current.qualityMode === 'low', 'saveData', busy);
+		setText(
+			get('mute').querySelector('span'),
+			tr(current.listenOnly ? 'listener' : current.muted ? 'micOff' : 'micOn')
+		);
+		setText(get('camera').querySelector('span'), tr(current.video ? 'camOn' : 'camOff'));
+		setText(
+			get('captions').querySelector('span'),
+			tr(current.captions ? 'stopCaptions' : 'captions')
+		);
+		control('zen', quiet, quiet ? 'exitQuiet' : 'quiet');
 		control(
 			'share',
 			current.screen,
@@ -556,6 +630,7 @@ export function createCallView(actions) {
 		get('share-bar').hidden = !current.screen;
 		setText(get('share-state'), tr(current.screenPaused ? 'paused' : 'screen'));
 		control('hand', current.hand, current.hand ? 'lower' : 'hand');
+		setText(get('hand').querySelector('span'), tr(current.hand ? 'lower' : 'hand'));
 		control('blur', current.blur, 'blur', busy || current.hasBackground);
 		control('board', current.board, 'board');
 		control('captions', current.captions, current.captions ? 'stopCaptions' : 'captions');
@@ -585,7 +660,10 @@ export function createCallView(actions) {
 			clearInputs();
 			if (changed || idle) devices.reset();
 			previousPresenter = previousPin = null;
-			layout = state.focus ? 'speaker' : 'grid';
+			layout = layoutBeforeShare = 'auto';
+			priorQuality = 'auto';
+			get('policy').open = false;
+			setQuiet(false);
 			setupKey = null;
 			if (live) timer = setInterval(updateClock, 1000);
 			else {
@@ -645,6 +723,8 @@ export function createCallView(actions) {
 		label(get('leave'), leaveLabel);
 		setText(get('leave').querySelector('span'), leaveLabel);
 		devices.render(state);
+		if (live && state.video && !hadCamera) devices.enumerate();
+		hadCamera = live && state.video;
 		if (idle) {
 			renderSetup();
 			if (
@@ -662,6 +742,7 @@ export function createCallView(actions) {
 		members.render(state, side);
 		tools.render(state);
 		updatePrivacy(state);
+		state.renderHealth?.(panel);
 		if (state.securityNotice && state.securityNotice !== lastNotice) {
 			lastNotice = state.securityNotice;
 			if (Date.now() - lastNotice.at < 3500) notify(lastNotice.message);
@@ -670,6 +751,9 @@ export function createCallView(actions) {
 
 	function localizePanel() {
 		localize(panel);
+		labelResizer();
+		label(get('layout'), tr('chooseLayout'));
+		setText(get('hand').querySelector('span'), tr('hand'));
 		label(panel, tr('room'));
 		label(chatClose, tr('close'));
 		label(get('controls'), tr('controls'));
