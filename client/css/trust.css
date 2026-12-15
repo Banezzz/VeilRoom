@@ -53,6 +53,14 @@
 #chat-container .main-header {
 	box-shadow: none;
 }
+#chat-container .main-header-center {
+	min-width: 0;
+	flex: 1;
+}
+#chat-container .main-header :is(.main-header-members, .connection-status-badge, .main-header-right) {
+	white-space: nowrap;
+	flex-shrink: 0;
+}
 #chat-container .main-header .group-title {
 	font: 650 16px var(--font-sans);
 	letter-spacing: 0;

@@ -1,3 +1,4 @@
+import { chatPreview } from './meeting-chat-preview.js';
 import { checkVisibleMessages } from './chat-actions.js';
 import { attachChatResize } from './meeting-view-gestures.js';
 import { privacyHotkey, shortcutFor, showPrivacy, updatePrivacy } from './privacy-center.js';
@@ -53,6 +54,7 @@ export function createCallView(actions) {
 	let stage = false;
 	let lastVisible;
 	const active = () => current?.phase === 'active';
+	const preview = chatPreview(chatArea, () => expand(true), syncPreview);
 	const tools = createMeetingTools(get, actions, notify);
 	const toolSheet = get('tools-dialog');
 	const extra = get('extra');
@@ -179,12 +181,15 @@ export function createCallView(actions) {
 		);
 		barSize.observe(get('bottom'));
 	}
+	function syncPreview() {
+		preview.render(current, active() && (side === 'chat' || !stage));
+		reportVisibility();
+	}
 	function reportVisibility() {
 		const visible =
 			active() &&
 			!document.hidden &&
-			!(side === 'chat' && narrow.matches) &&
-			(stage || panel.classList.contains('is-compact'));
+			(preview.visible || (stage && (side !== 'chat' || !narrow.matches)));
 		if (active() && visible !== lastVisible) {
 			lastVisible = visible;
 			actions.visible(visible);
@@ -210,13 +215,16 @@ export function createCallView(actions) {
 		chatClose.hidden = side !== 'chat';
 		control('people', side === 'people', 'people');
 		control('chat', side === 'chat', 'chat');
+		syncPreview();
 		if (side === 'chat' || !stage) {
 			chatArea.scrollTop = chatArea.scrollHeight;
 			checkVisibleMessages();
 		}
 		if (current) members.render(current, side);
-		reportVisibility();
 	}
+	chatClose.onmousedown = (event) => {
+		if (document.activeElement === composer) event.preventDefault();
+	};
 	chatClose.onclick = () => setSide('');
 	function expand(open) {
 		if (open) dismissKeyboard();
@@ -238,7 +246,6 @@ export function createCallView(actions) {
 		expand(body.hidden);
 		if (current?.phase === 'idle') updateForm();
 	};
-	onclick('mini', () => expand(true));
 	onclick('chat', () => {
 		if (!stage) expand(true);
 		setSide(side === 'chat' ? '' : 'chat');
@@ -722,6 +729,7 @@ export function createCallView(actions) {
 		const live = active();
 		const count = mt?.participants.length || 0;
 		if (transition) {
+			preview.reset();
 			closeDialogs();
 			clearInterval(timer);
 			notify();
@@ -823,8 +831,10 @@ export function createCallView(actions) {
 				expand(true);
 			}
 		}
-		if (live) renderActive();
-		else get('mute-request').hidden = get('share-bar').hidden = true;
+		if (live) {
+			renderActive();
+			syncPreview();
+		} else get('mute-request').hidden = get('share-bar').hidden = true;
 		members.render(state, side);
 		tools.render(state);
 		updatePrivacy(state);

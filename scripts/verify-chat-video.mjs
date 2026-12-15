@@ -189,6 +189,64 @@ try {
 	await switchTo(1);
 	await hideAndRestore(1);
 	await screenshot('chat-phone');
+	phase = 'keyboard and chat delivery';
+	await host.locator('.input-message-input-init').focus();
+	await host.keyboard.type('Keyboard test');
+	await host.evaluate(() => {
+		for (const [key, value] of Object.entries({
+			height: 390,
+			width: 369,
+			offsetTop: 40,
+			offsetLeft: 8,
+		}))
+			Object.defineProperty(visualViewport, key, { value, configurable: true });
+		visualViewport.dispatchEvent(new Event('resize'));
+	});
+	await host.waitForFunction(() =>
+		[
+			'#call-chat-preview',
+			'#call-chat-close',
+			'#call-chat-hide',
+			'#call-leave',
+			'#chat-area',
+			'.input-message-input-init',
+		].every((selector) => {
+			const el = document.querySelector(selector);
+			const r = el.getBoundingClientRect();
+			return (
+				r.top >= 40 &&
+				r.bottom <= 430 &&
+				r.height > 0 &&
+				el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+			);
+		})
+	);
+	await screenshot('chat-keyboard');
+	await host.keyboard.press('Enter');
+	await pages[1].waitForFunction(() =>
+		document.getElementById('chat-area').textContent.includes('Keyboard test')
+	);
+	await host.evaluate(() => {
+		for (const key of ['height', 'width', 'offsetTop', 'offsetLeft']) delete visualViewport[key];
+		visualViewport.dispatchEvent(new Event('resize'));
+	});
+	await videoOf(1);
+	phase = 'screen preview';
+	await pages[1].click('#call-share');
+	await pages[1].click('#call-share-source');
+	await host.click('#call-chat-source');
+	await host.waitForFunction(
+		() => document.querySelector('#call-chat-preview video').videoWidth === 640
+	);
+	await screenshot('chat-share');
+	await pages[1].click('#call-pause');
+	await host.waitForFunction(() => !document.querySelector('#call-chat-preview video').srcObject);
+	await pages[1].click('#call-pause');
+	await host.waitForFunction(
+		() => document.querySelector('#call-chat-preview video').videoWidth === 640
+	);
+	await pages[1].click('#call-stop-share');
+	await videoOf(1);
 	phase = 'close chat';
 	await host.click('#call-chat-close');
 	await released();
@@ -197,6 +255,13 @@ try {
 	await videoOf(1);
 	await switchTo(2);
 	await screenshot('compact-phone');
+	assert(
+		await host.evaluate(() => {
+			const header = document.querySelector('#main-header');
+			return header.scrollWidth <= header.clientWidth + 1;
+		}),
+		'Long room names must not push actions outside the header'
+	);
 	await host.setViewportSize(desktop);
 	await hideAndRestore(2);
 	await screenshot('compact-desktop');
