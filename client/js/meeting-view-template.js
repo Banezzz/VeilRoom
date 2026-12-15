@@ -56,6 +56,7 @@ const setup = `
 					${button('quick-net', 'wifi', 'quickNetwork', true)}
 				</div>
 				<meter id="call-quick-volume" min="0" max="1" value="0" aria-label="Microphone" hidden></meter>
+				<output class="call-mic-result" id="call-quick-mic-result" role="status"></output>
 				<output id="call-test-result" role="status"></output>
 			</div>
 			<div class="call-ready-options">

@@ -71,7 +71,7 @@ function loadNoiseModule(signal) {
 // Muting gates BOTH the processor input and the transmitted track.
 export async function createLocalAudio(
 	raw,
-	{ signal, muted, noise, mutedDetection, onNotice, onFailure }
+	{ signal, muted, noise, mutedDetection, onNotice, onFailure, preflightContext }
 ) {
 	let context, monitor, timer, processor, input, detector, destination;
 	let outgoing = raw;
@@ -125,7 +125,7 @@ export async function createLocalAudio(
 		const Audio = Context();
 		if (noise && !canDenoise()) throw new Error('noise');
 		if (Audio) {
-			context = noise ? new Audio({ sampleRate: 48000 }) : new Audio();
+			context = preflightContext ?? (noise ? new Audio({ sampleRate: 48000 }) : new Audio());
 			monitor = context.createAnalyser();
 			monitor.fftSize = 2048;
 			const data = new Float32Array(monitor.fftSize);

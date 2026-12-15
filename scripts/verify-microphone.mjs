@@ -1,0 +1,220 @@
+// Optional browser check against a local Worker and the built client.
+// Only the input device and interruptions are simulated. The meter uses Web Audio.
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createRequire } from 'node:module';
+
+const pw = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright');
+function syntheticMic() {
+	const Native = window.AudioContext;
+	const test = (window.micLab = {
+		mode: 'pause',
+		tracks: [],
+		contexts: [],
+		resumes: 0,
+		playback: 0,
+	});
+	window.AudioContext = class extends Native {
+		constructor(options) {
+			super(options);
+			test.contexts.push(this);
+		}
+		resume() {
+			test.resumes++;
+			if (test.mode === 'blocked' && test.hold) return new Promise(() => {});
+			return super.resume();
+		}
+	};
+	const connect = AudioNode.prototype.connect;
+	AudioNode.prototype.connect = function (node, ...args) {
+		if (node === this.context.destination) test.playback++;
+		return connect.call(this, node, ...args);
+	};
+	navigator.mediaDevices.getUserMedia = async ({ audio, video }) => {
+		if (!audio || video) throw Error('Expected microphone only');
+		if (test.mode === 'denied') throw new DOMException('Blocked', 'NotAllowedError');
+		const ctx = test.contexts.at(-1);
+		test.source ||= new Native();
+		const source = test.source;
+		await source.resume();
+		const tone = source.createOscillator();
+		const gain = source.createGain();
+		gain.gain.value = test.mode === 'silent' ? 0 : 0.01;
+		const out = source.createMediaStreamDestination();
+		tone.connect(gain).connect(out);
+		tone.start();
+		tone.stop(source.currentTime + 20);
+		const track = out.stream.getAudioTracks()[0];
+		if (test.mode === 'muted') Object.defineProperty(track, 'muted', { value: true });
+		test.tracks.push(track);
+		if (test.mode === 'late')
+			await new Promise((resolve) => {
+				test.grant = resolve;
+			});
+		if (test.mode === 'pause' || test.mode === 'blocked') {
+			await ctx.suspend();
+			test.hold = true;
+		}
+		return out.stream;
+	};
+}
+
+async function verify(name, origin) {
+	const browser = await pw[name].launch({
+		headless: true,
+		...(name === 'chromium' && process.env.CHROME_BIN
+			? { executablePath: process.env.CHROME_BIN }
+			: {}),
+	});
+	try {
+		const page = await browser.newPage({
+			...(name === 'webkit' ? pw.devices['iPhone 15'] : pw.devices['Pixel 7']),
+			locale: 'en-US',
+		});
+		const errors = [];
+		page.on('pageerror', (e) => errors.push(e.name));
+		page.setDefaultTimeout(12000);
+		await page.addInitScript(syntheticMic);
+		await page.goto(origin);
+		await page.fill('#userName', 'MicCheck');
+		await page.fill('#roomName', randomBytes(10).toString('hex'));
+		await page.fill('#password', randomBytes(16).toString('hex'));
+		await page.click('#login-form .login-btn');
+		await page.click('#call-toggle');
+		const quick = '#call-quick-mic';
+		const waitStatus = (text) =>
+			page.waitForFunction(
+				(value) => document.querySelector('#call-quick-mic-result').textContent.includes(value),
+				text
+			);
+		const stopped = () =>
+			page.waitForFunction(
+				() =>
+					micLab.tracks.every((t) => t.readyState === 'ended') &&
+					micLab.contexts.every((c) => c.state === 'closed')
+			);
+		const mode = (value) =>
+			page.evaluate((value) => {
+				micLab.mode = value;
+				micLab.hold = false;
+			}, value);
+		await page.click(quick);
+		await waitStatus('Sound detected');
+		assert(
+			await page.evaluate(
+				() => micLab.contexts.length === 1 && document.querySelector('#call-quick-volume').value > 0
+			)
+		);
+		await page.evaluate(() => micLab.contexts[0].suspend());
+		await page.waitForFunction(() => micLab.contexts[0].state === 'running' && micLab.resumes >= 3);
+		await page.click(quick);
+		await stopped();
+		console.log('PASS', name, 'post-grant and in-test resumption, quiet input, manual stop');
+		for (const [scenario, result] of [
+			['blocked', 'interrupted'],
+			['muted', 'interrupted'],
+			['denied', 'Allow microphone'],
+			['silent', 'No sound detected'],
+		]) {
+			await mode(scenario);
+			await page.click(quick);
+			if (scenario === 'silent') await waitStatus('No sound yet');
+			await waitStatus(result);
+			await stopped();
+			assert.equal(await page.innerText(quick), 'Retry mic');
+			console.log('PASS', name, scenario, 'and retry');
+		}
+		await mode('normal');
+		await page.click(quick);
+		await waitStatus('Sound detected');
+		await page.check('#call-listen');
+		await stopped();
+		assert(!(await page.isVisible(quick)));
+		await page.uncheck('#call-listen');
+		await mode('late');
+		await page.click(quick);
+		await page.waitForFunction(() => !!micLab.grant);
+		await page.click('#call-toggle');
+		await page.evaluate(() => micLab.grant());
+		await stopped();
+		await page.click('#call-toggle');
+		await mode('normal');
+		await page.click('#call-setup-devices');
+		await page.click('#call-test-mic');
+		await waitStatus('Sound detected');
+		assert.match(await page.innerText('#call-mic-result'), /Sound detected/);
+		await page.evaluate(() => micLab.tracks.at(-1).stop());
+		await waitStatus('interrupted');
+		await stopped();
+		if (await page.isVisible('#call-noise')) {
+			await page.check('#call-noise');
+			await page.click('#call-test-mic');
+			await page.waitForFunction(
+				() =>
+					!document.querySelector('#call-volume').hidden ||
+					document
+						.getElementById('call-mic-result')
+						.textContent.includes('noise reduction could not start')
+			);
+			if (await page.isVisible('#call-volume')) {
+				assert(
+					await page.evaluate(
+						() => micLab.contexts.filter((c) => c.state === 'running').length === 1
+					)
+				);
+				console.log('PASS', name, 'noise filter startup with one running context');
+				await page.uncheck('#call-noise');
+			} else {
+				assert.equal(name, 'webkit');
+				assert(await page.isChecked('#call-noise'));
+				assert.match(
+					await page.innerText('#call-test-mic'),
+					/Turn off AI noise reduction and retry/
+				);
+				console.log('PASS', name, 'blocked filter stops capture and requires explicit opt-out');
+			}
+			await stopped();
+			await page.click('#call-test-mic');
+			assert(!(await page.isChecked('#call-noise')));
+			await waitStatus('Sound detected');
+		} else await page.click('#call-test-mic');
+		await page.click('#call-devices-dialog [data-close]');
+		await stopped();
+		await page.click(quick);
+		await waitStatus('Sound detected');
+		await page.waitForFunction(() => document.querySelector('#call-quick-volume').hidden, null, {
+			timeout: 18000,
+		});
+		await stopped();
+		assert.match(await page.innerText('#call-quick-mic-result'), /Sound detected/);
+		console.log('PASS', name, 'automatic stop with final result');
+		assert.equal(await page.evaluate(() => micLab.playback), 0);
+		assert.deepEqual(errors, []);
+		console.log('PASS', name, 'listen-only, late grant, device settings, cleanup, no playback');
+	} finally {
+		await browser.close();
+	}
+}
+
+const dir = mkdtempSync(join(tmpdir(), 'veilroom-mic-'));
+let local;
+try {
+	local = await (
+		await import('wrangler')
+	).unstable_dev('worker/index.js', {
+		config: 'wrangler.toml',
+		port: 0,
+		ip: '127.0.0.1',
+		local: true,
+		persistTo: dir,
+		logLevel: 'error',
+		experimental: { disableExperimentalWarning: true, disableDevRegistry: true },
+	});
+	for (const name of ['webkit', 'chromium']) await verify(name, 'http://127.0.0.1:' + local.port);
+} finally {
+	await local?.stop();
+	rmSync(dir, { recursive: true, force: true });
+}
