@@ -244,6 +244,35 @@ describe('isolated operator dashboard and account budget', () => {
 		expect([...values.values()]).toEqual([900]);
 	});
 
+	it.each([0, 1500])(
+		'keeps an active guard when a parallel read started %i ms earlier finishes late',
+		async (lag) => {
+			const env = { ...config };
+			const { tickets } = managedFixture(env);
+			const slow = Promise.withResolvers();
+			const started = Promise.withResolvers();
+			api.mockImplementationOnce(() => {
+				started.resolve();
+				return slow.promise;
+			});
+			const session = '/api/calls/sfu/sessions/new';
+			const first = request(env, main, session, tickets.sfu[0]);
+			await started.promise;
+			vi.advanceTimersByTime(lag);
+			api.mockResolvedValueOnce(result({ ...empty, turn: [row('2026-03-01', 901e9)] }));
+			expect((await (await request(env)).json()).blocked).toBe(true);
+			api.mockResolvedValueOnce(Response.json({ sessionId: 'd'.repeat(64) }));
+			slow.resolve(result({ ...empty, turn: [row('2026-03-01', 899e9)] }));
+			const status = (await first).status;
+			const latest = await (await request(env)).json();
+			expect({ status, blocked: latest.blocked, issued: api.mock.calls.length > 2 }).toEqual({
+				status: 429,
+				blocked: true,
+				issued: false,
+			});
+		}
+	);
+
 	it('refreshes at midnight even inside the cache window', async () => {
 		const env = { ...config };
 		vi.setSystemTime(new Date('2026-12-31T23:59:59Z'));
