@@ -27,12 +27,14 @@ async function keyFor(secret, share) {
 	);
 }
 
-export async function sealInvite({ room, password, kind, muted }, grant) {
+export async function sealInvite({ room, password, kind, muted, needsPassword }, grant) {
 	const channel = sha256Hex(room);
 	const secret = crypto.getRandomValues(new Uint8Array(32));
 	const iv = crypto.getRandomValues(new Uint8Array(12));
 	const prefix = [channel, grant?.i || 'room', kind].join('.');
-	const plaintext = encoder.encode(JSON.stringify([room, password, !!muted]));
+	const plaintext = encoder.encode(
+		JSON.stringify([room, password, !!muted, needsPassword ?? null])
+	);
 	try {
 		const cipher = await crypto.subtle.encrypt(
 			{ name: 'AES-GCM', iv, additionalData: encoder.encode(prefix) },
@@ -72,7 +74,7 @@ export async function openInvite(fragment, redeem) {
 		)
 	);
 	try {
-		const [room, password, muted] = JSON.parse(new TextDecoder().decode(plaintext));
+		const [room, password, muted, needsPassword] = JSON.parse(new TextDecoder().decode(plaintext));
 		if (
 			typeof room !== 'string' ||
 			!room.trim() ||
@@ -82,7 +84,13 @@ export async function openInvite(fragment, redeem) {
 			sha256Hex(room) !== channel
 		)
 			throw new Error('Invalid invitation');
-		return { room, password, kind, muted: muted === true };
+		return {
+			room,
+			password,
+			kind,
+			muted: muted === true,
+			...(typeof needsPassword === 'boolean' ? { needsPassword } : {}),
+		};
 	} finally {
 		secret.fill(0);
 		plaintext.fill(0);
@@ -172,6 +180,7 @@ export function showInvitations(rd) {
 			const payload = {
 				room: rd.roomName,
 				password: include.checked ? rd.password : '',
+				needsPassword: Boolean(rd.password && !include.checked),
 				kind: kind.value,
 				muted: muted.checked,
 			};
@@ -229,11 +238,21 @@ export function receiveInvitation(fragment, nickname = '') {
 		modal(`<header><h2>${title}</h2><button type="button" class="dismiss">×</button></header>
 		<p>${t('确认后兑换邀请。入会前仍可选择设备，摄像头和麦克风不会自动开启。', 'Confirm to redeem. Choose devices before joining. No capture starts automatically.')}</p>
 		<form><label>${t('昵称', 'Name')}<input name="nickname" required maxlength="32" autocomplete="off"></label>
-		<label>${t('房间密码（仅邀请不含密码时需要）', 'Room password, if not included')}<input type="password" name="password" autocomplete="off" maxlength="64"></label>
 		<button class="primary">${title}</button></form><p role="status"></p>`);
 	el.querySelector('.dismiss').onclick = () => el.close();
 	const form = el.querySelector('form');
 	form.elements.nickname.value = nickname;
+	const submit = form.querySelector('button');
+	let invite, secretInput;
+	el.addEventListener(
+		'close',
+		() => {
+			invite = null;
+			fragment = '';
+			if (secretInput) secretInput.value = '';
+		},
+		{ once: true }
+	);
 	form.onsubmit = async (e) => {
 		e.preventDefault();
 		const name = form.elements.nickname.value.trim();
@@ -244,21 +263,52 @@ export function receiveInvitation(fragment, nickname = '') {
 			);
 			return;
 		}
-		form.querySelector('button').disabled = true;
+		if (submit.disabled) return;
+		submit.disabled = true;
 		try {
-			const info = await openInvite(fragment, (channel, code) =>
-				window.NodeCrypt.redeem(window.config, channel, code)
-			);
-			if (!el.open) return;
-			window.joinRoom(
-				name,
-				info.room,
-				info.password || form.elements.password.value.trim(),
-				null,
-				null,
-				undefined,
-				{ kind: info.kind, muted: info.muted }
-			);
+			if (!invite) {
+				const info = await openInvite(fragment, (channel, code) =>
+					window.NodeCrypt.redeem(window.config, channel, code)
+				);
+				if (!el.open) return;
+				invite = info;
+				fragment = '';
+			}
+			// Only the authenticated payload can say whether a password was omitted.
+			// Older links do not distinguish a passwordless room from a name-only invite.
+			if (!invite.password && invite.needsPassword !== false && !secretInput) {
+				const label = document.createElement('label');
+				label.textContent = invite.needsPassword
+					? t('房间密码', 'Room password')
+					: t('房间密码（无密码可留空）', 'Room password (leave blank if none)');
+				secretInput = document.createElement('input');
+				Object.assign(secretInput, {
+					type: 'password',
+					name: 'password',
+					autocomplete: 'off',
+					maxLength: 64,
+					required: invite.needsPassword === true,
+				});
+				label.append(secretInput);
+				form.insertBefore(label, submit);
+				el.querySelector('[role=status]').textContent = t(
+					'此邀请未附带密码。',
+					'This invitation does not include a password.'
+				);
+				submit.disabled = false;
+				secretInput.focus();
+				return;
+			}
+			const password = invite.password || secretInput?.value.trim() || '';
+			if (invite.needsPassword && !password) {
+				submit.disabled = false;
+				secretInput.focus();
+				return;
+			}
+			window.joinRoom(name, invite.room, password, null, null, undefined, {
+				kind: invite.kind,
+				muted: invite.muted,
+			});
 			el.close();
 		} catch {
 			el.querySelector('[role=status]').textContent = t(

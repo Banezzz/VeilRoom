@@ -99,6 +99,7 @@ function randomName() {
 }
 function setMode(form, mode) {
 	form.dataset.mode = mode;
+	form.removeAttribute('data-invite-pasted');
 	document
 		.querySelectorAll('.door-switch button')
 		.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === mode)));
@@ -196,6 +197,8 @@ export function installEntryForm(form) {
 			)
 				throw Error();
 			input.value = '';
+			form.removeAttribute('data-invite-pasted');
+			room.required = true;
 			problem.textContent = '';
 			receiveInvitation(value, name.value.trim());
 		} catch {
@@ -212,6 +215,7 @@ export function installEntryForm(form) {
 	input.oninput = () => {
 		problem.textContent = '';
 		room.required = !input.value.trim();
+		form.toggleAttribute('data-invite-pasted', !room.required);
 	};
 	link.append(icon('link'), input, go);
 	const divider = document.createElement('div');
