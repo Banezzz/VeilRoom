@@ -235,3 +235,21 @@ it('reserves admission for rotated seats without raising the normal session burs
 		vi.useRealTimers();
 	}
 });
+
+it('never uses the first-placement missing-probe penalty as evidence for a live upgrade', () => {
+	const a = { scores: { n1: 90, n2: 1 } },
+		b = { scores: { n2: 1 } };
+	const room = {
+		members: new Map([
+			['a', { lease: a }],
+			['b', { lease: b }],
+		]),
+		meta: { mediaRoute: 'n1', mode: 'sfu' },
+	};
+	const upgrade = () => groupUpgrade(reports.slice(0, 2), room, groupScores(room));
+	expect(upgrade()).toBeNull();
+	b.scores = { n1: 90 };
+	expect(upgrade()).toBeNull();
+	b.scores.n2 = 1;
+	expect(upgrade()).toBe('n2');
+});
