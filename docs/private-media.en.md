@@ -13,7 +13,7 @@ These examples use fictional domains and documentation addresses. Each path may 
 | `self-hosted` | Worker or managed Node.js build | Only independent gateways. |
 | `hybrid` | Worker | Prefer private gateways and allow metered Cloudflare fallback. |
 
-The room owner still chooses direct, TURN, SFU or automatic. Each managed meeting uses one route. The standalone controller keeps seats in a single process. Do not distribute WebSockets across independent controller replicas.
+The room owner still chooses direct, TURN, SFU or automatic. Each meeting uses one coordinated routing plan. The standalone controller keeps seats in a single process. Do not distribute WebSockets across independent controller replicas.
 
 ## Local forwarding and browser probes
 
@@ -40,9 +40,9 @@ docker compose --env-file "$cfg" -f "$first" -f "$second" up -d --build
 
 **Privacy and path selection**. Enable `probe: true` on every entry of a pool with at least two nodes. The pre-join checkbox allows opting out. Chat, direct calls and unauthorized seats send no probes. Use a unique ID, key, hostname and address per entry. Confirm probe support before enabling an expanded pool.
 
-One authorized seat can request one batch. The browser sends eight small messages per candidate over unordered WebRTC data channels with retransmission disabled. No media or chat content is used. Candidates see the connecting IP and browsers see public gateway addresses. Round-trip time, variation and unanswered samples estimate path quality. Real RTP loss under load and TURN forwarding performance may differ. Blocked or unsuccessful probes fall back to server scoring.
+Each seat can request a rate-limited batch. The browser sends eight small messages per candidate over unordered WebRTC data channels with retransmission disabled. No media or chat content is used. Candidates see the connecting IP and browsers see public gateway addresses. Round-trip time, variation and unanswered samples estimate path quality. Real RTP loss under load and TURN forwarding performance may differ. Blocked or unsuccessful probes fall back to server scoring.
 
-The group blends average and worst participant costs. Measured client paths contribute 65% and host telemetry 35%. Only eligible routes qualify. The controller tracks the actual roster without asking the host for a headcount. After a change, require at least two reports, a ten-second settling period, issued media resources and a 15-point improvement before switching the entire meeting. Wait at least 90 seconds after a move for another quality adjustment. Reserve the final two of five moves for failures. This can briefly interrupt media and rotates keys. Opting out preserves the common room path. Only temporary seat scores are retained. Raw samples are excluded from historical metrics. The current design uses one SFU per meeting and has no inter-SFU cascade.
+The group blends average and worst participant costs. Measured client paths contribute 65% and host telemetry 35%. Only eligible routes qualify. The controller tracks the actual roster without asking the host for a headcount. After a change, require at least two reports, a ten-second settling period, issued media resources and a 15-point improvement before switching the entire meeting. Wait at least 90 seconds after a move for another quality adjustment. Reserve the final two of five moves for failures. This can briefly interrupt media and rotates keys. Opting out preserves the common room path. Only temporary seat scores are retained. Raw samples are excluded from historical metrics. Cascading is optional and described below.
 
 ## Network boundary
 
@@ -134,7 +134,7 @@ The private pool file is a JSON array of opaque IDs, gateway control origins, pu
 Each path pairs a gateway with an SFU. Repeat steps 1–3 with different public IPv4 addresses, control origins and keys. Append the new unique entry to the same private pool, preserving the ticket secret, existing IDs and policies. Verify signed health, relay hairpin, UDP probes and actual selected ICE addresses. A single gateway remains a single point of failure.
 
 - Each eligible path can accept meetings. Score control and private latency, loss, jitter, egress utilization, load and occupied sessions with weights 30/20/15/15/10/10. Divide by operator weight. A random meeting ID samples the weighted choices, favoring lower scores. The optional probes above add participant-side measurements.
-- All participants stay on one path. Drain excludes new meetings. Off, hard policy limits or two failed health checks trigger coordinated failover. Active browsers request checks about every eight seconds. Rotate the meeting ID, lease epochs and media keys, retaining the original expiry. Reuse capture tracks, mute state and active presentations when possible. A pause is possible. Suspended tabs or failed negotiations may require rejoining. Allow at most five moves per meeting. With no alternative, end managed calls and keep chat. Never fall back to direct without consent.
+- All participants follow the same plan. Drain excludes new meetings. Off, hard policy limits or two failed health checks trigger coordinated failover. Active browsers request checks about every eight seconds. Rotate the meeting ID, lease epochs and media keys, retaining the original expiry. Reuse capture tracks, mute state and active presentations when possible. A pause is possible. Suspended tabs or failed negotiations may require rejoining. Allow at most five moves per meeting. With no alternative, end managed calls and keep chat. Never fall back to direct without consent.
 - Hybrid exhausts eligible local paths before considering cloud. Require verified usage and cap cloud issuance at the lowest of 900 GB, the configured ceiling and the operator limit. Self-hosted mode never issues cloud credentials. Existing TURN credentials can outlive a policy update. Analytics delays can cause overage.
 
 ### Measurement and privacy
@@ -160,3 +160,52 @@ bash scripts/verify-private-media.sh
 The script builds disposable images, generates temporary credentials, and runs on internal Docker networks without public listeners. It checks operator access, drain and selection across two gateways, backup routing with a failed primary UDP forwarder, ten-person SFU, shaped TURN and SFU calls, shared audio and video, pause and teardown. The lab requires container netem support. Use no real credentials, meetings or media.
 
 Before public rollout, check HTTPS, TURN hairpinning, external UDP reachability, failover, limits and route separation from independent networks. Check ICE, SDP, network responses, dashboard, errors and logs for origin identifiers. Stop rollout if a private boundary is missing or any origin address leaks. To roll back, drain nodes, wait for calls to end, restore the previous controller configuration and revision, then stop the dedicated components. Keep the counters volume.
+
+## Cascading and planned handover
+
+No participant estimate is required. Single-node service is the default. To enable regional forwarding, set measured round-trip times for pairs of private operator entries. IDs follow inventory order. The values below are examples.
+
+```json
+[
+ {"control":"https://one.example.com","ingress":"192.0.2.10","overlay":"local-sfu","probe":true,"links":{"n2":130,"n3":190}},
+ {"control":"https://two.example.com","ingress":"192.0.2.11","overlay":"local-sfu","probe":true,"links":{"n1":130,"n3":160}},
+ {"control":"https://three.example.com","ingress":"192.0.2.12","overlay":"local-sfu","probe":true,"links":{"n1":190,"n2":160}}
+]
+```
+
+Upgrade all gateways and origins first. Add reciprocal `links` to the existing private pool without replacing any key. Allow egress to the approved HTTPS control endpoints and their DNS resolvers. The proxy for `POST /v1/control` must support long streaming responses with no body logging, caching or response buffering. Keep authentication and body limits. Never enable `MEDIA_LAB` in production. Refresh link measurements when paths change. Drain existing cascades before removing the matrix.
+
+The controller compares average and worst estimated pair delays, including an inter-node overhead allowance. Require at least three participants, recent measurements for active seats, reciprocal link estimates and enough capacity. Stay on a single path without sufficient benefit (15 ms). Enabled probes can repeat periodically or after sustained degradation. Client measurements never confer media permissions.
+
+Each authorized remote subscription is signed once for a meeting, publisher, session and track. Destination SFUs share one incoming stream per publication. Only encrypted RTP crosses the HTTPS streaming link. Workers carry signaling only. Bridge bytes appear separately. Congestion can delay reliable transport. A failed bridge triggers single-node recovery. Cloud and local media are never mixed within one plan.
+
+Compatible local SFUs retain the current media while preparing replacement connections and new encryption contexts. All active seats must confirm readiness. A timeout, change of roster or failed preparation cancels the pending generation. Hard failures, legacy clients or TURN may still require reconnection. Leave spare resources for temporary parallel connections. Active seats request renewal at about 46 minutes. Expired, revoked or over-budget seats cannot extend authorization.
+
+## Operator checks and privacy
+
+After changing runtime files, run `node scripts/check-media-release.mjs --write` and commit the digest with its source. CI checks the runtime modules, shared signing code, package manifest and lockfile. Startup digests arrive in authenticated, challenge-bound health responses. The public endpoint exposes only the expected digest, counts and time, cached for up to 30 seconds. This is self-reporting, not hardware attestation. It cannot verify host behavior, base images, installed dependency contents or a hosted provider.
+
+The operator panel forecasts month-end use from the last week and recent hours and identifies incomplete samples. It reports active bridges, maintenance, anomalies and version mismatches. Browser notifications require permission and an open authenticated dashboard. Throttling or suspension can delay notifications. Review host swap, crash dumps and upstream proxy settings separately. Use `node scripts/audit-privacy.mjs --docker` with container names to check running Docker logging and core limits. The application cannot ensure that browsers or third parties never write data to disk.
+
+```bash
+node scripts/check-media-release.mjs
+node scripts/audit-privacy.mjs
+bash scripts/verify-private-media.sh --layers
+bash scripts/verify-private-media.sh --recover
+bash scripts/verify-private-media.sh --cascade
+bash scripts/verify-private-media.sh --capacity
+bash scripts/verify-private-media.sh --maintenance
+bash scripts/verify-private-media.sh --soak
+```
+
+The real-time soak takes about 57 minutes. Provide an independent Playwright installation via `PLAYWRIGHT_MODULE` and run `node scripts/verify-compatibility.mjs` after building from a clean checkout. Use isolated synthetic media. Optional `VEILROOM_TEST_POOL` selects a private test pool and `VEILROOM_TEST_MODE` selects relay or sfu. Device emulation does not cover physical equipment.
+
+**Rolling upgrades.** Back up images, configuration and the counters volume first. Provide a private executable that updates only the host selected by `MEDIA_NODE_ID` while preserving its counters and maintenance state.
+
+```bash
+pool=/secure/veilroom/current/control/pool
+task=/secure/veilroom/update-one
+node deploy/roll-media.mjs "$pool" n1 -- "$task"
+```
+
+Require an authenticated target and a healthy spare. The operator tool drains new admissions, requests SFU evacuation, waits for existing sessions, bridge streams and TURN grants to clear, runs one upgrade and verifies health, counters and release before restoring policy. Never roll the entire pool in parallel. On failure keep the target drained, restore the previous image and configuration and verify with the corresponding release. Legacy nodes without signed health responses must be drained and independently verified empty before the first upgrade.

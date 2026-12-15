@@ -11,7 +11,7 @@ Room controls let a user join additional rooms in the same session, switch betwe
 - `meeting-controls` covers admission, transfer, removal, mute requests, lock, end, reactions, captions, whiteboard and anonymous polls.
 - `screen-share` covers one or two presenters, independent camera and display tracks, optional shared audio, redaction and live annotations.
 - `recovery` covers quality changes, reconnect feedback, ICE restart and SFU subscription recovery.
-- `call-cleanup` releases devices and connections on hangup, room changes, signaling loss, offline or page exit.
+- `call-cleanup` releases devices on hangup, room changes, failed recovery or page exit.
 - `usage-dashboard` estimates shared account cost, available meeting time and recent traffic by role. Only the operator can change the numeric threshold.
 - `multi-room-join`: Clicking `Enter a Room` in the sidebar opens `#login-form-modal` (complete with `#togglePasswordBtn-modal` password visibility toggle and `#randomNodeBtn-modal` random `room-xxxxxx` generator) so one user can participate in multiple encrypted rooms simultaneously.
 - `duplicate-room-guard`: Attempting to join a room name already open in the session blocks submission and displays `Room already exists` under `#roomName-modal`.
@@ -75,3 +75,7 @@ Preconditions:
 - Changing `#settings-language` re-renders `#settings-content` asynchronously after a 100 ms `setTimeout`; re-query elements inside `#settings-sidebar` after switching language rather than reusing stale DOM references.
 - Clicking a `.theme-item` ignores clicks held longer than `200 ms` (`CLICK_MAX_DURATION`) or accompanied by mouse movement `> 5 px` (`MOUSE_DRAG_THRESHOLD`); use clean synthetic clicks without drag movement.
 - Exiting the **last** open room calls `location.reload()`, which destroys the current JS execution context and navigates back to the login page.
+
+### Continuity regression suite
+
+Run the disposable media lab with `--layers`, `--recover`, `--cascade`, `--capacity`, `--maintenance` and `--soak` separately. Verify decoded media after a lease boundary, restored mute state, overlap before route promotion, screen delivery and automatic teardown. Verify that operator and media release responses contain only aggregate fields. Distinguish browser emulation from device tests.
