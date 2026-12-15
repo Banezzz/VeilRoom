@@ -146,14 +146,17 @@ async function connect(accessCode, signal, fail, relay) {
 	};
 }
 
-async function closeTracks(connection, entries, signal) {
+async function closeTracks(connection, entries, signal, idle) {
 	const { pc, api } = connection;
 	const tracks = entries.map(({ transceiver }) => ({ mid: transceiver.mid }));
-	// Private SFU receivers keep an inactive BUNDLE section. Recycling a
-	// rejected leading m-line may break RTCP mux when the focus changes.
+	// Keep the transport, not its publications or subscriptions. Closing every
+	// m-line breaks max-bundle and creating a new session consumes a seat grant.
+	// Private receivers also need inactive sections during speaker changes.
 	for (const { transceiver } of entries) {
-		if (connection.selfHosted && !transceiver.sender.track) transceiver.direction = 'inactive';
-		else transceiver.stop();
+		if (idle || (connection.selfHosted && !transceiver.sender.track)) {
+			if (transceiver.sender.track) await transceiver.sender.replaceTrack(null);
+			transceiver.direction = 'inactive';
+		} else transceiver.stop();
 	}
 	const sessionDescription = await localSDP(
 		pc,
@@ -390,11 +393,7 @@ export async function createSFU({
 		}
 		if (removals.length) {
 			announce(false);
-			if (local.size) await closeTracks(publisher, removals, signal);
-			else {
-				publisher.close();
-				publisher = null;
-			}
+			await closeTracks(publisher, removals, signal, !local.size);
 		}
 		if (additions.length) await publish(additions);
 		else monitor.apply();
@@ -402,8 +401,11 @@ export async function createSFU({
 
 	function refresh(id) {
 		if (!peers.has(id)) return;
+		// Visibility, presentation grants or the selected layer may have changed
+		// while the SDP exchange was in flight. Never attach a stale subscription.
+		const desired = desiredTracks();
 		const media = Array.from(subscriptions.values()).filter(
-			(e) => e.id === id && peers.get(id).has(e.tag) && (!isScreen(e.role) || canReceiveScreen(id))
+			(e) => e.id === id && desired.has(e.tag)
 		);
 		for (const [screen, handler] of [
 			[false, onStream],
@@ -570,11 +572,7 @@ export async function createSFU({
 		const removals = Array.from(subscriptions.values()).filter((e) => !desired.has(e.tag));
 		if (removals.length) {
 			for (const entry of removals) subscriptions.delete(entry.tag);
-			if (!subscriptions.size) {
-				// A session with no remaining media can be discarded without renegotiating.
-				subscriber.close();
-				subscriber = null;
-			} else await closeTracks(subscriber, removals, signal);
+			await closeTracks(subscriber, removals, signal, !subscriptions.size);
 			for (const id of new Set(removals.map((e) => e.id))) refresh(id);
 		}
 		const additions = Array.from(desired.values()).filter((entry) => !subscriptions.has(entry.tag));
@@ -680,15 +678,7 @@ export async function createSFU({
 				if (focused === id) focused = null;
 				scheduleRefresh();
 			},
-			setAudio: (track) =>
-				enqueue(async () => {
-					const current = local.get('mic');
-					if (current && !track) {
-						await current.transceiver.sender.replaceTrack(null);
-						return;
-					}
-					return update([['mic', track]]);
-				}),
+			setAudio: (track) => enqueue(() => update([['mic', track]])),
 			setVideo: (track) => !voiceOnly && enqueue(() => update([['camera', track]])),
 			setScreen(media) {
 				if (voiceOnly) return;

@@ -28,7 +28,10 @@ export function liveSummary(state, zh) {
 		t('发送丢包 ', 'Send loss ') + (worst.uplinkLoss || 0) + '%',
 		t('接收 ', 'Download ') + Math.round(rows.reduce((n, r) => n + (r.bitrate || 0), 0)) + ' kbps',
 	];
-	if (worst.uplink) parts.push(t('发送 ', 'Upload ') + Math.round(worst.uplink) + ' kbps');
+	// Mesh has one sender per peer. Every SFU report repeats the shared publisher rate.
+	const upload =
+		state.mode === 'sfu' ? worst.uplink : rows.reduce((n, r) => n + (r.uplink || 0), 0);
+	if (upload) parts.push(t('发送 ', 'Upload ') + Math.round(upload) + ' kbps');
 	if (worst.width)
 		parts.push(worst.width + ' × ' + worst.height + ' · ' + Math.round(worst.fps || 0) + ' fps');
 	if (worst.layer === 'preview') parts.push(t('低带宽画面', 'Preview layer'));
