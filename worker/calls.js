@@ -1,3 +1,4 @@
+import { bridgeTracks } from './topology.js';
 import { LEASE_MS } from '../shared/meeting.js';
 import { probeNodes, startProbes, saveMeasurements } from './probes.js';
 import { routeSnapshot } from './activity.js';
@@ -567,6 +568,8 @@ export async function handleCallRequest(request, env, url, room) {
 		const path =
 			'/apps/' + env.SFU_APP_ID + '/sessions/' + (sessionId ? sessionId + '/' + action : 'new');
 		if (sessionId) {
+			if (node && action === 'tracks/new' && body.tracks[0].location === 'remote')
+				body.tracks = bridgeTracks(cfg.nodes, room, ticket, node, body.tracks);
 			const result = node
 				? await nodeRequest(node, ticket, action, sessionId, body)
 				: await upstream(path, method, env.SFU_APP_SECRET, body);

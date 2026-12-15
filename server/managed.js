@@ -1,3 +1,4 @@
+import { findSource, topology, routeSet } from '../worker/topology.js';
 import { groupScores, reconsider } from '../worker/probes.js';
 import { activity, observeRoutes } from '../worker/activity.js';
 // The standalone process owns its live seats. No network request can define an actor.
@@ -12,7 +13,7 @@ import {
 	bestRoute,
 	releaseSeat,
 } from '../worker/providers.js';
-import { MeetingDirectory } from '../shared/meeting.js';
+import { MeetingDirectory, mediaSeat } from '../shared/meeting.js';
 
 export function managedBackend(clients, send) {
 	const env = { ...process.env };
@@ -34,7 +35,7 @@ export function managedBackend(clients, send) {
 	});
 	env.localRoutes = activity();
 	observeRoutes(env, meetings, () => {});
-	const seat = (t) => meetings.attachment(clients[t.memberId]?.channel, t.memberId);
+	const seat = (t) => mediaSeat(meetings.rooms.get(clients[t.memberId]?.channel), t);
 	const api = {
 		noRoute: (t) => meetings.unavailable(clients[t.memberId]?.channel, t),
 		clientScores: (t) => groupScores(meetings.rooms.get(clients[t.memberId]?.channel)),
@@ -45,7 +46,7 @@ export function managedBackend(clients, send) {
 		savePermit() {},
 		activePermit(t) {
 			const a = seat(t),
-				lease = a?.member.lease;
+				lease = a?.lease;
 			if (
 				!lease ||
 				t.objectId !== objectId ||
@@ -60,13 +61,12 @@ export function managedBackend(clients, send) {
 				return null;
 			return lease;
 		},
+		sourceRoute(t, sid) {
+			const src = findSource(meetings.rooms.get(clients[t.memberId]?.channel), t, sid);
+			return src && clients[src.member]?.connection.readyState === 1 ? src : null;
+		},
 		isRoomSession(t, sid) {
-			const room = meetings.rooms.get(clients[t.memberId]?.channel);
-			if (!room) return false;
-			return [...room.members].some(
-				([id, m]) =>
-					id !== t.memberId && m.lease?.until > Date.now() && m.lease.sessions.includes(sid)
-			);
+			return !!this.sourceRoute(t, sid);
 		},
 	};
 	const poll = setInterval(async () => {
@@ -75,9 +75,28 @@ export function managedBackend(clients, send) {
 			([, r]) => r.meta.mediaRoute || r.meta.unavailableMode
 		);
 		if (!active.length) return;
-		const list = await Promise.all(providers(env).nodes.map((n) => inspectNode(n)));
+		const pool = providers(env).nodes;
+		const common = await Promise.all(pool.map((n) => inspectNode(n)));
 		for (const [channel, r] of active) {
+			if (meetings.planActive(r)) continue;
+			const split = routeSet(r),
+				before = r.meta.meetingId;
+			const list =
+				split.size > 1
+					? await Promise.all(pool.map((n) => inspectNode(n, undefined, false, before)))
+					: common;
+			if (meetings.rooms.get(channel) !== r || r.meta.meetingId !== before) continue;
 			const report = list.find((n) => n.id === r.meta.mediaRoute);
+			if (
+				split.size > 1 &&
+				list.some((n) => split.has(n.id) && (!eligible(n, 'sfu', true) || n.bridgeFailure))
+			) {
+				if ((r.failures = (r.failures || 0) + 1) >= 2) {
+					const next = list.find((n) => eligible(n, 'sfu'));
+					meetings.migrate(channel, before, r.meta.mediaRoute, next?.id, 'bridge', new Map());
+				}
+				continue;
+			}
 			if (!r.meta.mediaRoute) {
 				if (
 					!r.meta.meetingId &&
@@ -91,6 +110,19 @@ export function managedBackend(clients, send) {
 				r.failures = 0;
 				const group = groupScores(r);
 				if (reconsider(r, group)) {
+					const plan = topology(pool, list, r);
+					if (plan) {
+						meetings.migrate(
+							channel,
+							before,
+							r.meta.mediaRoute,
+							plan.primary,
+							plan.reason,
+							plan.routes
+						);
+						continue;
+					}
+					if (split.size > 1) continue;
 					const next = groupUpgrade(list, r, group);
 					if (next) meetings.migrate(channel, r.meta.meetingId, r.meta.mediaRoute, next, 'quality');
 				}

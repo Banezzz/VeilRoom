@@ -1,3 +1,4 @@
+import { forwardPipe } from './bridge.mjs';
 import { machine, counters, samples } from './metrics.mjs';
 import { createHmac, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
@@ -128,10 +129,10 @@ let lastProbe,
 	loss = 0,
 	jitter = 0,
 	busy = 0;
-async function health(check = false, details = false) {
+async function health(check = false, details = false, scope) {
 	const [turn, r, delta] = await Promise.all([
 		turnReady(),
-		control(origin, { op: 'health' }, 1200).catch(() => null),
+		control(origin, { op: 'health', scope }, 1200).catch(() => null),
 		probeRoute(),
 	]);
 	if (delta !== null) {
@@ -160,6 +161,7 @@ async function health(check = false, details = false) {
 		...policy,
 		combined,
 		people: r?.people ?? 0,
+		bridge: r?.bridge ?? null,
 		turnLeases: leases.size,
 		current: metrics.current(),
 		originUsedGB: state.originBytes / 1e9,
@@ -186,7 +188,7 @@ serve({
 	host: process.env.CONTROL_BIND || '127.0.0.1',
 	port: 8090,
 	processRequest: async (msg) => {
-		if (msg.op === 'health') return health(false, msg.details === true);
+		if (msg.op === 'health') return health(false, msg.details === true, msg.scope);
 		if (msg.op === 'originPolicy') {
 			if (
 				!['active', 'drain', 'off'].includes(msg.state) ||
@@ -222,6 +224,7 @@ serve({
 			msg.expires > Date.now() + 3600000
 		)
 			throw Error();
+		if (msg.op === 'pipe') return forwardPipe(origin, msg);
 		if (msg.op === 'renew') {
 			const until = msg.body?.until;
 			if (!Number.isSafeInteger(until) || until <= msg.expires || until > Date.now() + 3600000)

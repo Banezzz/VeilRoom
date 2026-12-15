@@ -68,6 +68,7 @@ function snapshot(room) {
 		presenter: presenters[0] || null,
 		presenters: [...presenters],
 		directOnly: !!room.meta.directOnly,
+		preparing: room.meta.preparing?.id,
 		inviteUntil: room.meta.invite?.e || 0,
 		authorized,
 		admitted: [],
@@ -90,13 +91,39 @@ function release(room, member) {
 	member.lease = null;
 }
 
+// Tickets for a prepared topology can address only that topology. They expire
+// with their original seat or sooner if preparation is abandoned.
+export function mediaSeat(room, ticket) {
+	const m = room?.meta,
+		member = room?.members?.get(ticket.memberId);
+	if (!member?.lease || m.mode !== ticket.mode) return;
+	if (m.meetingId === ticket.meetingId) return { meta: m, lease: member.lease };
+	if (m.preparing?.id === ticket.meetingId && m.preparing.until > Date.now() && member.next)
+		return {
+			meta: { ...m, meetingId: m.preparing.id, mediaRoute: m.preparing.to },
+			lease: member.next,
+			preparing: true,
+		};
+}
+function abortPlan(room) {
+	const pending = room.meta.preparing;
+	if (!pending) return;
+	delete room.meta.preparing;
+	for (const member of room.members.values())
+		if (member.next) {
+			room.release?.({ ...room.meta, meetingId: pending.id, mediaRoute: pending.to }, member.next);
+			delete member.next;
+		}
+}
 function stop(room) {
+	abortPlan(room);
 	for (const member of room.members.values()) release(room, member);
 	room.failures = 0;
 	room.meta.meetingId = null;
 	room.meta.mode = null;
 	delete room.meta.mediaRoute;
 	delete room.meta.moves;
+	delete room.meta.cascadeBlocked;
 	delete room.meta.checkedSamples;
 	delete room.meta.lastMove;
 	delete room.meta.rosterChanged;
@@ -110,6 +137,7 @@ function stop(room) {
 function leave(room, id) {
 	const member = room.members.get(id);
 	if (!active(member)) return;
+	abortPlan(room);
 	release(room, member);
 	room.meta.rosterChanged = Date.now();
 	delete room.meta.checkedSamples;
@@ -178,6 +206,7 @@ function start(room, mode, backend) {
 	room.meta.mode = mode;
 	delete room.meta.mediaRoute;
 	delete room.meta.moves;
+	delete room.meta.cascadeBlocked;
 	delete room.meta.checkedSamples;
 	delete room.meta.lastMove;
 	delete room.meta.rosterChanged;
@@ -205,10 +234,12 @@ function admitParticipant(room, id, msg, backend) {
 	if (changed) {
 		if ([...members.values()].filter(active).length >= limit) return { error: 'full' };
 		meta.rosterChanged = Date.now();
+		abortPlan(room);
 		delete meta.checkedSamples;
 		member.lease = {
 			epoch: nonce(),
 			until: managed ? Date.now() + LEASE_MS : 0,
+			warm: msg.warm === true,
 			sessions: [],
 			turns: 0,
 		};
@@ -406,7 +437,50 @@ export class MeetingDirectory {
 
 	// Only the server's metering path may change the room transport guard.
 	// A direct meeting is never restarted or switched behind a user's back.
-	migrate(channel, expected, from, to, reason) {
+	planActive(room) {
+		const p = room.meta.preparing;
+		if (!p) return false;
+		if (p.until > Date.now()) return true;
+		abortPlan(room);
+		room.meta.lastMove = Date.now();
+		this.notify(room, { changed: true, event: 'abandon' });
+		return false;
+	}
+	settle(channel, id, msg) {
+		const room = this.rooms.get(channel),
+			p = room.meta.preparing,
+			member = room.members.get(id);
+		if (!p || p.id !== msg.next || !member?.next || msg.meetingId !== room.meta.meetingId)
+			return { error: 'stale' };
+		if (!msg.ready || p.until <= Date.now()) {
+			abortPlan(room);
+			room.meta.lastMove = Date.now();
+			return { changed: true, event: 'abandon' };
+		}
+		member.next.ready = true;
+		const seats = Array.from(room.members.values()).filter(active);
+		if (!seats.every((m) => m.next?.ready)) return { changed: true };
+		if (!seats.every((m) => m.lease.until > Date.now() && m.next.until === m.lease.until)) {
+			abortPlan(room);
+			return { changed: true, event: 'abandon' };
+		}
+		for (const m of seats) {
+			release(room, m);
+			m.lease = m.next;
+			delete m.next;
+			delete m.lease.ready;
+		}
+		const meta = room.meta;
+		delete meta.preparing;
+		meta.meetingId = p.id;
+		meta.mediaRoute = p.to;
+		meta.moves = (meta.moves || 0) + 1;
+		meta.lastMove = Date.now();
+		room.failures = 0;
+		this.observe?.(room, { from: p.from, to: p.to, reason: p.reason });
+		return { changed: true, event: 'promote' };
+	}
+	migrate(channel, expected, from, to, reason, plan) {
 		const r = this.rooms.get(channel),
 			m = r?.meta;
 		if (
@@ -415,7 +489,7 @@ export class MeetingDirectory {
 			m.meetingId !== expected ||
 			m.mediaRoute !== from ||
 			m.mode.endsWith('direct') ||
-			to === from
+			(to === from && !plan)
 		)
 			return false;
 		if (!to || (m.moves || 0) >= 5) {
@@ -423,9 +497,35 @@ export class MeetingDirectory {
 			this.retireRoute(channel, expected);
 			return false;
 		}
-		for (const member of r.members.values()) {
+		if (m.preparing) return false;
+		const seats = Array.from(r.members.values()).filter(active);
+		if (
+			m.mode.endsWith('sfu') &&
+			['cascade', 'quality', 'consolidate', 'maintenance'].includes(reason) &&
+			to !== 'cloud' &&
+			from !== 'cloud' &&
+			seats.length > 1 &&
+			seats.every((x) => x.lease.warm && x.lease.until > Date.now() + 120000)
+		) {
+			const pending = { id: nonce(), from, to, reason, until: Date.now() + 28000 };
+			m.preparing = pending;
+			for (const [id, member] of r.members) {
+				if (!active(member)) continue;
+				member.next = {
+					...member.lease,
+					epoch: nonce(),
+					route: plan?.get(id) || to,
+					sessions: [],
+					turns: 0,
+					recoveryUntil: pending.until,
+				};
+			}
+			this.notify(r, { changed: true, event: 'prepare' });
+			return true;
+		}
+		for (const [id, member] of r.members) {
 			if (!active(member)) continue;
-			const { until, scores, sampledAt, probed } = member.lease;
+			const { until, scores, sampledAt, probed, paths, warm } = member.lease;
 			release(r, member);
 			member.lease = {
 				epoch: nonce(),
@@ -436,10 +536,14 @@ export class MeetingDirectory {
 				sampledAt,
 				probed,
 				recoveryUntil: Date.now() + 30000,
+				paths,
+				warm,
+				route: plan?.get(id) || to,
 			};
 		}
 		m.meetingId = nonce();
 		m.mediaRoute = to;
+		if (reason === 'bridge') m.cascadeBlocked = true;
 		m.moves = (m.moves || 0) + 1;
 		m.lastMove = Date.now();
 		r.failures = 0;
@@ -505,7 +609,10 @@ export class MeetingDirectory {
 			return;
 		}
 		const effect = maintain(room, Date.now());
-		const result = transition(room, id, msg, this.backend);
+		const result =
+			msg.op === 'prepared'
+				? this.settle(channel, id, msg)
+				: transition(room, id, msg, this.backend);
 		this.notify(room, {
 			...effect,
 			...result,
@@ -551,6 +658,12 @@ export class MeetingDirectory {
 			if (id === state.owner && resume) frame.resume = resume;
 			if (direct) Object.assign(frame, { requestId, ok: !error, error, token, remaining, grant });
 			if (notice) frame.event = { type: notice };
+			if (notice === 'prepare' && room.members.get(id).next) {
+				const m = room.meta;
+				const next = room.members.get(id).next;
+				frame.event.token = this.backend.issue(id, { ...m, meetingId: m.preparing.id }, next);
+				frame.event.remaining = next.until - Date.now();
+			}
 			this.send(id, frame);
 		}
 	}

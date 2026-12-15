@@ -123,7 +123,7 @@ export function meetingControl(room, changed) {
 			admitPeers();
 		}
 		pending.get(msg.requestId)?.(msg);
-		changed(before, msg.event?.type);
+		changed(before, msg.event?.type, msg.event);
 	}
 	function reset() {
 		clearInterval(budgetTimer);

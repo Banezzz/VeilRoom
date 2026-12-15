@@ -6,14 +6,18 @@ export function mac(secret, body) {
 		.update('veilroom/media-control/v1\n' + body)
 		.digest('hex');
 }
-export async function control(node, payload, timeout = 8000) {
+export function signedRequest(node, payload) {
 	const body = JSON.stringify({ ts: Date.now(), nonce: randomBytes(16).toString('hex'), payload });
-	const response = await fetch(node.control + '/v1/control', {
+	return { url: node.control + '/v1/control', signature: mac(node.key, body), body };
+}
+export async function control(node, payload, timeout = 8000) {
+	const { url, body, signature } = signedRequest(node, payload);
+	const response = await fetch(url, {
 		method: 'POST',
 		headers: {
 			'content-type': 'application/json',
 			'cache-control': 'no-store',
-			'x-veil-mac': mac(node.key, body),
+			'x-veil-mac': signature,
 		},
 		body,
 		redirect: 'manual',

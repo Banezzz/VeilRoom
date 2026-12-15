@@ -13,6 +13,9 @@ async function untilVerified(page, verify, arg, timeout = 26000) {
 const mode = process.argv[2],
 	count = Number(process.argv[3] || 2);
 const [primary, backup, ...origins] = fs.readFileSync('/tmp/lab-net', 'utf8').trim().split('\n');
+const cascade = process.argv[4] === 'cascade';
+const gateways = [primary, backup];
+if (cascade) gateways.push(origins.shift());
 let ingress = process.argv[4] === 'backup' ? backup : primary;
 const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 (async () => {
@@ -57,7 +60,7 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 							d.sdp
 								.split('\r\n')
 								.filter((l) => l.startsWith('a=candidate:'))
-								.some((l) => ![primary, backup].includes(l.split(' ')[4]))
+								.some((l) => !gateways.includes(l.split(' ')[4]))
 						)
 					)
 						bad.push('probe address');
@@ -65,11 +68,33 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 						const candidates = data.sessionDescription.sdp
 							.split('\r\n')
 							.filter((l) => l.startsWith('a=candidate:'));
-						if (!candidates.length || candidates.some((l) => l.split(' ')[4] !== ingress))
+						if (
+							!candidates.length ||
+							candidates.some(
+								(l) =>
+									!gateways.includes(l.split(' ')[4]) || (!cascade && l.split(' ')[4] !== ingress)
+							)
+						)
 							bad.push('not ingress');
 					}
 				} catch {}
 			});
+			if (cascade)
+				await p.addInitScript(() => {
+					window.peakConnected = 0;
+					setInterval(() => {
+						window.peakConnected = Math.max(
+							window.peakConnected,
+							window.checkMedia?.peers?.filter((p) => p.connectionState === 'connected').length || 0
+						);
+					}, 20);
+				});
+			if (cascade)
+				await p.route('**/api/calls/probe/report', (route) => {
+					// Emulate three geographic clusters only in the reported path estimates.
+					const values = gateways.map((_, j) => (j === i % 3 ? [15, 1, 0] : [300, 10, 0]));
+					return route.continue({ postData: JSON.stringify({ values }) });
+				});
 			await p.goto('http://localhost');
 			await p.evaluate('(function syntheticDevices' + synthetic + ')()');
 			await p.fill('#userName', 'Peer' + i);
@@ -96,6 +121,43 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 					);
 				console.log('PASS four callers before two late arrivals');
 			}
+		}
+		if (cascade) {
+			for (const [i, p] of pages.entries()) {
+				await untilVerified(
+					p,
+					async (addr) => {
+						const pcs = checkMedia.peers.filter((pc) => pc.connectionState === 'connected');
+						if (pcs.length < 2) return false;
+						let heard = 0;
+						for (const pc of pcs) {
+							const stats = await pc.getStats();
+							const pair = [...stats.values()].find(
+								(r) => r.type === 'transport' && r.selectedCandidatePairId
+							);
+							if (
+								stats.get(stats.get(pair?.selectedCandidatePairId)?.remoteCandidateId)?.address !==
+								addr
+							)
+								return false;
+							heard += [...stats.values()].filter(
+								(r) => r.type === 'inbound-rtp' && r.kind === 'audio' && r.totalAudioEnergy > 0
+							).length;
+						}
+						return heard >= 5;
+					},
+					gateways[i % 3],
+					65000
+				);
+			}
+			for (const page of pages)
+				assert(
+					await page.evaluate(() => window.peakConnected >= 3),
+					'Old and new connections must overlap'
+				);
+			console.log(
+				'PASS three actual ICE gateways, 30 decoded audio paths and overlapping transports'
+			);
 		}
 		for (const p of pages) {
 			await p.waitForFunction(() =>
@@ -125,7 +187,11 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 			});
 			assert(info.length);
 			assert(
-				info.every(([type, addr]) => (mode !== 'relay' || type === 'relay') && addr === ingress),
+				info.every(
+					([type, addr]) =>
+						(mode !== 'relay' || type === 'relay') &&
+						addr === (cascade ? gateways[pages.indexOf(p) % 3] : ingress)
+				),
 				'unexpected ICE path'
 			);
 		}

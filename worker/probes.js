@@ -36,7 +36,8 @@ export async function startProbes(nodes, ticket, lease, offers, save) {
 export function saveMeasurements(lease, values) {
 	const ids = lease.probeSlots;
 	if (!ids || !Array.isArray(values) || values.length !== ids.length) return false;
-	const scores = {};
+	const scores = {},
+		paths = {};
 	for (const [i, v] of values.entries()) {
 		if (v === null) continue;
 		if (
@@ -48,6 +49,7 @@ export function saveMeasurements(lease, values) {
 			return false;
 		const [ms, jitter, missed] = v;
 		if (ms > 2000 || jitter > 2000 || missed > 8) return false;
+		paths[ids[i]] = Math.round((ms + Math.min(240, jitter * 2) + missed * 30) / 5) * 5;
 		scores[ids[i]] = Math.round(
 			60 * Math.min(1, ms / 500) + 15 * Math.min(1, jitter / 120) + (25 * missed) / 8
 		);
@@ -55,6 +57,7 @@ export function saveMeasurements(lease, values) {
 	delete lease.probeSlots;
 	if (Object.keys(scores).length) {
 		lease.scores = scores;
+		lease.paths = paths;
 		lease.sampledAt = Date.now();
 	}
 	return true;

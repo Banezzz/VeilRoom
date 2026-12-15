@@ -371,7 +371,7 @@ export function operations(root, data, t) {
 						)
 					)
 				: 0;
-			const r = routes.filter((r) => r.path === n.id);
+			const r = act?.nodes?.[n.id] ? [act.nodes[n.id]] : routes.filter((r) => r.path === n.id);
 			return [
 				n.id,
 				n.turn ? '✓' : '×',
@@ -417,8 +417,12 @@ export function operations(root, data, t) {
 		)
 	);
 	const labels = {
-		quality:t('参会端实测改善','Better participant path'),
- unreachable: t('健康检查失败', 'Health check'),
+		cascade: t('启用跨区级联', 'Cascade started'),
+		consolidate: t('合并到单节点', 'Consolidated'),
+		bridge: t('级联回退', 'Bridge fallback'),
+		maintenance: t('滚动维护', 'Maintenance'),
+		quality: t('参会端实测改善', 'Better participant path'),
+		unreachable: t('健康检查失败', 'Health check'),
 		off: t('人工停用', 'Disabled'),
 		limit: t('流量上限', 'Traffic limit'),
 		budget: t('云端保护线', 'Cloud cutoff'),

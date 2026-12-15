@@ -146,6 +146,7 @@ export async function createSFU({
 	screenStream,
 	onScreen,
 	onQuality,
+	onAnnouncement,
 	onPublishing,
 	canReceiveScreen = () => true,
 	signal: parent,
@@ -452,6 +453,7 @@ export async function createSFU({
 		const previous = peers.get(id);
 		if (!previous || !Array.isArray(data?.tracks) || data.tracks.length > roles.length) return;
 		if (!data.tracks.length && data.sessionId === null) {
+			onAnnouncement?.(id);
 			// A listening peer owns no SFU publishing session or media key.
 			for (const tag of previous.keys()) worker.postMessage({ tag });
 			peers.set(id, new Map());
@@ -506,6 +508,7 @@ export async function createSFU({
 		}
 		for (const tag of previous.keys()) if (!tracks.has(tag)) worker.postMessage({ tag });
 		peers.set(id, tracks);
+		onAnnouncement?.(id);
 		if (tracks.size !== previous.size || [...tracks.keys()].some((tag) => !previous.has(tag)))
 			scheduleRefresh();
 	}
@@ -514,6 +517,25 @@ export async function createSFU({
 		await waitFor(worker, 'message', () => ready, signal, 5000);
 		await publish([...tracksByRole(stream, screenStream)]);
 		return {
+			async verified() {
+				if (signal.aborted) return false;
+				await queue;
+				if (signal.aborted || refreshQueued) return false;
+				for (const [id, tracks] of peers)
+					for (const entry of tracks.values()) {
+						if (
+							(kindOf(entry.role) === 'audio' ||
+								(visible && (isScreen(entry.role) || !focused || focused === id))) &&
+							(!isScreen(entry.role) || canReceiveScreen(id)) &&
+							!subscriptions.has(entry.tag)
+						)
+							return false;
+					}
+				return (
+					(!publisher || publisher.pc.connectionState === 'connected') &&
+					(!subscriber || subscriber.pc.connectionState === 'connected')
+				);
+			},
 			add(id) {
 				if (!signal.aborted && id !== selfId && !peers.has(id)) {
 					peers.set(id, new Map());

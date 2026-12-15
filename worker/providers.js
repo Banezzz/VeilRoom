@@ -34,7 +34,7 @@ export function providers(env) {
 					url.protocol === 'https:' ||
 					(url.protocol === 'http:' &&
 						env.PUBLIC_ORIGIN === 'http://localhost' &&
-						['media-edge-1', 'media-edge-2'].includes(url.hostname))
+						['media-edge-1', 'media-edge-2', 'media-edge-3'].includes(url.hostname))
 				) ||
 				!/^([0-9]{1,3}\.){3}[0-9]{1,3}$/.test(n.ingress) ||
 				n.ingress.split('.').some((s) => String(Number(s)) !== s || Number(s) > 255) ||
@@ -84,12 +84,14 @@ function history(input, size, count) {
 	}
 	return out;
 }
-export async function inspectNode(node, edit, details = false) {
+export async function inspectNode(node, edit, details = false, scope) {
 	const start = Date.now();
 	try {
 		const r = await control(
 			node,
-			edit ? { ...edit, op: edit.origin ? 'originPolicy' : 'policy' } : { op: 'health', details },
+			edit
+				? { ...edit, op: edit.origin ? 'originPolicy' : 'policy' }
+				: { op: 'health', details, scope },
 			2500
 		);
 		const keys = [
@@ -120,6 +122,9 @@ export async function inspectNode(node, edit, details = false) {
 			id: node.id,
 			ok: true,
 			combined: r.combined === true,
+			bridgeReady: !!r.bridge,
+			bridgeFailure: r.bridge?.failed === true,
+			bridges: numbers(r.bridge, ['incoming', 'outgoing', 'bytes']),
 			originState: ['active', 'drain', 'off'].includes(r.originState) ? r.originState : 'active',
 			originExhausted: r.originExhausted === true,
 			...numbers(r, ['originUsedGB', 'originLimitGB', 'people', 'turnLeases']),
@@ -262,7 +267,7 @@ export async function selectRoute(env, room, ticket, cloudReady) {
 	if (!cfg.nodes.length) return cfg.mode === 'cloudflare' ? 'cloud' : null;
 	const meta = room.mediaMeta(ticket);
 	if (!meta || meta.meetingId !== ticket.meetingId) return null;
-	if (meta.mediaRoute) return meta.mediaRoute;
+	if (meta.mediaRoute) return room.activePermit(ticket)?.route || meta.mediaRoute;
 	const route = await chooseRoute(
 		env,
 		ticket.mode,
@@ -320,7 +325,7 @@ export async function nodeRequest(node, ticket, action, sessionId, body) {
 }
 
 export function releaseSeat(env, meta, lease) {
-	const node = providers(env).nodes.find((n) => n.id === meta.mediaRoute);
+	const node = providers(env).nodes.find((n) => n.id === (lease.route || meta.mediaRoute));
 	if (!node || !meta.mode?.endsWith('sfu')) return;
 	return control(
 		node,
