@@ -237,7 +237,7 @@ window.addEventListener('DOMContentLoaded', () => {
 	});
 	
 	if (input) {
-		input.focus(); // 自动聚焦 / Auto focus
+		if (!window.matchMedia('(pointer: coarse)').matches) input.focus();
 		input.addEventListener('keydown', (e) => {
 			// 按下 Enter 键并且不按 Shift，表示发送消息
 			// Pressing Enter (without Shift) sends the message

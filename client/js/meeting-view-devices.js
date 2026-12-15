@@ -108,6 +108,7 @@ export function createDevices(get, actions, setOutput, notify) {
 	}
 	function paintInputs() {
 		const quiet = get('listen').checked || muted.checked;
+		if (state?.phase === 'idle' && !video.checked) get('switch-camera').hidden = true;
 		muted.closest('label').classList.toggle('is-off', quiet);
 		video.closest('label').classList.toggle('is-off', !video.checked);
 		setText(muted.parentElement.querySelector('span'), tr(quiet ? 'micOff' : 'micJoin'));
@@ -128,6 +129,11 @@ export function createDevices(get, actions, setOutput, notify) {
 	let state;
 	let test;
 	let videoRequest;
+	let cameraFacing = '';
+	// iOS may expose one device even though both lens directions are available.
+	const canFace =
+		(navigator.maxTouchPoints > 0 || window.matchMedia('(pointer: coarse)').matches) &&
+		!!navigator.mediaDevices?.getSupportedConstraints?.().facingMode;
 	let network;
 	let enumeration = 0;
 	const noise = get('noise');
@@ -153,7 +159,7 @@ export function createDevices(get, actions, setOutput, notify) {
 		return { noise: noise.checked, mutedDetection: detect.checked };
 	}
 	function videoOptions() {
-		return { autoFrame: frame.checked, background, blurLevel: level.value };
+		return { autoFrame: frame.checked, background, blurLevel: level.value, cameraFacing };
 	}
 	function paintSettings() {
 		preblur.disabled = Boolean(background);
@@ -296,6 +302,7 @@ export function createDevices(get, actions, setOutput, notify) {
 					width: { ideal: 640 },
 					height: { ideal: 360 },
 					deviceId: camera.value ? { exact: camera.value } : undefined,
+					facingMode: cameraFacing ? { exact: cameraFacing } : undefined,
 				},
 				audio: false,
 			});
@@ -464,6 +471,7 @@ export function createDevices(get, actions, setOutput, notify) {
 		for (const finish of tones) finish();
 	}
 	function clear() {
+		cameraFacing = '';
 		stopChecks();
 		stopPreview();
 		background = null;
@@ -489,14 +497,15 @@ export function createDevices(get, actions, setOutput, notify) {
 		settingsUI(next, active, listener, voiceOnly);
 		if (!active) paintInputs();
 		get('quick-mic').hidden = listener;
-		get('flip').hidden = !active || !next.video || camera.options.length < 3;
+		const canSwitch = !voiceOnly && (canFace || camera.options.length >= 3);
+		get('flip').hidden = !active || !next.video || !canSwitch;
 		get('flip').disabled = get('switch-camera').disabled = !!next?.busy || !!next?.reconnecting;
 		show('local-test', !active);
 		show('test-mic', !active && !listener);
 		show('mic-id', !listener);
 		show('camera-id', !voiceOnly);
 		show('speaker-id', sinkSupported);
-		show('switch-camera', !voiceOnly && camera.options.length >= 3);
+		show('switch-camera', canSwitch && (active ? next.video : video.checked));
 		show('preview', !voiceOnly);
 		if (listener && test) stopTest();
 		if (voiceOnly && videoRequest) stopPreview();
@@ -506,6 +515,7 @@ export function createDevices(get, actions, setOutput, notify) {
 		if (state?.phase === 'active') actions.device('audio', mic.value);
 	};
 	camera.onchange = () => {
+		cameraFacing = '';
 		if (state?.phase === 'active') actions.device('video', camera.value);
 		else previewCamera();
 	};
@@ -520,6 +530,21 @@ export function createDevices(get, actions, setOutput, notify) {
 	get('test-mic').onclick = get('quick-mic').onclick = testMic;
 	get('test-speaker').onclick = get('quick-speaker').onclick = testSpeaker;
 	get('switch-camera').onclick = get('flip').onclick = () => {
+		if (state?.voiceOnly) return;
+		if (canFace) {
+			const active = state?.phase === 'active';
+			const facing = active
+				? state.cameraFacing
+				: videoRequest?.stream?.getVideoTracks()[0]?.getSettings?.().facingMode || cameraFacing;
+			const target = facing === 'environment' ? 'user' : 'environment';
+			camera.value = '';
+			if (active) actions.device('facing', target);
+			else {
+				cameraFacing = target;
+				if (video.checked) previewCamera();
+			}
+			return;
+		}
 		if (camera.options.length < 3) return;
 		const stream =
 			state.phase === 'active'

@@ -15,6 +15,12 @@
 
 房主继续选择 P2P、TURN、SFU 或自动。部署策略决定 TURN/SFU 的提供者。同一时刻一个会议使用一套选路方案。单进程 Node.js 网关没有跨实例共享房间状态，请勿直接复制多份做随机负载均衡。默认 Docker 镜像不启用媒体池。
 
+### 受限网络入会
+
+当选中的自建 SFU 同时支持 TURN 时，浏览器首次发布或接收媒体若无法建立连接，会通过同一入口的 TURN TCP 重试一次。其他成员保留原有连接。重试保持媒体加密，不申请 Cloudflare Realtime 资源。Worker 在处理 `POST /api/calls/sfu/sessions/<sessionId>/ice` 时同时校验当前成员租约与会话所有权令牌，沿用每份租约最多签发三次 TURN 凭据的限制。需验证中继能够回连自身对外公布的 SFU 地址。若网络同时阻断 UDP 和 TCP 3478，仍可能无法入会。
+
+隔离测试时先构建客户端，将 `PLAYWRIGHT_MODULE` 指向 Playwright 安装目录，`VEILROOM_TEST_POOL` 指向仓库外的私有测试配置。在 `VEILROOM_TEST_MODE=sfu` 和 `VEILROOM_TEST_TCP=1` 环境下运行 `node scripts/verify-compatibility.mjs iPhone`。该检查使用模拟设备和仅允许中继的来宾。Safari 聚焦缩放、软键盘、实体镜头及双向通话还需真机验证。
+
 ## 本机转发与浏览器测速
 
 如果每台服务器的公网 IP 都允许参会者看到，可在每台主机上分别运行 TURN、UDP 入口和本机 SFU。浏览器只接入获选主机的媒体端口。Docker 内部网络把 UDP 送到该主机的 SFU，避免跨地区回送。这样部署的机器本身没有地址隐藏保证。需要隐藏主机地址时采用下文的分离部署。

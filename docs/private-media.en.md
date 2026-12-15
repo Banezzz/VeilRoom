@@ -15,6 +15,12 @@ These examples use fictional domains and documentation addresses. Each path may 
 
 The room owner still chooses direct, TURN, SFU or automatic. Each meeting uses one coordinated routing plan. The standalone controller keeps seats in a single process. Do not distribute WebSockets across independent controller replicas.
 
+### Joining from restricted networks
+
+When the selected self-hosted SFU also offers TURN, a browser that cannot establish its initial publishing or receiving connection retries once through the same gateway over TURN TCP. Other participants keep their paths. A relay retry preserves media encryption and uses no Cloudflare Realtime allocation. The Worker authorizes `POST /api/calls/sfu/sessions/<sessionId>/ice` against the current member lease and session owner token. The three-issuance TURN limit per lease still applies. Check that the gateway can relay to its own public SFU candidate. Networks blocking both UDP and TCP 3478 may still prevent calls.
+
+For an isolated test, build the client, point `PLAYWRIGHT_MODULE` to a Playwright installation and `VEILROOM_TEST_POOL` to a private test inventory outside the checkout. Run `node scripts/verify-compatibility.mjs iPhone` with `VEILROOM_TEST_MODE=sfu` and `VEILROOM_TEST_TCP=1`. It uses synthetic devices and a relay-only guest. Repeat on hardware to check Safari focus zoom, the software keyboard, physical lenses and two-way audio.
+
 ## Local forwarding and browser probes
 
 If every host may expose its public address, run a TURN service, a UDP gateway and a local SFU on each host. Media reaches the selected SFU over a same-host Docker network. A colocated host exposes its address. Use the separate deployment below when a machine must remain private.

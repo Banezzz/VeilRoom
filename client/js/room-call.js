@@ -24,6 +24,8 @@ const stop = (stream) => stream?.getTracks().forEach((track) => track.stop());
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const reactions = ['👍', '👏', '❤️', '😂', '🎉', '🤔'];
 const constraint = (base, id) => (id ? { ...base, deviceId: { exact: id } } : base);
+const cameraConstraint = (id, facing) =>
+	facing ? { ...camera, facingMode: { exact: facing } } : constraint(camera, id);
 const mediaError = () =>
 	text('请检查设备、浏览器权限及 HTTPS 连接。', 'Check devices, browser permissions and HTTPS.');
 const networkError = () =>
@@ -134,6 +136,7 @@ export function createRoomCall(room, render, available) {
 			supported,
 			voiceSupported,
 			phase: s?.phase || 'idle',
+			tryingRelay: !!s?.tryingRelay,
 			mode: profile?.connection || null,
 			voiceOnly: !!profile?.voiceOnly,
 			limit: profile?.limit,
@@ -143,6 +146,7 @@ export function createRoomCall(room, render, available) {
 			inviteCount: meeting?.participants.length || 0,
 			muted: !!s?.local?.muted,
 			video: !!s?.local?.video,
+			cameraFacing: s?.camera?.getSettings?.().facingMode || s?.cameraFacing,
 			screen: !!s?.local?.screen,
 			busy: !!s?.busy,
 			focus: !!s?.focus,
@@ -950,6 +954,7 @@ export function createRoomCall(room, render, available) {
 		track.onended = () => {
 			if (session !== s || track !== s.camera) return;
 			s.cameraId = '';
+			s.cameraFacing = '';
 			s.lostCamera = Date.now();
 			notice(s, text('摄像头已断开。', 'Camera disconnected.'));
 			cameraOff(s);
@@ -1009,6 +1014,12 @@ export function createRoomCall(room, render, available) {
 			selfId: s.local.id,
 			voiceOnly: s.profile.voiceOnly,
 			accessCode: w?.token || s.token,
+			onRelay() {
+				if (current() && !w && s.phase === 'joining') {
+					s.tryingRelay = true;
+					render();
+				}
+			},
 			stream: s.stream,
 			screenStream: s.screenStream,
 			signal: s.abort.signal,
@@ -1140,6 +1151,7 @@ export function createRoomCall(room, render, available) {
 			screenStream: new MediaStream(),
 			micId,
 			cameraId,
+			cameraFacing: options.cameraFacing,
 			wantBlur: !voiceOnly && !!blur,
 			blurLevel: options.blurLevel === 'light' ? 'light' : 'strong',
 			autoFrame: !voiceOnly && !!options.autoFrame,
@@ -1216,7 +1228,7 @@ export function createRoomCall(room, render, available) {
 							audio: listenOnly
 								? false
 								: constraint({ ...mic, noiseSuppression: !options.noise }, micId),
-							video: useCamera ? constraint(camera, cameraId) : false,
+							video: useCamera ? cameraConstraint(cameraId, s.cameraFacing) : false,
 						});
 			if (aborted()) return stop(stream);
 			s.stream = stream;
@@ -1287,7 +1299,18 @@ export function createRoomCall(room, render, available) {
 				'timeout',
 				'forbidden',
 			];
-			fail(s, known.includes(e?.message) ? messageFor(e.message) : message());
+			const connectivity = e?.pathFailure && s.tryingRelay;
+			fail(
+				s,
+				connectivity
+					? text(
+							'媒体连接和中继重试均失败。请尝试蜂窝网络，或检查代理是否允许 WebRTC 和 TCP 3478。',
+							'Media and relay connections failed. Try cellular data or check WebRTC and TCP 3478 on your proxy.'
+						)
+					: known.includes(e?.message)
+						? messageFor(e.message)
+						: message()
+			);
 		}
 	}
 	function active() {
@@ -1352,7 +1375,7 @@ export function createRoomCall(room, render, available) {
 			render();
 		}
 	}
-	async function changeCamera(source, deviceId) {
+	async function changeCamera(source, deviceId, facing) {
 		const s = active();
 		if (!s || s.profile.voiceOnly || s.busy) return;
 		if (!source) return cameraOff(s);
@@ -1370,7 +1393,7 @@ export function createRoomCall(room, render, available) {
 			if (source === 'on') {
 				const next = await navigator.mediaDevices.getUserMedia({
 					audio: false,
-					video: constraint(camera, deviceId),
+					video: cameraConstraint(deviceId, facing),
 				});
 				raw = next.getVideoTracks()[0];
 				if (session !== s) return stop(next);
@@ -1407,7 +1430,10 @@ export function createRoomCall(room, render, available) {
 			if (s.camera !== raw) s.camera?.stop();
 			s.camera = raw;
 			s.effect = fx;
-			if (deviceId !== undefined) s.cameraId = deviceId;
+			if (deviceId !== undefined) {
+				s.cameraId = deviceId;
+				s.cameraFacing = facing;
+			}
 			await fanout(s, 'setVideo', track);
 			s.local.video = true;
 			s.lostCamera = 0;
@@ -1630,7 +1656,8 @@ export function createRoomCall(room, render, available) {
 			if (yes && !s.local.muted) mute();
 			render();
 		},
-		camera: () => changeCamera(session?.camera ? null : 'on', session?.cameraId),
+		camera: () =>
+			changeCamera(session?.camera ? null : 'on', session?.cameraId, session?.cameraFacing),
 		blur() {
 			const s = active();
 			if (!s || s.busy || s.profile.voiceOnly || s.background) return;
@@ -1677,8 +1704,13 @@ export function createRoomCall(room, render, available) {
 		},
 		device(kind, id) {
 			if (kind === 'audio') return replaceMic(id);
-			if (kind === 'video' && session?.camera) return changeCamera('on', id);
-			if (session) session.cameraId = id;
+			const s = active();
+			if (!s || s.profile.voiceOnly || s.busy) return;
+			const facing = kind === 'facing' ? id : '';
+			const deviceId = facing ? '' : id;
+			if (s.camera) return changeCamera('on', deviceId, facing);
+			s.cameraId = deviceId;
+			s.cameraFacing = facing;
 		},
 		sharePause() {
 			const s = active();

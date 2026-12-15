@@ -617,3 +617,8 @@ button {
 		margin-bottom: 16px;
 	}
 }
+
+#login-form[data-mode='join'][data-invite-pasted] :is(.door-divider, .password-input-group, .input-group:has(#roomName)),
+#login-form[data-mode='join'] .password-input-group:has(#password[readonly]) {
+	display: none;
+}

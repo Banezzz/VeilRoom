@@ -23,6 +23,9 @@ const scenarios = [
 const dir = mkdtempSync(join(tmpdir(), 'vr-compat-'));
 const loopback = process.env.VEILROOM_TEST_LOOPBACK === '1';
 const managed = process.env.VEILROOM_TEST_POOL;
+const rescue = process.env.VEILROOM_TEST_TCP === '1';
+if (rescue && (!managed || process.env.VEILROOM_TEST_MODE !== 'sfu'))
+	throw Error('TCP rescue requires a dedicated self-hosted SFU test pool');
 const vars = managed
 	? {
 			MEDIA_PROVIDER: 'self-hosted',
@@ -46,6 +49,82 @@ const local = loopback
 			experimental: { disableExperimentalWarning: true, disableDevRegistry: true },
 		});
 const origin = loopback ? 'http://localhost' : 'http://127.0.0.1:' + local.port;
+async function checkPhone(page) {
+	await page.click('#call-flip');
+	await page.click('#call-flip');
+	assert.deepEqual(await page.evaluate(() => window.lensChanges), ['environment', 'user']);
+	for (const [width, height] of [
+		[320, 568],
+		[393, 759],
+		[844, 350],
+	]) {
+		await page.setViewportSize({ width, height });
+		await page.waitForFunction(() =>
+			['mute', 'camera', 'flip', 'devices', 'leave', 'people'].every((id) => {
+				const button = document.getElementById('call-' + id);
+				const rect = button.getBoundingClientRect();
+				return (
+					rect.width > 0 &&
+					rect.height > 0 &&
+					rect.left >= 0 &&
+					rect.top >= 0 &&
+					rect.right <= visualViewport.width &&
+					rect.bottom <= visualViewport.height &&
+					button.contains(
+						document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+					)
+				);
+			})
+		);
+		await page.click('#call-devices');
+		await page.waitForFunction(() => {
+			const d = document.getElementById('call-devices-dialog');
+			const r = d.getBoundingClientRect();
+			return (
+				d.open &&
+				d.scrollWidth <= d.clientWidth + 1 &&
+				r.left >= 0 &&
+				r.top >= 0 &&
+				r.bottom <= visualViewport.height &&
+				r.right <= visualViewport.width &&
+				parseFloat(getComputedStyle(document.getElementById('call-mic-id')).fontSize) >= 16
+			);
+		});
+		await page.click('#call-devices-dialog [data-close]');
+	}
+	await page.setViewportSize({ width: 393, height: 759 });
+	await page.click('#call-chat');
+	await page.focus('.input-message-input');
+	// Emulate a keyboard reducing and offsetting just the visual viewport.
+	await page.evaluate(() => {
+		for (const [key, value] of Object.entries({
+			width: 369,
+			height: 390,
+			offsetTop: 40,
+			offsetLeft: 8,
+		}))
+			Object.defineProperty(visualViewport, key, { value, configurable: true });
+		visualViewport.dispatchEvent(new Event('resize'));
+	});
+	await page.waitForFunction(() =>
+		['#call-mute', '#call-leave', '#call-chat-close', '.input-message-input'].every((selector) => {
+			const r = document.querySelector(selector).getBoundingClientRect();
+			return (
+				r.width > 0 &&
+				r.height > 0 &&
+				r.left >= 8 &&
+				r.top >= 40 &&
+				r.right <= 377 &&
+				r.bottom <= 430
+			);
+		})
+	);
+	await page.evaluate(() => {
+		for (const key of ['width', 'height', 'offsetTop', 'offsetLeft']) delete visualViewport[key];
+		visualViewport.dispatchEvent(new Event('resize'));
+	});
+	await page.click('#call-chat-close');
+}
 let failed = false;
 try {
 	for (const [name, device] of scenarios) {
@@ -108,6 +187,29 @@ try {
 							? synthetic.replace('super({ ...config, iceServers: [] });', 'super(config);')
 							: synthetic
 					);
+				if (support && mobile && i)
+					await p.evaluate(() => {
+						const media = navigator.mediaDevices;
+						media.enumerateDevices = async () => [
+							{ kind: 'videoinput', deviceId: 'single', label: 'Camera' },
+						];
+						const capture = media.getUserMedia;
+						window.lensChanges = [];
+						media.getUserMedia = async (opts) => {
+							const lens = opts.video?.facingMode?.exact;
+							if (lens) window.lensChanges.push(lens);
+							return capture(opts);
+						};
+					});
+				if (rescue && i)
+					await p.evaluate(() => {
+						const Peer = window.RTCPeerConnection;
+						window.RTCPeerConnection = class extends Peer {
+							constructor(config) {
+								super({ ...config, iceTransportPolicy: 'relay' });
+							}
+						};
+					});
 				phase = 'join encrypted room ' + i;
 				await p.fill('#userName', 'Peer' + i);
 				await p.fill('#roomName', room);
@@ -127,14 +229,37 @@ try {
 				}
 				phase = 'explicit consent ' + i;
 				await p.waitForSelector('#call-ready');
+				if (mobile) {
+					await p.waitForFunction(() => {
+						const input = document.querySelector('.input-message-input');
+						const panel = document.querySelector('#call-panel');
+						return (
+							input.getBoundingClientRect().bottom <= visualViewport.height + 1 &&
+							panel.scrollWidth <= panel.clientWidth + 1
+						);
+					});
+				}
 				if (!managed) assert.equal(await p.isDisabled('#call-join'), true);
-				await p.check('#call-video');
+				if (!rescue) await p.check('#call-video');
 				if (!managed) await p.check('#call-consent');
 				phase = 'start call ' + i;
 				await p.click('#call-join');
-				await p.waitForSelector('#call-panel[data-phase=active]');
+				await p.waitForSelector('#call-panel[data-phase=active]', {
+					timeout: rescue ? 43000 : 20000,
+				});
 			}
 			if (pages.length < 2) continue;
+			if (rescue) {
+				phase = 'audio first over TCP relay';
+				for (const p of pages) {
+					await p.waitForFunction(() =>
+						Array.from(document.querySelectorAll('.call-tile[data-local=false] audio')).some(
+							(a) => a.currentTime > 0.2
+						)
+					);
+					await p.click('#call-camera');
+				}
+			}
 			phase = 'receive audio and video';
 			for (const p of pages) {
 				await p.waitForFunction(
@@ -153,6 +278,10 @@ try {
 					null,
 					{ timeout: 17000 }
 				);
+			}
+			if (mobile) {
+				phase = 'phone controls and camera directions';
+				await checkPhone(pages[1]);
 			}
 			phase = 'leave';
 			for (const p of pages) await p.evaluate(() => document.querySelector('#call-leave').click());
