@@ -645,6 +645,29 @@ describe('File upload modal security, validation, and language switching', () =>
 		document.body.innerHTML = '';
 	});
 
+	it('keeps the replacement picker and its selected files when the previous close finishes', () => {
+		vi.useFakeTimers();
+		try {
+			const old = vi.fn();
+			const next = vi.fn();
+			showFileUploadModal(old);
+			document.querySelector('.file-upload-close').click();
+			showFileUploadModal(next);
+			const file = new File(['new'], 'new.txt');
+			const event = new Event('drop', { bubbles: true, cancelable: true });
+			Object.defineProperty(event, 'dataTransfer', { value: { files: [file] } });
+			document.querySelector('#file-drop-zone').dispatchEvent(event);
+			vi.advanceTimersByTime(400);
+			expect(document.querySelector('.file-upload-modal.show')).not.toBeNull();
+			document.querySelector('.file-upload-send-btn').click();
+			expect(next).toHaveBeenCalledWith([file]);
+			expect(old).not.toHaveBeenCalled();
+			vi.advanceTimersByTime(400);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it('handles languageChange without ReferenceError and keeps browse button working', () => {
 		showFileUploadModal(vi.fn());
 

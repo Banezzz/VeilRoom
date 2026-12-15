@@ -180,33 +180,30 @@ export function showFileUploadModal(onSend) {
 	onSendCallback = onSend;
 	selectedFiles.clear();
 	
-	uploadModal = createUploadModal();
+	const opening = uploadModal = createUploadModal();
 	document.body.appendChild(uploadModal);
 	
 	setupModalEvents();
 	
 	// Focus and animation
 	setTimeout(() => {
-		addClass(uploadModal, 'show');
+		if (uploadModal === opening && onSendCallback) addClass(opening, 'show');
 	}, 10);
 }
 
 // Hide file upload modal
 // 隐藏文件上传模态框
 function hideUploadModal() {
-	if (!uploadModal) return;
-	
-	removeClass(uploadModal, 'show');
+	if (!uploadModal || !onSendCallback) return;
+	const closing = uploadModal;
+	onSendCallback = null;
+	selectedFiles.clear();
+	closing.inert = true;
+	removeClass(closing, 'show');
+	window.dispatchEvent(new CustomEvent('fileUploadModalClosed'));
 	setTimeout(() => {
-		if (uploadModal && uploadModal.parentNode) {
-			document.body.removeChild(uploadModal);
-		}
-		uploadModal = null;
-		selectedFiles.clear();
-		onSendCallback = null;
-		
-		// 通知主模块重置拖拽标志位
-		window.dispatchEvent(new CustomEvent('fileUploadModalClosed'));
+		closing.remove();
+		if (uploadModal === closing) uploadModal = null;
 	}, 300);
 }
 
@@ -441,13 +438,14 @@ async function handleSendFiles() {
 	if (selectedFiles.size === 0 || !onSendCallback) return;
 
 	const files = Array.from(selectedFiles.values());
-	
+	const submit = onSendCallback;
+
 	try {
 		// Close modal first
 		hideUploadModal();
 		
 		// Send files through callback
-		await onSendCallback(files);
+		await submit(files);
 		
 	} catch (error) {
 		console.error('Error sending files:', error);
