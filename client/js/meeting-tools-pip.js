@@ -83,21 +83,34 @@ export function meetingPip(get, actions, notify) {
 			refs.video.srcObject = track ? new MediaStream([track]) : null;
 			if (track) refs.video.play().catch(() => {});
 		}
+		const cancelCamera = state.pendingStart === 'camera';
+		const cancelMic = state.pendingStart === 'mic';
+		const cancelScreen = state.pendingStart === 'screen';
 		refs.camera.hidden = state.voiceOnly;
-		refs.camera.disabled = !state.video && (state.busy || state.reconnecting);
-		refs.mute.disabled = (state.busy && state.listenOnly) || (state.reconnecting && state.muted);
-		refs.share.hidden = !state.screen;
+		refs.camera.disabled = !state.video && !cancelCamera && (state.busy || state.reconnecting);
+		refs.mute.disabled =
+			(state.busy && state.listenOnly && !cancelMic) || (state.reconnecting && state.muted);
+		refs.share.hidden = !state.screen && !cancelScreen;
 		setText(
 			refs.mute,
-			state.listenOnly
-				? t('开麦', 'Allow mic')
-				: state.muted
-					? t('开麦', 'Unmute')
-					: t('静音', 'Mute')
+			cancelMic
+				? t('取消开麦', 'Cancel mic')
+				: state.listenOnly
+					? t('开麦', 'Allow mic')
+					: state.muted
+						? t('开麦', 'Unmute')
+						: t('静音', 'Mute')
 		);
-		setText(refs.camera, state.video ? t('关视频', 'Stop video') : t('开视频', 'Camera'));
+		setText(
+			refs.camera,
+			cancelCamera
+				? t('取消视频', 'Cancel camera')
+				: state.video
+					? t('关视频', 'Stop video')
+					: t('开视频', 'Camera')
+		);
 		setText(refs.leave, t('挂断', 'Leave'));
-		setText(refs.share, t('停止共享', 'Stop share'));
+		setText(refs.share, cancelScreen ? t('取消共享', 'Cancel share') : t('停止共享', 'Stop share'));
 		setText(refs.back, t('返回', 'Return'));
 		refs.mute.setAttribute('aria-pressed', String(state.muted));
 		refs.camera.setAttribute('aria-pressed', String(state.video));
