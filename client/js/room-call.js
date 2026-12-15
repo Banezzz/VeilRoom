@@ -11,6 +11,9 @@ import { createLocalAudio } from './local-audio.js';
 import { supportsMedia } from './call-media.js';
 import { getCurrentLanguage } from './util.i18n.js';
 import { meshConfig, meshPeer } from './call-mesh.js';
+// A room can outlive a deployment. Load its SFU code with the checked entry
+// instead of fetching a retired chunk when someone starts the first call.
+import { createSFU } from './call-sfu.js';
 import { speakerMeter } from './call-meter.js';
 import { meetingControl, messageFor, resolveProfile } from './meeting-control.js';
 import { blurredCamera, canBlur, canCaption, startCaptions } from './local-effects.js';
@@ -1007,7 +1010,6 @@ export function createRoomCall(room, render, available) {
 	}
 	async function startSFU(s, w) {
 		const generation = w?.id || s.meetingId;
-		const { createSFU } = await import('./call-sfu.js');
 		const current = () =>
 			session === s && !s.suspended && (s.meetingId === generation || (!!w && s.warm === w));
 		if (!current()) return;
