@@ -3,6 +3,7 @@ import {
 	sealInvite,
 	openInvite,
 	receiveInvitation,
+	refreshInvitation,
 	showInvitations,
 } from '../../client/js/invitations.js';
 import { sha256Hex } from '../../shared/relay-crypto.js';
@@ -120,3 +121,39 @@ it('ignores a late redemption failure after the invitation was dismissed', async
 		vi.unstubAllGlobals();
 	}
 });
+
+it.each(['used', 'expired'])(
+	'removes a stale %s link and QR while the host dialog stays open',
+	async (reason) => {
+		vi.useFakeTimers();
+		const grant = { i: 'b'.repeat(32), k: 'a'.repeat(64), e: Date.now() + 60_000 };
+		const meeting = { policy: {}, inviteUntil: grant.e };
+		const room = {
+			roomName: 'Lab',
+			password: '',
+			call: {
+				state: () => ({ isOwner: true, meeting }),
+				invite: async () => ({ grant }),
+			},
+		};
+		showInvitations(room);
+		const dialog = document.querySelector('.invite-sheet[open]');
+		try {
+			await dialog.querySelector('form').onsubmit({ preventDefault() {} });
+			expect(dialog.querySelector('#invite-url').value).toContain('#invite=');
+			if (reason === 'used') {
+				meeting.inviteUntil = 0;
+				refreshInvitation(room);
+			} else vi.advanceTimersByTime(60000);
+			expect(dialog.querySelector('#invite-url').value).toBe('');
+			expect(dialog.querySelector('canvas').width).toBe(0);
+			expect(dialog.querySelector('.invite-result').hidden).toBe(true);
+			expect(dialog.querySelector('#revoke-invite').hidden).toBe(true);
+			expect(dialog.querySelector('#create-invite').disabled).toBe(false);
+		} finally {
+			dialog.close();
+			dialog.remove();
+			vi.useRealTimers();
+		}
+	}
+);

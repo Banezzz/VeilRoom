@@ -114,6 +114,12 @@ function modal(html) {
 	el.showModal();
 	return el;
 }
+const openInvites = new WeakMap();
+
+export function refreshInvitation(room) {
+	openInvites.get(room)?.();
+}
+
 export function showInvitations(rd) {
 	const call = rd.call;
 	const { isOwner, meeting } = call.state();
@@ -148,8 +154,11 @@ export function showInvitations(rd) {
 		revoke = el.querySelector('#revoke-invite'),
 		submit = el.querySelector('#create-invite');
 	let revision = 0;
+	let deadline, timer;
 	const clear = () => {
 		revision++;
+		clearTimeout(timer);
+		deadline = null;
 		output.hidden = true;
 		link.value = '';
 		el.querySelector('canvas').width = 0;
@@ -162,6 +171,29 @@ export function showInvitations(rd) {
 		muted.parentElement.hidden = kind.value === 'chat';
 		revoke.hidden = !canLimit || !(call.state().meeting?.inviteUntil > Date.now());
 	};
+	// Redeeming a one-use link changes the authoritative meeting state even
+	// while this dialog is open. Never leave its QR or copy action available.
+	const refresh = () => {
+		if (!el.open || !canLimit) return;
+		const current = call.state().meeting?.inviteUntil || 0;
+		revoke.hidden = current <= Date.now();
+		if (deadline && (deadline !== current || deadline <= Date.now())) {
+			clear();
+			status.textContent = t(
+				'此邀请已失效，请重新生成。',
+				'This link is no longer valid. Create a new one.'
+			);
+		}
+	};
+	openInvites.set(rd, refresh);
+	el.addEventListener(
+		'close',
+		() => {
+			clearTimeout(timer);
+			if (openInvites.get(rd) === refresh) openInvites.delete(rd);
+		},
+		{ once: true }
+	);
 	include.checked = canLimit && !!rd.password;
 	form.onchange = update;
 	update();
@@ -203,6 +235,12 @@ export function showInvitations(rd) {
 			if (canLimit && !grant) throw new Error('Invitation unavailable');
 			const value = location.origin + '/#invite=' + (await sealInvite(payload, grant));
 			if (!el.open || requested !== revision) return;
+			if (grant?.e) {
+				deadline = grant.e;
+				refresh();
+				if (!deadline) return;
+				timer = setTimeout(refresh, Math.max(0, deadline - Date.now()));
+			}
 			link.value = value;
 			output.hidden = false;
 			revoke.hidden = !grant;
@@ -234,6 +272,8 @@ export function showInvitations(rd) {
 		}
 	};
 	el.querySelector('#copy-invite').onclick = async () => {
+		refresh();
+		if (output.hidden || !link.value) return;
 		const requested = revision;
 		try {
 			await navigator.clipboard.writeText(link.value);

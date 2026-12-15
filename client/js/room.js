@@ -41,6 +41,7 @@ import {
 
 import { createRoomCall } from './room-call.js';
 import { createCallView } from './call-view.js';
+import { refreshInvitation } from './invitations.js';
 
 // Maximum messages to keep per room to prevent memory growth
 // 每个房间最大消息数量，防止内存增长
@@ -338,6 +339,7 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 		onMeeting: (message) => {
 			rememberExpiry(newRd, message.state?.policy);
 			newRd.call.update(message);
+			refreshInvitation(newRd);
 		},
 		onClientDecryptFailed: () => {
 			appendRoomSystemMsg(
