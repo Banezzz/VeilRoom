@@ -163,6 +163,18 @@ export async function verifyCalls(pages, timeout, screenshot) {
 		);
 		audio.push(await receivedAudio(page, 2, timeout));
 	}
+	// Interrupt two players after successful autoplay. The prompt must stay
+	// until every remote player is running again.
+	await bob.eval(`document.querySelectorAll('${remote} audio').forEach(el => el.pause())`);
+	await wait(bob, "!document.getElementById('call-play').hidden");
+	await bob.eval(`document.querySelector('${remote} audio').play()`);
+	assert.equal(await bob.eval("document.getElementById('call-play').hidden"), false);
+	await click(bob, 'play');
+	await wait(
+		bob,
+		`document.getElementById('call-play').hidden &&
+			[...document.querySelectorAll('${remote} audio')].every(el => !el.paused)`
+	);
 	// Hold the replacement grant while the existing mic is still live.
 	await alice.eval(`(() => {
 		const capture = navigator.mediaDevices.getUserMedia;
