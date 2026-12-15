@@ -65,7 +65,7 @@ Preconditions:
 - **Meeting layout.** Check the device and delay tests before joining. In duo layout drag the self-view and test keyboard movement. Resize the chat sidebar and check grid, speaker, presentation, focus, compact and touch zoom. Check a 320 px portrait layout and rotate.
 - **Presentation receipts.** Confirm that each change of source, pause or resume starts a fresh revision. Verify that a paused receiver detaches audio and video before acknowledging. Verify document priority and the 5 fps eco profile.
 
-- **Optional pool.** Drain a selected gateway and check the existing meeting stays bound. Start a new meeting on another healthy gateway. Turn off the old gateway and check that rejoining is explicit. Confirm the site still rejects unauthorized `/stats/api/nodes` requests. Do not send real deployment credentials.
+- **Optional pool.** Drain a selected gateway and check the existing meeting stays bound. Start a new meeting on another healthy gateway. Disable the old path and verify both endpoints renegotiate on the other ingress without reopening capture. Assert actual selected ICE addresses, new decoded audio, ongoing presentation, route event and no direct downgrade. Confirm the site still rejects unauthorized `/stats/api/nodes` requests. Do not send real deployment credentials.
 
 ## Gotchas
 

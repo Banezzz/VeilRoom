@@ -149,9 +149,9 @@ Use HTTPS (or localhost) and a current Chrome, Edge, Firefox or Safari with [Web
 
 ### Private and hybrid media
 
-Deploy one or more independent gateways backed by private SFUs. Room owners continue to choose the transport. Operators may select private gateways only or permit metered cloud fallback from the Worker. Moving to a new provider requires rejoining. Direct P2P always needs fresh IP consent.
+Deploy one or more independent gateways backed by private SFUs. Room owners continue to choose the transport. Operators may select private gateways only or permit metered cloud fallback from the Worker. Multiple paths share new meetings. Active calls renegotiate on failure and rotate media keys together. Direct P2P always needs fresh IP consent.
 
-See [network separation, deployment and rollback](docs/private-media.en.md). Never include real inventories, credentials, addresses or deployment locations in source, screenshots or public documentation. Clients can observe the gateway IP. Do not use the public address of an origin as a gateway.
+See [network separation, deployment and rollback](docs/private-media.en.md). Never include real inventories, credentials, addresses or deployment locations in source, screenshots or public documentation. Clients can observe the gateway IP. A private origin needs separate ingress. A server also acting as a gateway exposes its own IP.
 
 ### Optional Cloudflare Realtime setup
 
@@ -191,9 +191,9 @@ Configure the first three settings below for monitoring. Store the operator pass
 | `CALL_DEFAULT_QUALITY` | Default quality. Choose `auto`, `low`, `standard` or `high`. |
 | `CALL_STATS_HOST` | Legacy option. The old configured host returns HTTP 410. New deployments do not need it. |
 
-**Usage protection.** The hosted instance starts with both limits at 950 GB. The operator can select strict (800 GB), balanced (900 GB), extended (950 GB) or a custom integer up to the deployment ceiling. Only this numeric site-wide policy is persisted for budget control. Set a lower video limit to reserve capacity for voice.
+**Usage protection.** Cloudflare mode defaults to 950 GB. Hybrid mode enforces the lowest of 900 GB, the deployment ceiling and the operator setting. The operator can select strict (800 GB), balanced (900 GB), extended (950 GB) or a custom integer up to the deployment ceiling. Only this numeric site-wide policy is persisted for budget control. Set a lower video limit to reserve capacity for voice.
 
-With monitoring enabled, new TURN credentials, SFU sessions and SFU tracks require a successful usage check. A failed query blocks issuance. Hitting the total threshold pauses managed calls. Active rooms check approximately once a minute and end managed meetings when the limit is confirmed. Rejoining via direct mode requires fresh IP consent. Existing credentials, in-flight traffic and other sites can still consume the shared allowance. Unmonitored deployments have no automatic budget guard.
+With monitoring enabled, new TURN credentials, SFU sessions and SFU tracks require a successful usage check. A failed query blocks issuance. The cloud guard pauses cloud issuance. Self-hosted paths remain available. Hybrid tries cloud only after all local choices fail. The dashboard separates delivered TURN and SFU traffic by provider, infrastructure costs by anonymous server and switches by UTC hour and cause. Rejoining via direct mode requires fresh IP consent. Existing credentials, in-flight traffic and other sites can still consume the shared allowance. Unmonitored deployments have no automatic budget guard.
 
 [GraphQL](https://developers.cloudflare.com/realtime/turn/analytics/) figures may be [sampled](https://developers.cloudflare.com/analytics/graphql-api/sampling/), delayed or include overlapping paths. Workers can cache snapshots for up to 30 seconds per instance. Invoices take precedence. Anonymous receive-side voice, camera and presentation counts cover the last five minute buckets in memory and may reset on eviction. They do not determine billing. A threshold cannot guarantee zero overage. Use direct mode only to avoid Realtime overage charges.
 

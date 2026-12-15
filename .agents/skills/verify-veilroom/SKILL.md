@@ -75,7 +75,7 @@ For manual checks see [room controls](features/room-controls.md) and [privacy](f
 
 ## Optional private media verification
 
-Run `bash scripts/verify-private-media.sh` with Docker and netem support. The lab uses synthetic devices, temporary credentials, isolated networks and no public listener. Verify control signatures, the candidate allowlist, TURN relay selection, ten-person SFU, screen receipts, membership changes, drain/off and cleanup. Pair this with `npx vitest run tests/unit/media-pool.test.js` for provider pins, budget guards and fail-closed behavior. Never put live deployment inventory in evidence.
+Run `bash scripts/verify-private-media.sh` with Docker and netem support. The lab uses synthetic devices, temporary credentials, isolated networks and no public listener. Verify control signatures, the candidate allowlist, TURN relay selection, ten-person SFU, screen receipts, membership changes, drain/off and cleanup. Confirm actual ICE migration after TURN disable and SFU UDP failure. Check both providers separately and reject double-counted tunnel bytes. Pair this with `npx vitest run tests/unit/media-pool.test.js tests/unit/media-operations.test.js` for provider pins, budget guards and fail-closed behavior. Never put live deployment inventory in evidence.
 
 ## Operator usage checks
 
