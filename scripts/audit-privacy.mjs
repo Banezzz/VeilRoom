@@ -49,6 +49,15 @@ assert(
 );
 assert(source('deploy/udp.sh').includes('error_log /dev/null'));
 assert(source('Dockerfile').includes('access_log off;'));
+for (const name of ['edge', 'origin', 'standalone', 'local-sfu']) {
+	const text = source('deploy/' + name + '.yml');
+	const caps = Array.from(text.matchAll(/mem_limit: (\w+)/g), (m) => m[1]);
+	assert(caps.length > 0);
+	assert.deepEqual(
+		caps,
+		Array.from(text.matchAll(/memswap_limit: (\w+)/g), (m) => m[1])
+	);
+}
 console.log('PASS static relay, media storage, logs and core dump policy');
 if (process.argv.includes('--docker')) {
 	const names = process.argv.slice(process.argv.indexOf('--docker') + 1);

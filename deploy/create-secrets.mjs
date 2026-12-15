@@ -33,6 +33,23 @@ for (const e of entries) {
 	seen.add(e.ingress);
 	seen.add(e.control);
 }
+for (const [index, e] of entries.entries()) {
+	if (e.links === undefined) continue;
+	if (!e.probe || !e.links || Array.isArray(e.links) || typeof e.links !== 'object')
+		throw Error('Links require browser probes');
+	for (const [id, ms] of Object.entries(e.links)) {
+		const target = Number(id.slice(1)) - 1;
+		if (
+			!/^n[1-5]$/.test(id) ||
+			target === index ||
+			!Number.isInteger(ms) ||
+			ms < 1 ||
+			ms > 2000 ||
+			!entries[target]?.links?.['n' + (index + 1)]
+		)
+			throw Error('Use explicit reciprocal link RTTs in milliseconds');
+	}
+}
 const secret = () => randomBytes(32).toString('hex');
 // Directories are owner-only. Compose bind-mounts individual read-only files to non-root users.
 const create = (p) => mkdirSync(p, { mode: 0o700 });
@@ -41,7 +58,7 @@ const put = (dir, name, value) =>
 create(out);
 create(join(out, 'control'));
 for (const name of ['tickets', 'operator', 'calls']) put(join(out, 'control'), name, secret());
-const pool = entries.map(({ ingress, overlay, control, probe }, i) => {
+const pool = entries.map(({ ingress, overlay, control, probe, links }, i) => {
 	const id = 'n' + (i + 1),
 		dir = join(out, id),
 		edge = join(dir, 'edge'),
@@ -67,7 +84,16 @@ const pool = entries.map(({ ingress, overlay, control, probe }, i) => {
 		'node.env',
 		common + '\nEDGE_KEY_FILE=/etc/veilroom/edge\nTURN_SECRET_FILE=/etc/veilroom/turn'
 	);
-	return { id, ingress, control, key, sfu: true, turn: true, probe: probe === true };
+	return {
+		id,
+		ingress,
+		control,
+		key,
+		sfu: true,
+		turn: true,
+		probe: probe === true,
+		...(links ? { links } : {}),
+	};
 });
 put(join(out, 'control'), 'pool', JSON.stringify(pool));
 put(
