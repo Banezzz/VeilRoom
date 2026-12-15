@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -eo pipefail
+cd "$(dirname "$0")/.."
+prefix="veil-lab-$(openssl rand -hex 5)"
+cleanup(){
+ for id in qa web udp1 turn1 edge1 origin1 udp2 turn2 edge2 origin2;do
+  docker stop -t 1 "$prefix-$id" >/dev/null 2>&1 || true
+ done
+ for net in front back1 back2; do docker network rm "$prefix-$net" >/dev/null 2>&1 || true;done
+ for image in media web browser;do docker image rm "$prefix-$image" >/dev/null 2>&1 || true;done
+}
+trap cleanup EXIT
+docker build -q -t "$prefix-media" -f media/Dockerfile .
+docker build -q -t "$prefix-web" --build-arg MEDIA_BUILD=managed .
+docker build -q -t "$prefix-browser" -f deploy/Browser.Dockerfile .
+for net in front back1 back2;do docker network create --internal --label vr.task=$prefix "$prefix-$net" >/dev/null; done
+function launch(){
+ n=$1; shift
+ docker run --rm -d --name "$prefix-$n" --label vr.task=$prefix --shm-size=256m --tmpfs /tmp:rw,nosuid,mode=1777 --tmpfs /run/secrets:rw,nosuid,mode=755 --entrypoint sh "$@" -c 'sleep 5400' >/dev/null
+}
+launch web --network "$prefix-front" "$prefix-web"
+launch qa --network "container:$prefix-web" --cap-add=NET_ADMIN "$prefix-browser"
+function send(){
+ printf '%s' "$3" | docker exec -i -u 0 "$prefix-$1" sh -c "cat >/run/secrets/$2;chmod 444 /run/secrets/$2"
+}
+pool=""
+for i in 1 2; do
+  launch origin$i --network "$prefix-back$i" "$prefix-media"
+  launch edge$i --network "$prefix-front" --network-alias media-edge-$i "$prefix-media"
+  docker network connect "$prefix-back$i" "$prefix-edge$i"
+  launch turn$i --network "container:$prefix-edge$i" coturn/coturn:4.7.0
+  launch udp$i --network "container:$prefix-edge$i" nginx:alpine
+  front=$(docker inspect "$prefix-edge$i" --format "{{(index .NetworkSettings.Networks \"$prefix-front\").IPAddress}}")
+  back=$(docker inspect "$prefix-origin$i" --format "{{(index .NetworkSettings.Networks \"$prefix-back$i\").IPAddress}}")
+  entries[$i]=$front
+  origins[$i]=$back
+  key=$(openssl rand -hex 32)
+  turnkey=$(openssl rand -hex 32)
+  edgekey=$(openssl rand -hex 32)
+  send origin$i key "$key"
+  send edge$i key "$key"
+  send edge$i turn "$turnkey"
+  send turn$i turn_secret "$turnkey"
+  send edge$i edge "$edgekey"
+  pool="${pool}${pool:+,}{\"id\":\"n$i\",\"control\":\"http://media-edge-$i:8090\",\"ingress\":\"$front\",\"key\":\"$edgekey\",\"turn\":true,\"sfu\":true}"
+  docker exec -i "$prefix-udp$i" sh -c 'cat >/tmp/udp.sh' < deploy/udp.sh
+  docker exec -i "$prefix-turn$i" sh -c 'cat >/tmp/turn.sh' < deploy/turn.sh
+  docker exec -d -e ENTRY_ADDRESS="$front" -e PRIVATE_BIND="$back" -e ORIGIN_KEY_FILE=/run/secrets/key "$prefix-origin$i" node media/origin.mjs
+  docker exec -d -e ORIGIN_PRIVATE_ADDR="$back" "$prefix-udp$i" sh /tmp/udp.sh
+  docker exec -d -e ENTRY_ADDRESS="$front" -e TURN_BPS=6000000 "$prefix-turn$i" sh /tmp/turn.sh
+  docker exec -d -e ENTRY_ADDRESS="$front" -e ORIGIN_CONTROL="http://$back:8091" -e CONTROL_BIND=0.0.0.0 -e ORIGIN_KEY_FILE=/run/secrets/key -e EDGE_KEY_FILE=/run/secrets/edge -e TURN_SECRET_FILE=/run/secrets/turn "$prefix-edge$i" node media/edge.mjs
+done
+printf '%s\n' "${entries[@]}" "${origins[@]}" |docker exec -i "$prefix-qa" sh -c 'cat >/tmp/lab-net'
+send web tickets "$(openssl rand -hex 32)"
+operator=$(openssl rand -hex 32)
+send web operator "$operator"
+send web pool "[$pool]"
+docker exec -d -e MEDIA_PROVIDER=self-hosted -e PUBLIC_ORIGIN=http://localhost -e CALL_HOST_ACCESS=public -e MEDIA_TICKET_KEY_FILE=/run/secrets/tickets -e CALL_USAGE_CODE_FILE=/run/secrets/operator -e MEDIA_NODES_FILE=/run/secrets/pool $prefix-web sh -c 'node /app/server/server.js >/tmp/events 2>&1'
+docker exec $prefix-web nginx
+
+send qa operator "$operator"
+sleep 2
+check(){ docker exec -e HOME=/tmp -u nobody "$prefix-qa" node "$@"; }
+check stats.cjs
+check policy.cjs n2 drain
+check browser.cjs sfu 10
+check policy.cjs n2 active
+check policy.cjs n1 drain
+docker exec "$prefix-qa" tc qdisc add dev eth0 root netem delay 110ms 8ms loss 0.4% rate 2000kbit
+check browser.cjs relay 2 backup
+check policy.cjs n1 active
+# Stop only the disposable primary's UDP forwarder. Its control API is still up.
+docker stop -t 1 "$prefix-udp1" >/dev/null
+check browser.cjs sfu 3 backup
+docker exec "$prefix-qa" tc -s qdisc show dev eth0
