@@ -222,6 +222,21 @@ serve({
 			msg.expires > Date.now() + 3600000
 		)
 			throw Error();
+		if (msg.op === 'probe') {
+			if (
+				state.state !== 'active' ||
+				state.originState !== 'active' ||
+				busy >= 18 ||
+				mbps >= state.capacity
+			)
+				throw Error();
+			busy++;
+			try {
+				return await control(origin, { op: 'probe', hello: msg.hello }, 1900);
+			} finally {
+				busy--;
+			}
+		}
 		if (['session', 'turn'].includes(msg.op)) {
 			const report = await health();
 			if (

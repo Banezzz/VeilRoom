@@ -1,3 +1,5 @@
+import { echoProbe } from './probe.mjs';
+import { networkInterfaces } from 'node:os';
 import { machine } from './metrics.mjs';
 import { createSocket } from 'node:dgram';
 import { timingSafeEqual } from 'node:crypto';
@@ -7,7 +9,11 @@ import { availableParallelism, loadavg } from 'node:os';
 import { key, serve } from './control.mjs';
 import { forwarding } from './sfu.mjs';
 
-const { ENTRY_ADDRESS: ingress, PRIVATE_BIND: bind } = process.env;
+const { ENTRY_ADDRESS: ingress, PRIVATE_BIND: configured } = process.env;
+const bind =
+	configured === 'local'
+		? networkInterfaces().eth0?.find((i) => i.family === 'IPv4' && !i.internal)?.address
+		: configured;
 if (
 	!isIPv4(bind) ||
 	!isIPv4(ingress) ||
@@ -34,6 +40,7 @@ serve({
 	host: bind,
 	port: 8091,
 	processRequest: async (msg) => {
+		if (msg.op === 'probe') return echoProbe(bind, ingress, msg.hello);
 		if (msg.op === 'health')
 			return {
 				ingress,

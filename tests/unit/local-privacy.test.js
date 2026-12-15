@@ -73,7 +73,12 @@ describe('offline-only collaboration', () => {
 	it('keeps the selected transport for late joiners regardless of roster size', () => {
 		const available = { relay: true, sfu: true };
 		const state = { policy: { connection: 'auto', voiceOnly: true } };
-		expect(resolveProfile(state, available, 4).mode).toBe('voice-relay');
+		expect(resolveProfile(state, available, 4).mode).toBe('voice-sfu');
+		expect(resolveProfile({ policy: { connection: 'auto' } }, available, 1).mode).toBe('sfu');
+		expect(resolveProfile(state, { relay: true }, 4).mode).toBe('voice-relay');
+		expect(resolveProfile({ ...state, mode: 'voice-relay' }, available, 10).mode).toBe(
+			'voice-relay'
+		);
 		expect(resolveProfile(state, available, 10).mode).toBe('voice-sfu');
 		expect(resolveProfile({ ...state, mode: 'voice-sfu' }, available, 2).mode).toBe('voice-sfu');
 		expect(resolveProfile(state, {}, 4).mode).toBe('voice-direct');

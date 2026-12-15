@@ -58,3 +58,36 @@ export function edgeSDP(description, address, first, last) {
 	if (!candidates) throw new Error('No ingress candidates');
 	return { type: description.type, sdp: output.join('\r\n') + '\r\n' };
 }
+
+// Rebuild only the application section. No user-provided candidate, hostname or media.
+export function probeOffer(v) {
+	if (
+		!Array.isArray(v) ||
+		v.length !== 3 ||
+		!v.every((s) => typeof s === 'string') ||
+		!/^[a-zA-Z0-9+/]{4,128}$/.test(v[0]) ||
+		!/^[a-zA-Z0-9+/]{22,128}$/.test(v[1]) ||
+		!/^(?:[0-9a-f]{2}:){31}[0-9a-f]{2}$/i.test(v[2])
+	)
+		throw Error('Invalid probe');
+	return {
+		type: 'offer',
+		sdp: [
+			'v=0',
+			'o=- 1 1 IN IP4 0.0.0.0',
+			's=-',
+			't=0 0',
+			'a=group:BUNDLE 0',
+			'm=application 9 UDP/DTLS/SCTP webrtc-datachannel',
+			'c=IN IP4 0.0.0.0',
+			'a=ice-ufrag:' + v[0],
+			'a=ice-pwd:' + v[1],
+			'a=fingerprint:sha-256 ' + v[2],
+			'a=setup:actpass',
+			'a=mid:0',
+			'a=sctp-port:5000',
+			'a=max-message-size:1024',
+			'',
+		].join('\r\n'),
+	};
+}

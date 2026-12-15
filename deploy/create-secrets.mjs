@@ -19,9 +19,11 @@ const seen = new Set();
 for (const e of entries) {
 	if (
 		!isIPv4(e.ingress) ||
-		!isIPv4(e.overlay) ||
+		(e.probe !== undefined && typeof e.probe !== 'boolean') ||
+		(e.overlay !== 'local-sfu' && !isIPv4(e.overlay)) ||
 		e.overlay === e.ingress ||
-		!/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(e.overlay) ||
+		(e.overlay !== 'local-sfu' &&
+			!/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(e.overlay)) ||
 		!/^https:\/\/[a-z0-9.-]+(:\d+)?$/.test(e.control) ||
 		new URL(e.control).origin !== e.control ||
 		seen.has(e.ingress) ||
@@ -39,7 +41,7 @@ const put = (dir, name, value) =>
 create(out);
 create(join(out, 'control'));
 for (const name of ['tickets', 'operator', 'calls']) put(join(out, 'control'), name, secret());
-const pool = entries.map(({ ingress, overlay, control }, i) => {
+const pool = entries.map(({ ingress, overlay, control, probe }, i) => {
 	const id = 'n' + (i + 1),
 		dir = join(out, id),
 		edge = join(dir, 'edge'),
@@ -65,7 +67,7 @@ const pool = entries.map(({ ingress, overlay, control }, i) => {
 		'node.env',
 		common + '\nEDGE_KEY_FILE=/etc/veilroom/edge\nTURN_SECRET_FILE=/etc/veilroom/turn'
 	);
-	return { id, ingress, control, key, sfu: true, turn: true };
+	return { id, ingress, control, key, sfu: true, turn: true, probe: probe === true };
 });
 put(join(out, 'control'), 'pool', JSON.stringify(pool));
 put(

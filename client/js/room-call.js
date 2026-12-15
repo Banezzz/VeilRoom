@@ -1,3 +1,4 @@
+import { measurePaths } from './path-probes.js';
 import { identitySummary } from './identity-check.js';
 import { renderMediaHealth, receiptFor } from './media-health.js';
 import { maskShare } from './share-mask.js';
@@ -55,8 +56,7 @@ export function createRoomCall(room, render, available) {
 	let error = '';
 	const self = () => room.chat?.clientId;
 	const owner = () => !!self() && controller.state?.owner === self();
-	const profileForRoom = () =>
-		resolveProfile(controller.state, available, 1 + room.userList.length);
+	const profileForRoom = () => resolveProfile(controller.state, available);
 	const isMember = (id) =>
 		controller.state?.participants.includes(id) && room.chat?.isPeerSecured(id);
 	function state() {
@@ -904,6 +904,10 @@ export function createRoomCall(room, render, available) {
 			if (managed) {
 				if (!ticket.token) throw new Error('access_code');
 				s.token = ticket.token;
+				if (options.measure && available.probes) {
+					await measurePaths(available.probes, s.token, s.abort.signal);
+					if (aborted()) return;
+				}
 				s.totals = mediaTotals((bytes) => {
 					if (s.meetingId === controller.state?.meetingId) {
 						room.chat?.sendMeeting('traffic', crypto.randomUUID(), { bytes });

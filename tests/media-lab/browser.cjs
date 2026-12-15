@@ -20,6 +20,7 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 		executablePath: '/usr/bin/chromium',
 		args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--disable-dev-shm-usage'],
 	});
+	let measured = 0;
 	const pages = [],
 		bad = [],
 		errors = [];
@@ -44,6 +45,20 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 					)
 						bad.push(path);
 					const data = JSON.parse(raw);
+					if (path === 'report' && data.ok) {
+						const values = r.request().postDataJSON().values;
+						if (values.some((v) => v && v[2] < 8)) measured++;
+					}
+					if (
+						data.answers &&
+						data.answers.filter(Boolean).some((d) =>
+							d.sdp
+								.split('\r\n')
+								.filter((l) => l.startsWith('a=candidate:'))
+								.some((l) => ![primary, backup].includes(l.split(' ')[4]))
+						)
+					)
+						bad.push('probe address');
 					if (data.sessionDescription) {
 						const candidates = data.sessionDescription.sdp
 							.split('\r\n')
@@ -58,7 +73,7 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 			await p.fill('#userName', 'Peer' + i);
 			await p.fill('#roomName', room);
 			await p.fill('#password', pw);
-			if (!i) {
+			if (!i && count !== 6) {
 				await p.click('.room-policy-open');
 				await p.selectOption('#room-mode', mode);
 				await p.selectOption('#room-kind', 'standard');
@@ -71,6 +86,14 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 			await p.click('#call-join');
 			await p.waitForSelector('#call-panel[data-phase=active]');
 			console.log('joined', i);
+			if (count === 6 && i === 3) {
+				for (const member of pages)
+					await untilVerified(
+						member,
+						async () => (await checkMedia.audio()).filter((v) => v > 0).length >= 3
+					);
+				console.log('PASS four callers before two late arrivals');
+			}
 		}
 		for (const p of pages) {
 			await p.waitForFunction(() =>
@@ -122,7 +145,7 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 		if (process.argv[4] === 'handover') {
 			ingress = backup;
 			assert.notEqual(primary, backup);
-			fs.writeFileSync('/tmp/ready-' + mode, 'ready');
+			fs.writeFileSync('/tmp/ready-' + mode + count, 'ready');
 			for (const page of pages)
 				await untilVerified(
 					page,
@@ -175,6 +198,8 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 		await a.click('#call-stop-share');
 		await z.waitForFunction(() => !document.querySelector('#call-content video')?.srcObject);
 		console.log('screen with audio, pause and restore OK');
+		if (process.env.TEST_PROBES === '1')
+			assert.equal(measured, count, 'Each caller must measure at least one active path');
 		assert.equal(bad.length, 0);
 		assert.equal(errors.length, 0);
 		for (const [i, p] of pages.entries()) {

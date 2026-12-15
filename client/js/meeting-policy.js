@@ -20,22 +20,6 @@ export function roomPolicy(form) {
 	return policies.get(form);
 }
 
-export function selectScenario(form, key) {
-	form.dataset.scenario = key;
-	form.dataset.preflight = 'yes';
-	policies.set(form, {
-		allowShare: true,
-		approval: false,
-		multiShare: false,
-		expiry: 'off',
-		...policies.get(form),
-		chatOnly: key === 'chat',
-		voiceOnly: key === 'voice',
-		connection: 'auto',
-		muted: key === 'group',
-	});
-}
-
 export function installRoomPolicy(form, button) {
 	if (!form || !button) return;
 	const describe = () => {
@@ -56,11 +40,11 @@ export function installRoomPolicy(form, button) {
 		dialog.innerHTML = `<form method="dialog">
 		<h2 id="room-policy-title">${t('新建房间设置', 'New room settings')}</h2>
 		<p>${t('仅创建新房间时生效。加入已有房间时沿用房主的设置。', 'These settings apply only if you create a new room. Existing rooms follow their host.')}</p>
-		<label>${t('房间类型', 'Room type')}
+		<label>${t('通话权限', 'Call permissions')}
 			<select name="kind" id="room-kind">
-			<option value="standard">${t('聊天与音视频会议', 'Chat and video calls')}</option>
-			<option value="voice">${t('聊天与纯语音会议', 'Chat and voice meetings')}</option>
-			<option value="chat">${t('仅文字聊天', 'Chat only')}</option>
+			<option value="standard">${t('允许语音和视频', 'Allow audio and video')}</option>
+			<option value="voice">${t('仅允许语音，禁用摄像头和共享', 'Allow audio only, without video or sharing')}</option>
+			<option value="chat">${t('仅聊天，禁止发起通话', 'Chat only, disable calls')}</option>
 			</select>
 		</label>
 		<label>${t('消息保留', 'Message lifetime')}<select name="expiry" id="room-expiry">${expiryOptions()}</select></label>
@@ -71,7 +55,7 @@ export function installRoomPolicy(form, button) {
 			<option value="auto">${t('自动选择', 'Automatic')}</option>
 			<option value="direct">${t('免费直连', 'P2P · Direct')}</option>
 			<option value="relay">${t('隐私中继', 'TURN · Private relay')}</option>
-			<option value="sfu">${t('多人会议', 'SFU · Group meeting')}</option>
+			<option value="sfu">${t('多人转发（SFU）', 'SFU · Forwarded media')}</option>
 			</select>
 		</label>
 		<p class="policy-hint"></p>
@@ -105,8 +89,8 @@ export function installRoomPolicy(form, button) {
 						)
 					: connection.value === 'auto'
 						? t(
-								'优先使用可用的中继或多人转发服务。没有托管服务时，需明确同意后才可直连。',
-								'Prefer managed services when configured. Direct calls always require consent.'
+								'优先使用多人转发，进房后可随时开关摄像头。没有托管服务时，需明确同意后才可直连。',
+								'Prefer SFU when available. Toggle video during a call. Direct calls always require consent.'
 							)
 						: t(
 								'已准入的成员可以发起会议，均沿用房间设置。',
@@ -127,12 +111,6 @@ export function installRoomPolicy(form, button) {
 					multiShare: multiShare.checked,
 					expiry: expiry.value,
 				});
-				form.dataset.scenario =
-					kind.value === 'standard'
-						? connection.value === 'sfu' || (muted.checked && form.dataset.scenario === 'group')
-							? 'group'
-							: 'call'
-						: kind.value;
 				describe();
 				form.onpolicychange?.();
 			}

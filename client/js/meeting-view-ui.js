@@ -55,6 +55,10 @@ const labels = new Map(
 		confirm: ['确认', 'Confirm'],
 		defaultMute: ['默认静音入会', 'Mute on entry'],
 		mutedStart: ['加入时静音', 'Join muted'],
+		measure: [
+			'加入时测速 · 候选媒体节点可见你的 IP',
+			'Test routes on join · candidate servers see your IP',
+		],
 		listen: ['仅收听，不申请麦克风权限', 'Listen only · No microphone permission'],
 		listener: ['仅收听', 'Listening'],
 		enableMic: ['授权并开启麦克风', 'Allow and unmute microphone'],
@@ -192,8 +196,8 @@ const labels = new Map(
 		network: ['测试到站点的延迟', 'Test site latency'],
 		networkError: ['无法连接站点', 'Cannot reach site'],
 		shortcut: ['快捷键', 'Shortcuts'],
-		voiceMeeting: ['纯语音会议', 'Audio-only meeting'],
-		videoMeeting: ['音视频会议', 'Video meeting'],
+		voiceMeeting: ['仅允许语音', 'Audio only'],
+		videoMeeting: ['允许语音和视频', 'Audio and video allowed'],
 		fullscreenMeeting: ['切换全屏', 'Toggle full screen'],
 		inMeeting: ['会议中', 'In meeting'],
 	})

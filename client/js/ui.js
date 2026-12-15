@@ -677,7 +677,7 @@ function fillRandomNode(idPrefix = '') {
 
 // Wire input guards, password visibility toggle, and quick-create button on a login form container
 function setupLoginFormControls(container, idPrefix = '') {
-	if (!container || container.querySelector('.door-scenes')) return;
+	if (!container || container.querySelector('.door-invite')) return;
 	preventSpaceInput(container.querySelector('#userName' + idPrefix));
 	preventSpaceInput(container.querySelector('#roomName' + idPrefix));
 	const pwdInput = container.querySelector('#password' + idPrefix);
@@ -757,8 +757,6 @@ export function loginFormHandler(modal) {
 			btn.innerText = t('ui.connecting', 'Connecting...')
 		}
 		const policy=e.currentTarget.dataset.mode === 'join' ? undefined : roomPolicy(e.currentTarget);
-		const preview=creating && e.currentTarget.dataset.preflight && policy && !policy.chatOnly
-			? {kind:policy.voiceOnly?'voice':'video',muted:policy.muted} : null;
 		window.joinRoom(userName, roomName, password, modal, function(success) {
 			if(success && !modal) {
 				const input=document.getElementById('password');
@@ -769,7 +767,7 @@ export function loginFormHandler(modal) {
 				btn.disabled = false;
 				btn.innerText = btn.dataset.action || t('ui.enter', 'ENTER');
 			}
-		}, policy, preview)
+		}, policy, null)
 	}
 }
 

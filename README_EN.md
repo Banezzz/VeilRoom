@@ -9,7 +9,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 ## First room
 
 1. Open the [hosted instance](https://privacy.curvlabs.xyz/). Choose Chinese or English and switch the theme in the header. Shift-click the theme button to follow the system.
-2. Select **Create room** and choose Chat, Call, Meeting or Voice. Chat has no calls. Voice excludes video and presentation. Meeting starts muted. Both Call and Meeting support video and automatic routing. Open **Room settings** for a specific transport, admission rules or message lifetime. The host can change policy while idle.
+2. Select **Create room** for chat, files and calls. Entering a room does not request microphone or camera access. Toggle video in the same call. **Room settings** lets the host restrict calls, video and sharing, set a transport, admission rules and message lifetime.
 3. Blank creation fields generate a nickname, room name and strong password. **Generate** reveals random room credentials. Hide the password before sharing. Matching names and passwords are necessary to decrypt messages. Entering an existing name does not reserve it.
 4. Share a timed invitation from the room menu through a trusted channel. Guests can open the link, paste a same-site invitation under **Join room**, or enter room details manually. The user confirms redemption. Ask for the password separately when omitted. Entry alone does not start media capture.
 5. Click a peer’s shield and compare all eight groups of the safety number independently. Expand **QR and identity check** to show the QR or enter the code provided by the peer. A match applies to this connection only. Recheck after reconnecting. Pasting your own code back cannot establish who is at the other end.
@@ -98,25 +98,25 @@ sequenceDiagram
 
 ## Room calls
 
-**For a meeting of 7–10 people**, the host can choose an audio-only meeting and SFU in the new-room settings. Direct P2P works without Realtime credentials if everyone accepts sharing their IP address with other callers. Prefer a configured SFU when participants have limited upstream bandwidth or want to hide their IPs from peers. Turning cameras off in a video call does not increase its capacity.
+**For 5–10 people**, leave transport on Automatic to prefer an available SFU. Leave the camera off for voice. Use host restrictions only if the whole group must disable video and sharing. Direct calls always require IP consent.
 
 | Connection | Audio only | Audio and video | Media path and trade-offs |
 | --- | ---: | ---: | --- |
 | Direct P2P | 12 | 4 | Browsers send to each peer. [Cloudflare’s free STUN service](https://developers.cloudflare.com/realtime/turn/faq/) helps discover addresses. Callers may see one another's public IPs. Restrictive networks can block direct connections. |
 | TURN relay | 12 | 4 | Each pair exchanges media through a relay. Peers see the relay address. The relay sees IPs and timing. Useful for small groups that need IP privacy or cannot connect directly. |
-| SFU forwarding | 16 | 16 | Each publisher uploads one copy of each track. Cloudflare forwards it to subscribers. Peers do not need to exchange IPs. The service sees connection and track metadata. Suitable for larger meetings. |
+| SFU forwarding | 16 | 16 | Each publisher uploads one copy of each track. The SFU forwards it to subscribers. Peers do not need to exchange IPs. The service sees connection and track metadata. Suitable for larger meetings. |
 
 Limits include the initiator and apply to the call only. In a ten-person call each P2P or TURN client uploads nine copies of its audio. An SFU client uploads one. Actual capacity depends on devices, upload bandwidth and network conditions.
 
 ### Start or join
 
-1. **Create a room.** The first meeting-capable client to enter an empty room becomes host. The host sets the room type, connection, default mute, admission, sharing permissions, dual presentations and message lifetime. Existing rooms use the host's policy. Save changes before starting a call.
+1. **Create a room.** The first meeting-capable client to enter an empty room becomes host. The host sets call permissions, connection, default mute, admission, sharing permissions, dual presentations and message lifetime. Existing rooms use the host's policy. Save changes before starting a call.
 2. **Start a meeting.** The host and admitted members can start or join the same meeting. Chat-only rooms have no calls. Public deployments require no extra call code. On restricted deployments, the host first authorizes managed calls with a separate site code. The browser uses the room password for local cryptography only. It does not authorize spending.
 3. **Join.** After the encrypted handshake, the host client automatically admits peers or asks the host to approve them. Joining chat does not start capture. Test devices, join muted or listen without microphone access. Direct connections require explicit consent to possible IP exposure on every join.
 4. **Manage.** The host can lock the meeting, request a mute, remove participants, transfer the role or end the call for everyone. A mute request requires the recipient's agreement. Locking, denying or removing a participant does not remove them from chat.
 5. **Leave.** An admitted member can take over after an explicit host departure. A disconnected host can recover within 20 seconds using a one-time proof held in the same page's memory. Reloading or closing the page loses that proof. The relay handles succession on the next synchronization after the grace period. Empty rooms lose their settings.
 
-**Automatic selection** uses the size of the connected group with completed encrypted handshakes, including the initiator. When both managed services are available, calls favor SFU from five people for voice or three for video, and TURN below those sizes. A single configured service is preferred if available. Without either service, direct connections are available. A running meeting keeps its mode. For a large group joining later, choose SFU when creating the room.
+**Automatic selection** prefers SFU, then TURN. Direct calls require consent. When enabled, the optional **Test routes on join** control sends short parallel WebRTC probes. Candidate gateways see the connecting IP. Chat and direct calls do not probe. Each meeting uses one route. The server re-evaluates the actual roster as people join or leave. A substantial improvement can trigger a coordinated change for everyone. No headcount input is required.
 
 ### Invitations and message lifetime
 
@@ -149,7 +149,7 @@ Use HTTPS (or localhost) and a current Chrome, Edge, Firefox or Safari with [Web
 
 ### Private and hybrid media
 
-Deploy one or more independent gateways backed by private SFUs. Room owners continue to choose the transport. Operators may select private gateways only or permit metered cloud fallback from the Worker. Multiple paths share new meetings. Active calls renegotiate on failure and rotate media keys together. Direct P2P always needs fresh IP consent.
+Deploy one or more independent gateways with local or private SFUs. Room owners continue to choose the transport. Operators may select private gateways only or permit metered cloud fallback from the Worker. Multiple paths share new meetings. Active calls renegotiate on failure and rotate media keys together. Direct P2P always needs fresh IP consent.
 
 See [network separation, deployment and rollback](docs/private-media.en.md). Never include real inventories, credentials, addresses or deployment locations in source, screenshots or public documentation. Clients can observe the gateway IP. A private origin needs separate ingress. A server also acting as a gateway exposes its own IP.
 

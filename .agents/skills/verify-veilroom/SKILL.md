@@ -136,7 +136,7 @@ npm run verify:e2e -- --evidence-dir /tmp/verify-veilroom-proof
 ```
 
 What the core harness drives through real user UI controls:
-1. Create and join tabs with four presets and room login (`#userName`, `#roomName`, `#password`, `#login-form .login-btn`).
+1. Unified create and join tabs, host permissions under advanced settings and room login (`#userName`, `#roomName`, `#password`, `#login-form .login-btn`).
 2. Mutual peer Post-Quantum Hybrid (`X25519 + ML-KEM-768 · AES-256-GCM`) handshake completion (observable via `#member-list .member-name` and `data-safety-number` in both tabs), strict Safety Number parity (`aliceSeesBob === bobSeesAlice`), `.member-verify-btn` -> `.safety-number-modal` open/close without toggling private mode, and encrypted public messaging (`.input-message-input`, `.send-message-btn`).
 3. Small file (~2 KB random binary) upload via `.chat-attach-btn` -> `#file-upload-input` (`DOM.setFileInputFiles`) -> `.file-upload-send-btn`, encrypted relay, Bob's `.file-download-btn` click, `fflate` blob-worker decompression, real browser file download to disk, and Node SHA-256 byte-for-byte match.
 4. Multi-volume file (~350 KB incompressible random binary, spanning 4 x 96 KB volumes) upload, chunked relay within the 512 KB Worker frame cap, Bob's download click, decompression, and SHA-256 byte-for-byte match.

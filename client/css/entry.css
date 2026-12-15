@@ -265,28 +265,6 @@ button {
 	width: 100%;
 	margin: 0;
 }
-.door-scenes {
-	display: grid;
-	grid-template-columns: repeat(4, 1fr);
-	gap: 9px;
-}
-.door-scenes .scene {
-	gap: 7px;
-	padding: 11px 0 10px;
-	font: 550 13px/1.25 var(--font-sans);
-	flex-direction: column;
-	border: 1px solid var(--vr-line);
-	border-radius: 12px;
-}
-.door-scenes svg {
-	width: 21px;
-	height: 21px;
-}
-.door-scenes button[aria-pressed='true'] {
-	color: var(--vr-coral);
-	background: var(--vr-tint);
-	border-color: var(--accent-500);
-}
 #login-form .input-group {
 	margin: 0;
 	gap: 7px;
@@ -421,7 +399,7 @@ button {
 	color: var(--error);
 }
 #login-form[data-mode='create'] :is(.door-invite, .door-divider, .invite-problem, .optional),
-#login-form[data-mode='join'] :is(.room-policy-open, .door-scenes, #randomNodeBtn),
+#login-form[data-mode='join'] :is(.room-policy-open, #randomNodeBtn),
 .invite-problem:empty {
 	display: none !important;
 }
@@ -570,12 +548,6 @@ button {
 		font-size: 14px;
 		min-height: 39px;
 	}
-	.door-scenes {
-		gap: 6px;
-	}
-	.door-scenes .scene {
-		font-size: 12px;
-	}
 	#login-form input {
 		font-size: 16px;
 	}
@@ -601,9 +573,6 @@ button {
 	}
 	.door-card {
 		padding: 14px;
-	}
-	.door-scenes .scene {
-		font-size: 11px;
 	}
 }
 @media (max-width: 760px) and (max-height: 660px) {

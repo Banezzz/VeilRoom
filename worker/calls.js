@@ -1,3 +1,4 @@
+import { probeNodes, startProbes, saveMeasurements } from './probes.js';
 import { routeSnapshot } from './activity.js';
 import { providers, inspectNode, selectRoute, nodeRequest } from './providers.js';
 import { liveTraffic, budgetSnapshot } from './traffic.js';
@@ -74,10 +75,11 @@ const fail = (status) => json({ error: 'call_request_failed' }, status);
 // No user, IP or room identifier is retained. Isolate limits reset on eviction
 // and are a burst guard, not a global usage budget.
 const bursts = new Map();
-async function withinLimit(env, bucket) {
+async function withinLimit(env, bucket, recovering = false) {
+	const scope = recovering && ['session', 'turn'].includes(bucket) ? 'recovery-' + bucket : bucket;
 	const minute = Math.floor(Date.now() / 60000);
-	if (bursts.get(bucket)?.minute !== minute) bursts.set(bucket, { minute, count: 0 });
-	const current = bursts.get(bucket);
+	if (bursts.get(scope)?.minute !== minute) bursts.set(scope, { minute, count: 0 });
+	const current = bursts.get(scope);
 	// Each SFU member creates a publisher and a subscriber.
 	const limit = bucket === 'control' ? 600 : bucket === 'session' ? 40 : 20;
 	if (++current.count > limit) return false;
@@ -276,6 +278,8 @@ function validBody(action, body) {
 }
 
 function route(path) {
+	if (path === '/api/calls/probe') return { action: 'probe', method: 'POST' };
+	if (path === '/api/calls/probe/report') return { action: 'reportProbe', method: 'POST' };
 	if (path === '/api/calls/turn') return { action: 'turn', method: 'POST' };
 	if (path === '/api/calls/sfu/sessions/new') return { action: 'session', method: 'POST' };
 	const match = SESSION_PATH.exec(path);
@@ -432,16 +436,19 @@ export async function handleCallRequest(request, env, url, room) {
 	if (url.pathname === '/api/calls') {
 		if (['low', 'standard', 'high', 'auto'].includes(env.CALL_DEFAULT_QUALITY))
 			available.quality = env.CALL_DEFAULT_QUALITY;
+		const count = probeNodes(providers(env).nodes).length;
+		if (count) available.probes = count;
 		return request.method === 'GET' ? json(available) : fail(405);
 	}
 	const target = route(url.pathname);
 	if (!target) return fail(404);
 	const { action, method, sessionId } = target;
 	if (request.method !== method) return fail(405);
-	if (!(action === 'turn' ? available.relay : available.sfu)) return fail(404);
+	const probing = action === 'probe' || action === 'reportProbe';
+	if (!probing && !(action === 'turn' ? available.relay : available.sfu)) return fail(404);
 	const ticket = readMeetingTicket(env, request.headers.get('Authorization'));
 	if (!ticket) return fail(401);
-	if (ticket.mode.endsWith('relay') !== (action === 'turn')) return fail(403);
+	if (!probing && ticket.mode.endsWith('relay') !== (action === 'turn')) return fail(403);
 	// Route through the owning DO for live revocation and per-room SFU scope.
 	// The DO repeats the validation rather than accepting a forwarded identity.
 	if (!room) {
@@ -462,9 +469,29 @@ export async function handleCallRequest(request, env, url, room) {
 		return fail(403);
 
 	try {
+		if (probing) {
+			const body = await readBody(request, 4096);
+			if (!fields(body, 'values') || room.activePermit(ticket) !== lease) return fail(400);
+			if (action === 'probe') {
+				if (!(await withinLimit(env, 'probe'))) return fail(429);
+				const answers = await startProbes(
+					probeNodes(providers(env).nodes),
+					ticket,
+					lease,
+					body.values,
+					() => room.savePermit(ticket)
+				);
+				if (!answers || room.activePermit(ticket) !== lease) return fail(403);
+				return json({ answers });
+			}
+			if (!saveMeasurements(lease, body.values)) return fail(400);
+			room.savePermit(ticket);
+			return json({ ok: true });
+		}
 		const body = await readBody(request, sessionId ? MAX_BODY_BYTES : 256);
 		if (!validBody(action, body)) return fail(400);
-		if (!(await withinLimit(env, sessionId ? 'control' : action))) return fail(429);
+		if (!(await withinLimit(env, sessionId ? 'control' : action, lease.recoveryUntil > Date.now())))
+			return fail(429);
 		const cfg = providers(env);
 		const cloud = cloudFeatures(env);
 		const routeId = await selectRoute(

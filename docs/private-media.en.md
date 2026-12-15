@@ -2,7 +2,7 @@
 
 [简体中文](private-media.md) · [Main guide](../README_EN.md)
 
-These examples use fictional domains and documentation addresses. Repeat the gateway and private SFU pair for each independent node. Keep the actual inventory outside the checkout.
+These examples use fictional domains and documentation addresses. Each path may use a local or private SFU. Keep the actual inventory outside the checkout.
 
 ## Deployment choices
 
@@ -14,6 +14,35 @@ These examples use fictional domains and documentation addresses. Repeat the gat
 | `hybrid` | Worker | Prefer private gateways and allow metered Cloudflare fallback. |
 
 The room owner still chooses direct, TURN, SFU or automatic. Each managed meeting uses one route. The standalone controller keeps seats in a single process. Do not distribute WebSockets across independent controller replicas.
+
+## Local forwarding and browser probes
+
+If every host may expose its public address, run a TURN service, a UDP gateway and a local SFU on each host. Media reaches the selected SFU over a same-host Docker network. A colocated host exposes its address. Use the separate deployment below when a machine must remain private.
+
+Use step 1 to prepare an external inventory. The following values are fictional.
+
+```json
+[
+  {"control":"https://one.example.com","ingress":"192.0.2.10","overlay":"local-sfu","probe":true},
+  {"control":"https://two.example.com","ingress":"192.0.2.11","overlay":"local-sfu","probe":true}
+]
+```
+
+Generate bundles as in step 1 and install only the corresponding edge folder on each local host. Use Linux, Docker Compose v2 and nftables. Skip the separate origin launch and run the following commands on each host. Configure the HTTPS proxy in step 2 and connect the controller in step 3. Keep 8091 and container networks private. Drain a path and back up its configuration and counters before changing it.
+
+```bash
+cfg=/etc/veilroom/node.env
+first=deploy/edge.yml
+second=deploy/local-sfu.yml
+docker compose --env-file "$cfg" -f "$first" -f "$second" config --quiet
+docker compose --env-file "$cfg" -f "$first" -f "$second" up -d --build
+```
+
+**Privacy and path selection**. Enable `probe: true` on every entry of a pool with at least two nodes. The pre-join checkbox allows opting out. Chat, direct calls and unauthorized seats send no probes. Use a unique ID, key, hostname and address per entry. Confirm probe support before enabling an expanded pool.
+
+One authorized seat can request one batch. The browser sends eight small messages per candidate over unordered WebRTC data channels with retransmission disabled. No media or chat content is used. Candidates see the connecting IP and browsers see public gateway addresses. Round-trip time, variation and unanswered samples estimate path quality. Real RTP loss under load and TURN forwarding performance may differ. Blocked or unsuccessful probes fall back to server scoring.
+
+The group blends average and worst participant costs. Measured client paths contribute 65% and host telemetry 35%. Only eligible routes qualify. The controller tracks the actual roster without asking the host for a headcount. After a change, require at least two reports, a ten-second settling period, issued media resources and a 15-point improvement before switching the entire meeting. Wait at least 90 seconds after a move for another quality adjustment. Reserve the final two of five moves for failures. This can briefly interrupt media and rotates keys. Opting out preserves the common room path. Only temporary seat scores are retained. Raw samples are excluded from historical metrics. The current design uses one SFU per meeting and has no inter-SFU cascade.
 
 ## Network boundary
 
@@ -104,7 +133,7 @@ The private pool file is a JSON array of opaque IDs, gateway control origins, pu
 
 Each path pairs a gateway with an SFU. Repeat steps 1–3 with different public IPv4 addresses, control origins and keys. Append the new unique entry to the same private pool, preserving the ticket secret, existing IDs and policies. Verify signed health, relay hairpin, UDP probes and actual selected ICE addresses. A single gateway remains a single point of failure.
 
-- Each eligible path can accept meetings. Score control and private latency, loss, jitter, egress utilization, load and occupied sessions with weights 30/20/15/15/10/10. Divide by operator weight. A random meeting ID samples the weighted choices, favoring lower scores. This does not measure each participant’s latency to every host.
+- Each eligible path can accept meetings. Score control and private latency, loss, jitter, egress utilization, load and occupied sessions with weights 30/20/15/15/10/10. Divide by operator weight. A random meeting ID samples the weighted choices, favoring lower scores. The optional probes above add participant-side measurements.
 - All participants stay on one path. Drain excludes new meetings. Off, hard policy limits or two failed health checks trigger coordinated failover. Active browsers request checks about every eight seconds. Rotate the meeting ID, lease epochs and media keys, retaining the original expiry. Reuse capture tracks, mute state and active presentations when possible. A pause is possible. Suspended tabs or failed negotiations may require rejoining. Allow at most five moves per meeting. With no alternative, end managed calls and keep chat. Never fall back to direct without consent.
 - Hybrid exhausts eligible local paths before considering cloud. Require verified usage and cap cloud issuance at the lowest of 900 GB, the configured ceiling and the operator limit. Self-hosted mode never issues cloud credentials. Existing TURN credentials can outlive a policy update. Analytics delays can cause overage.
 
@@ -119,6 +148,8 @@ Configure UTC calendar month limits per gateway and separate SFU. Zero means unl
 Only co-locate when the host address may be public. Use separate namespaces or bind public forwarding, loopback probes and private SFU ports to distinct addresses. Set `MEDIA_COLOCATED=1` with working media counters for a single host row. Private origins that require address isolation need separate gateways.
 
 ## 5. Isolated verification and rollback
+
+The roster test verifies four callers, two late arrivals and all six moving together during a presentation. Rotated seats use a separate 30-second recovery burst while retaining operator limits, cloud guards, original expiry and session caps.
 
 ```bash
 npm ci

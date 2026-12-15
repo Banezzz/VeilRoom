@@ -27,6 +27,7 @@ services:
       - "52000-52127:52000-52127/udp"
     environment:
       CONTROL_BIND: 0.0.0.0
+      MEDIA_COLOCATED: ${MEDIA_COLOCATED:-0}
       ENTRY_ADDRESS: ${ENTRY_ADDRESS:?independent ingress required}
       ORIGIN_CONTROL: http://${ORIGIN_PRIVATE_ADDR:?private tunnel required}:8091
       ORIGIN_KEY_FILE: /run/secrets/origin_key
