@@ -7,7 +7,9 @@ export function browserOptions(name, dir) {
 		return { executablePath: process.env.CHROME_BIN };
 	if (name !== 'firefox' || process.platform !== 'darwin') return {};
 	const home = join(dir, 'firefox');
-	mkdirSync(join(home, 'Library', 'Application Support'), { recursive: true });
+	// Otherwise macOS adds a deny-delete ACL when creating these folders.
+	for (const path of ['Downloads', 'Documents', 'Library/Application Support'])
+		mkdirSync(join(home, path), { recursive: true });
 	const tmp = join(home, 'tmp');
 	mkdirSync(tmp, { recursive: true });
 	return { env: { ...process.env, HOME: home, CFFIXED_USER_HOME: home, TMPDIR: tmp } };
