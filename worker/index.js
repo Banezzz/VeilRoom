@@ -211,8 +211,11 @@ export default {
 		if (result.headers.get('Content-Type')?.includes('text/html') || url.pathname === '/build-proof.json') {
 			result.headers.set('Cache-Control', 'no-store, no-transform');
 		}
-		if (['/effects/blur-engine.js', '/effects/noise-engine.js'].includes(url.pathname)) {
-			// WebAssembly is only enabled in the local segmentation worker.
+		if (url.pathname === '/effects/noise-engine.js') {
+			// No imports or network access in the worker receiving local audio frames.
+			result.headers.set('Content-Security-Policy', "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'none'");
+		} else if (url.pathname === '/effects/blur-engine.js') {
+			// Segmentation loads its model from this origin.
 			result.headers.set('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'");
 		}
 		return result;

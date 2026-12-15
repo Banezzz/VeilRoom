@@ -1,65 +1,76 @@
-// RNNoise processes mono 16-bit PCM at 48 kHz, 480 samples per frame.
-// One-frame pipeline; never assume a fixed AudioWorklet render quantum.
+// 10 ms mono frames at 48 kHz. Bound the queue and discard late frames:
+// never play delayed pre-mute samples or substitute unfiltered input.
+const length = 480;
+const delay = 3;
 class NoiseProcessor extends AudioWorkletProcessor {
-	constructor({ processorOptions: { module } }) {
+	constructor() {
 		super();
 		if (sampleRate !== 48000) throw new Error('RNNoise requires 48 kHz');
-		const env = {
-			emscripten_memcpy_big: (dest, src, len) => {
-				new Uint8Array(this.api.memory.buffer).copyWithin(dest, src, src + len);
-				return dest;
-			},
-			emscripten_resize_heap: () => 0,
-			__assert_fail: () => {
-				throw new Error('RNNoise assertion failed');
-			},
-		};
-		this.api = new WebAssembly.Instance(module, { env }).exports;
-		this.api.__wasm_call_ctors();
-		const length = this.api.rnnoise_get_frame_size();
-		if (length !== 480) throw new Error('RNNoise incompatible frame length');
-		this.input = this.allocate(length);
-		this.output = this.allocate(length);
+		this.free = Array.from({ length: delay + 1 }, () => new Float32Array(length));
+		this.pending = new Map();
+		this.sequence = 0;
 		this.reset();
-		this.port.onmessage = ({ data }) => {
-			if (this.closed) return;
-			if (data === 'close') {
-				this.closed = true;
-				this.api.rnnoise_destroy(this.state);
-				for (const frame of [this.input, this.output]) {
-					frame.fill(0);
-					this.api.free(frame.byteOffset);
-				}
-				this.port.close();
+		this.port.onmessage = ({ data, ports }) => {
+			if (data === 'init') {
+				this.worker = ports[0];
+				this.worker.onmessageerror = () => this.port.postMessage('failed');
+				this.worker.onmessage = ({ data }) => {
+					if (typeof data === 'string') return this.port.postMessage(data);
+					if (data.sequence <= this.sequence - delay) this.free.push(data.samples);
+					else this.pending.set(data.sequence, data.samples);
+				};
 			} else if (data === 'reset') this.reset();
+			else if (data === 'close') {
+				this.closed = true;
+				this.worker?.close();
+				this.port.close();
+			}
 		};
-		this.port.postMessage('ready');
-	}
-	allocate(length) {
-		const offset = this.api.malloc(length * 4);
-		if (!offset) throw new Error('RNNoise buffer unavailable');
-		return new Float32Array(this.api.memory.buffer, offset, length);
 	}
 	reset() {
-		if (this.state) this.api.rnnoise_destroy(this.state);
-		this.state = this.api.rnnoise_create(0);
-		if (!this.state) throw new Error('RNNoise model unavailable');
-		this.input.fill(0);
-		this.output.fill(0);
+		this.sequence += delay;
+		for (const samples of this.pending.values()) this.free.push(samples);
+		this.pending.clear();
+		this.worker?.postMessage('reset');
 		this.index = 0;
+		this.waiting = true;
+		this.missing = 0;
+		this.input = this.input || this.free.pop();
+		if (this.output) this.free.push(this.output);
+		this.output = null;
+	}
+	advance() {
+		if (this.input) {
+			const data = { sequence: this.sequence, samples: this.input };
+			this.worker.postMessage(data, [this.input.buffer]);
+		}
+		if (this.output) this.free.push(this.output);
+		const next = ++this.sequence - delay;
+		this.output = this.pending.get(next);
+		this.pending.delete(next);
+		this.input = this.free.pop();
+		this.index = 0;
+		if (this.output) this.missing = 0;
+		else if (++this.missing === 100) this.port.postMessage('failed');
 	}
 	process(inputs, outputs) {
 		if (this.closed) return false;
 		const source = inputs[0]?.[0];
 		const dest = outputs[0]?.[0];
-		if (!dest) return true;
+		if (!dest || !this.worker) return true;
 		for (let i = 0; i < dest.length; i++) {
-			dest[i] = this.output[this.index] / 32768;
-			this.input[this.index++] = Math.min(32767, Math.max(-32768, (source?.[i] ?? 0) * 32768));
-			if (this.index === this.input.length) {
-				this.api.rnnoise_process_frame(this.state, this.output.byteOffset, this.input.byteOffset);
-				this.index = 0;
+			// Graph startup and unmute can prepend arbitrary digital silence.
+			// Start the model on a full frame, never a zero-padded onset.
+			if (this.waiting) {
+				if (!source?.[i]) {
+					dest[i] = 0;
+					continue;
+				}
+				this.waiting = false;
 			}
+			dest[i] = this.output?.[this.index] ?? 0;
+			if (this.input) this.input[this.index] = source?.[i] ?? 0;
+			if (++this.index === length) this.advance();
 		}
 		return true;
 	}

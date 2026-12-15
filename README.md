@@ -1,4 +1,4 @@
-# VeilRoom 3.0.1
+# VeilRoom 3.0.2
 
 [English](README_EN.md) · [打开 VeilRoom](https://privacy.curvlabs.xyz/) · [作者 Banezzz](https://github.com/Banezzz)
 
@@ -29,7 +29,7 @@ VeilRoom 是可自托管的端到端加密聊天室和会议应用。打开浏�
 - **实时连接状态与清空聊天与缓存**：房间顶栏实时展示连接状态（已连接 / 连接中 / 重连中 / 已断开），菜单提供一键「清空聊天与缓存」，立即清除当前房间内存消息与本地文件传输缓存。
 - **严格 CSP 与安全响应头**：Cloudflare Worker 统一注入严格 `Content-Security-Policy`（`script-src` 禁止 `'unsafe-inline'` 与 `blob:`，`worker-src 'self' blob:` 支持 `fflate` 异步压缩和同源媒体加密 Worker）、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Permissions-Policy`、`Strict-Transport-Security`，并强制校验 WebSocket `Origin` 及 `DOMPurify` HTML 净化。
 
-## 安全架构（v3.0.1）
+## 安全架构（v3.0.2）
 
 VeilRoom 将端到端内容加密与客户端到中继的信令加密分开。两层混合密钥协商都使用 `@noble/*`。
 
@@ -143,6 +143,7 @@ sequenceDiagram
 - **互动**　可以举手、发送表情、同步白板，以及在共享画面上使用激光笔、画笔、箭头和椭圆。白板不回放早先笔迹。会议中有 3～16 人且房主在场时，房主可创建 2～6 个选项的匿名投票。全员投票或弃权后公布合计。成员或主持人变化、超时 3 分钟会取消投票。成对加密掩码保护选择，但串通或全票一致时仍可能推断个人选择。
 - **设备与画质**　可在浏览器支持时切换输入、输出设备和摄像头。网络详情显示连接质量、延迟、抖动、丢包、码率以及可用的画面尺寸与帧率。支持自动、低、标准或高画质，带宽紧张时优先语音。网络信号变红时，应用会降低发送画质和帧率，保留当前可见的摄像头画面。共享文档时优先选文字或幻灯片预设。丢包时切换内容可能延迟，可暂时关闭摄像头给共享留出带宽。停止共享后，旧共享轨道的网络报告不再影响当前画质。点击姓名旁的信号条可查看延迟和丢包。若双方只能看到自己的画面，请在挂断并保存所需信息后，双方刷新页面再入房，避免旧版继续停收视频。刷新会清空当前聊天记录。挂断、离线、切房、离开页面或信令中断会停止采集。
 - **检测麦克风**　在入会预检或设备设置中点击检测，允许权限后说话、停顿、再说话，观察音量条是否随之变化。测试最长约 15 秒。只有开始时响了一下、随后持续无声时会提示重试。浏览器报告运行中但音频时钟停滞时，应用只尝试恢复当前音频处理一次，不会自行重新申请麦克风。同房间内其他人发起通话时，预检会保留静音和仅收听选择。直连仍需重新确认。检测仅在本机进行，不录音、不回放、不上传。音频暂停时会尝试恢复，持续无声或中断时自动停止。检查网站权限、所选麦克风和耳机后，点「重试检测」。若 Safari 无法启动可选的本地 AI 降噪，检测会停止，可点「关闭降噪并重试」切换到浏览器默认处理。旁边的「试听」单独播放扬声器测试音。
+- **通话中断与静音**　切换摄像头或麦克风等待授权时，已接入的麦克风仍可立即静音，换麦后保留静音状态。浏览器暂停播放时，点通话页的恢复播放按钮。已开启的本地降噪只在浏览器中处理音频。模型加载失败时停止采集，由本人决定是否关闭降噪后重试。
 - **本机音频**　可选本地 RNNoise 降噪。静音讲话提醒默认关闭，明确开启后静音时麦克风仍会在本机检测声音，发送音轨保持关闭。关闭提醒会撤销检测。没有输入或设备断开时请检查设备面板。
 - **本机视频与字幕**　背景虚化有两档，可选本机 JPG、PNG 或 WebP 图片（不超过 6 MB）和自动取景。处理按需从本站加载 MediaPipe 模型及约 11 MB 的 WASM，原始背景图片不上传，合成画面会发给参会者。人物分割可能有误，请检查预览。处理失败时停发视频。字幕仅在浏览器支持 `SpeechRecognition.processLocally` 并备有对应语言包时识别本机语音，临时文本加密发送至会议，无云端回退。
 - **隐私与快捷键**　`Alt+P` 打开隐私中心查看 IP、媒体和采集状态。默认 `Alt+A` 静音，`Alt+V` 切换摄像头，`Alt+S` 打开共享，`Alt+H` 举手，`Alt+C` 打开聊天。可在隐私中心调整，普通快捷键在输入框与弹窗中停用。`Alt+Shift+X` 紧急退出本页所有房间，停止采集、断开连接并清理本页消息和草稿。浏览器和系统可能占用某些快捷键。
@@ -345,6 +346,10 @@ npm test
 仓库内置 [GitHub Actions 工作流](.github/workflows/ci.yml)（基于 `.nvmrc` 的 Node 22），在 `main` 分支的 `pull_request` 与 `push` 时自动执行 `npm run verify:contract`、`npm run lint`、`shared/` 与单元测试 lint、`npm test`、`npm run build` 及独立 Node.js 中继的语法和隔离启动检查。
 
 构建后可运行 `node scripts/verify-microphone.mjs` 验证麦克风检测。将 `PLAYWRIGHT_MODULE` 指向安装了 WebKit 和 Chromium 的 Playwright 目录，也可通过 `CHROME_BIN` 指定已安装的 Chrome。合成音频测试覆盖延迟授权、中断、静音、重试和释放设备。实体麦克风仍需在 iPhone Safari 上实测。
+
+安装对应浏览器后，可用 `node scripts/verify-microphone.mjs firefox webkit chromium` 覆盖三种引擎。执行 `node scripts/verify-compatibility.mjs Firefox` 验证双端音频能量、视频解码帧和播放时间都在增长。Linux 无界面测试需要可用的音频输出时钟，可使用 PulseAudio 虚拟输出。运行 `node tests/unit/local-effects-browser.js webkit` 或将参数替换为 `firefox` 可单测降噪、静音与释放。
+
+WebKit 手机仿真不能替代 iOS Safari 真机。真机验收时让另一端同时观察，先在预检中反复说话、停顿，再通话，切换前后摄像头，等待授权时静音，切后台再返回。确认对端收到动态图像，静音时听不到声音，恢复播放后音画继续，挂断后采集结束。
 
 可选的本地音视频测试可在构建后运行 `node tests/unit/local-effects-browser.js`，使用与 `tests/unit/call-sfu-browser.js` 相同的测试依赖和合成媒体。请勿在证据中保留真实媒体、邀请或凭据。
 

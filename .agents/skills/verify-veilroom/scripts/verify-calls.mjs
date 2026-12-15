@@ -163,12 +163,38 @@ export async function verifyCalls(pages, timeout, screenshot) {
 		);
 		audio.push(await receivedAudio(page, 2, timeout));
 	}
+	// Interrupt two players after successful autoplay. The prompt must stay
+	// until every remote player is running again.
+	await bob.eval(`document.querySelectorAll('${remote} audio').forEach(el => el.pause())`);
+	await wait(bob, "!document.getElementById('call-play').hidden");
+	await bob.eval(`document.querySelector('${remote} audio').play()`);
+	assert.equal(await bob.eval("document.getElementById('call-play').hidden"), false);
+	await click(bob, 'play');
+	await wait(
+		bob,
+		`document.getElementById('call-play').hidden &&
+			[...document.querySelectorAll('${remote} audio')].every(el => !el.paused)`
+	);
+	// Hold the replacement grant while the existing mic is still live.
+	await alice.eval(`(() => {
+		const capture = navigator.mediaDevices.getUserMedia;
+		navigator.mediaDevices.getUserMedia = options => new Promise(resolve => {
+			navigator.mediaDevices.getUserMedia = capture;
+			checkMedia.grantMic = () => resolve(capture(options));
+		});
+		document.getElementById('call-mic-id').dispatchEvent(new Event('change'));
+	})()`);
+	await wait(alice, "!!checkMedia.grantMic && document.getElementById('call-camera').disabled");
 	await click(alice, 'mute');
 	await wait(
 		bob,
 		`[...document.querySelectorAll('${remote}')].some(el => el.innerText.includes('AliceE2E') && /muted/i.test(el.innerText))`
 	);
 	assert.equal(await alice.eval('checkMedia.captured[0].enabled'), false);
+	await alice.eval('checkMedia.grantMic()');
+	await wait(alice, "!document.getElementById('call-camera').disabled");
+	assert(await alice.eval(`checkMedia.captured[0].readyState === 'ended' &&
+		checkMedia.captured[1].kind === 'audio' && !checkMedia.captured[1].enabled`));
 	await click(alice, 'mute');
 	for (const page of pages) await click(page, 'camera');
 	// Exercise both the offerer and answerer, including late camera activation.

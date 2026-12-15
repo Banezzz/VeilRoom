@@ -255,6 +255,14 @@ export function createGallery(get, actions, onNetwork) {
 	function attach(el, track) {
 		if (el.srcObject?.getTracks()[0] === track) return;
 		updatePlayback(el, false);
+		// A successful play() can still be interrupted later by the browser.
+		// Ignore queued events from a previous source after switching or leaving.
+		el.onpause = track
+			? () => {
+					if (el.paused && track.readyState === 'live') updatePlayback(el, true);
+				}
+			: null;
+		el.onplaying = track ? () => !el.paused && updatePlayback(el, false) : null;
 		el.srcObject = track ? new MediaStream([track]) : null;
 		if (track) play(el);
 	}

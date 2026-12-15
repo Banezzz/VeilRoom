@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
+import { browserOptions } from './browser-test-options.mjs';
 
 const pw = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright');
 function syntheticMic() {
@@ -73,13 +74,11 @@ function syntheticMic() {
 async function verify(name, origin) {
 	const browser = await pw[name].launch({
 		headless: true,
-		...(name === 'chromium' && process.env.CHROME_BIN
-			? { executablePath: process.env.CHROME_BIN }
-			: {}),
+		...browserOptions(name, dir),
 	});
 	try {
 		const page = await browser.newPage({
-			...(name === 'webkit' ? pw.devices['iPhone 15'] : pw.devices['Pixel 7']),
+			...pw.devices[{ webkit: 'iPhone 15', chromium: 'Pixel 7', firefox: 'Desktop Firefox' }[name]],
 			locale: 'en-US',
 		});
 		const errors = [];
@@ -217,23 +216,25 @@ async function verify(name, origin) {
 						.getElementById('call-mic-result')
 						.textContent.includes('noise reduction could not start')
 			);
-			if (await page.isVisible('#call-volume')) {
-				assert(
-					await page.evaluate(
-						() => micLab.contexts.filter((c) => c.state === 'running').length === 1
-					)
-				);
-				console.log('PASS', name, 'noise filter startup with one running context');
-				await page.uncheck('#call-noise');
-			} else {
-				assert.equal(name, 'webkit');
-				assert(await page.isChecked('#call-noise'));
-				assert.match(
-					await page.innerText('#call-test-mic'),
-					/Turn off AI noise reduction and retry/
-				);
-				console.log('PASS', name, 'blocked filter stops capture and requires explicit opt-out');
-			}
+			assert(await page.isVisible('#call-volume'), 'Expected the local filter to start');
+			assert(
+				await page.evaluate(() => micLab.contexts.filter((c) => c.state === 'running').length === 1)
+			);
+			console.log('PASS', name, 'noise filter startup with one running context');
+			await page.uncheck('#call-noise');
+			await stopped();
+			// A failed model download must never open an unfiltered mic automatically.
+			await page.route('**/effects/rnnoise.wasm', (route) => route.abort(), { times: 1 });
+			await page.check('#call-noise');
+			await page.click('#call-test-mic');
+			await page.waitForFunction(() =>
+				document
+					.getElementById('call-mic-result')
+					.textContent.includes('noise reduction could not start')
+			);
+			assert(await page.isChecked('#call-noise'));
+			assert.match(await page.innerText('#call-test-mic'), /Turn off AI noise reduction and retry/);
+			console.log('PASS', name, 'blocked filter stops capture and requires explicit opt-out');
 			await stopped();
 			await page.click('#call-test-mic');
 			assert(!(await page.isChecked('#call-noise')));
@@ -271,7 +272,11 @@ try {
 		logLevel: 'error',
 		experimental: { disableExperimentalWarning: true, disableDevRegistry: true },
 	});
-	for (const name of ['webkit', 'chromium']) await verify(name, 'http://127.0.0.1:' + local.port);
+	const engines = process.argv.slice(2);
+	for (const name of engines.length ? engines : ['webkit', 'chromium']) {
+		assert(['webkit', 'chromium', 'firefox'].includes(name), 'Unknown engine: ' + name);
+		await verify(name, 'http://127.0.0.1:' + local.port);
+	}
 } finally {
 	await local?.stop();
 	rmSync(dir, { recursive: true, force: true });

@@ -2,10 +2,16 @@
 // playwright-core in .wrangler/proof as in call-sfu-browser.js.
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { browserOptions } from '../../scripts/browser-test-options.mjs';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
-const { chromium } = createRequire(resolve('.wrangler/proof/package.json'))('playwright-core');
+const pw = createRequire(resolve('.wrangler/proof/package.json'))(
+	process.env.PLAYWRIGHT_MODULE || 'playwright-core'
+);
+const engine = process.argv[2] || 'chromium';
+assert(['chromium', 'firefox', 'webkit'].includes(engine));
 const security =
 	"default-src 'self'; script-src 'self'; worker-src 'self'; connect-src 'self'; media-src 'self' blob:";
 const runtime = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
@@ -13,7 +19,9 @@ const server = createServer((request, response) => {
 	const url = request.url;
 	response.setHeader(
 		'Content-Security-Policy',
-		/^\/effects\/(noise|blur)-engine\.js$/.test(url) ? runtime : security
+		url === '/effects/noise-engine.js'
+			? "default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src 'none'"
+			: url === '/effects/blur-engine.js' ? runtime : security
 	);
 	if (url === '/') {
 		response.writeHead(200, { 'Content-Type': 'text/html' });
@@ -42,12 +50,14 @@ const server = createServer((request, response) => {
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const origin = 'http://127.0.0.1:' + server.address().port;
-const browser = await chromium.launch({
-	executablePath:
-		process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-	args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader'],
-});
+const dir = mkdtempSync(resolve(tmpdir(), 'vr-effects-'));
+let browser;
 try {
+	browser = await pw[engine].launch(engine === 'chromium' ? {
+		executablePath:
+			process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+		args: ['--autoplay-policy=no-user-gesture-required', '--enable-unsafe-swiftshader'],
+	} : browserOptions(engine, dir));
 	const page = await browser.newPage();
 	const errors = [];
 	page.on('pageerror', (e) => errors.push(e.message));
@@ -60,7 +70,8 @@ try {
 			errors.push('Unexpected media egress');
 	});
 	await page.goto(origin + '/');
-	await page.evaluate(async () => {
+	await page.mouse.click(40, 40);
+	await page.evaluate(async (audioOnly) => {
 		const { createLocalAudio } = await import('/js/local-audio.js');
 		const { blurredCamera } = await import('/js/local-effects.js');
 		const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -110,12 +121,15 @@ try {
 		};
 		const dry = analyze(raw),
 			wet = analyze(device.track);
-		await wait(900);
+		// Measure steady state across several source loops, not a single
+		// noise-estimation window during graph startup.
+		await wait(1800);
+		const readings = 25;
 		let before = 0,
 			after = 0;
-		for (let i = 0; i < 12; i++) {
-			before += dry() / 12;
-			after += wet() / 12;
+		for (let i = 0; i < readings; i++) {
+			before += dry() / readings;
+			after += wet() / readings;
 			await wait(120);
 		}
 		console.log('Noise RMS', before, after);
@@ -138,6 +152,7 @@ try {
 		require(raw.readyState === 'ended' && device.track.readyState === 'ended', 'Capture leaked');
 		await ctx.close();
 		console.log('Local reminders, mute, unmute and cleanup passed');
+		if (audioOnly) return;
 		const src = document.createElement('canvas');
 		src.width = 640;
 		src.height = 360;
@@ -215,9 +230,10 @@ try {
 		require(stopped &&
 			shield.track.readyState === 'ended', 'Capture failure exposed a fallback track');
 		console.log('Segmentation, replacement, framing and effect teardown passed');
-	});
+	}, engine !== 'chromium');
 	assert.deepEqual(errors, []);
 } finally {
-	await browser.close();
+	await browser?.close();
+	rmSync(dir, { recursive: true, force: true });
 	server.close();
 }

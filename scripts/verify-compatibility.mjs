@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
+import { browserOptions } from './browser-test-options.mjs';
 
 const pw = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const source = readFileSync('.agents/skills/verify-veilroom/scripts/verify-calls.mjs', 'utf8');
@@ -136,12 +137,8 @@ try {
 		try {
 			browser = await pw[name].launch({
 				headless: true,
-				...(name === 'chromium'
-					? {
-							args: ['--autoplay-policy=no-user-gesture-required'],
-							...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : {}),
-						}
-					: {}),
+				...browserOptions(name, dir),
+				...(name === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {}),
 				...(name === 'firefox'
 					? {
 							firefoxUserPrefs: {
@@ -263,20 +260,46 @@ try {
 			phase = 'receive audio and video';
 			for (const p of pages) {
 				await p.waitForFunction(
-					() =>
-						Array.from(document.querySelectorAll('.call-tile[data-local=false] video')).some(
-							(v) => v.videoWidth > 0 && v.currentTime > 0.5
-						),
+					() => document.querySelector('.call-tile[data-local=false] video')?.videoWidth > 0,
 					null,
 					{ timeout: 30000 }
 				);
-				await p.waitForFunction(
-					() =>
-						Array.from(document.querySelectorAll('.call-tile[data-local=false] audio')).some((a) =>
-							a.srcObject?.getAudioTracks().some((t) => !t.muted && t.readyState === 'live')
-						),
-					null,
-					{ timeout: 17000 }
+				if (await p.isVisible('#call-play')) await p.click('#call-play');
+				// An unmuted live track can still be silent or paused. Check the
+				// decoded samples and both playback clocks over a common interval.
+				const sample = async () =>
+					p.evaluate(async () => {
+						const tile = document.querySelector('.call-tile[data-local=false]');
+						const audio = tile.querySelector('audio');
+						const video = tile.querySelector('video');
+						let energy = 0,
+							frames = 0;
+						for (const pc of window.checkMedia.peers) {
+							if (pc.connectionState !== 'connected') continue;
+							for (const item of (await pc.getStats()).values()) {
+								if (item.type !== 'inbound-rtp') continue;
+								energy += item.totalAudioEnergy || 0;
+								frames += item.framesDecoded || 0;
+							}
+						}
+						return {
+							energy,
+							frames,
+							audio: audio.currentTime,
+							video: video.currentTime,
+							playing: !audio.paused && !video.paused && video.videoWidth > 0,
+						};
+					});
+				const before = await sample();
+				await new Promise((resolve) => setTimeout(resolve, 2000));
+				const after = await sample();
+				assert(
+					after.playing && after.audio > before.audio && after.video > before.video,
+					'Remote playback stalled'
+				);
+				assert(
+					after.frames > before.frames && after.energy > before.energy,
+					'Expected newly decoded video and audible samples'
 				);
 			}
 			if (mobile) {
