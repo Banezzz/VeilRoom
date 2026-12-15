@@ -631,8 +631,8 @@ function errorMessage() {
 			);
 		default:
 			return t(
-				'查询失败，请检查网络后重试。',
-				'Could not load usage. Check your connection and retry.'
+				'请检查网络。若站点启用了 Access，请刷新页面重新验证身份。',
+				'Check your connection. If Access is enabled, reload to refresh your session.'
 			);
 	}
 }
@@ -731,7 +731,8 @@ async function load(limit) {
 			referrerPolicy: 'strict-origin',
 			redirect: 'error',
 			cache: 'no-store',
-			credentials: 'omit',
+			// Forward the path-scoped Access cookie only to our own operator API.
+			credentials: 'same-origin',
 			signal: current.signal,
 		});
 		if (!response.ok) throw response.status;
