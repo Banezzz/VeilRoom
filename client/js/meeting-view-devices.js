@@ -210,6 +210,15 @@ export function createDevices(get, actions, setOutput, notify) {
 		get('video-effects').hidden = get('image-effects').hidden = voiceOnly || !next?.blurSupported;
 		if (active) {
 			if (!next.busy) {
+				// A rejected replacement keeps its original track. The picker must
+				// show that committed selection, not the failed request.
+				for (const [input, id] of [
+					[mic, next.micId],
+					[camera, next.cameraId],
+				]) {
+					if (input.value !== id)
+						input.value = Array.from(input.options).some((o) => o.value === id) ? id : '';
+				}
 				noise.checked = !!next.noise;
 				detect.checked = !!next.mutedDetection;
 				frame.checked = !!next.autoFrame;
@@ -221,7 +230,17 @@ export function createDevices(get, actions, setOutput, notify) {
 				previousNotice = next.deviceNotice;
 			}
 		}
-		for (const el of [file, frame, level, noise, detect, get('bg-clear'), get('bg-choose')])
+		for (const el of [
+			mic,
+			camera,
+			file,
+			frame,
+			level,
+			noise,
+			detect,
+			get('bg-clear'),
+			get('bg-choose'),
+		])
 			el.disabled = !!next?.busy || !!next?.reconnecting;
 		paintSettings();
 	}
