@@ -60,7 +60,7 @@ function openVerification() {
 		status = find('.build-result'),
 		links = find('.build-links');
 	const valid = knownBuild(build);
-	find('strong').textContent = valid ? build.repository : t('来源未知', 'Unknown source');
+	find('strong').textContent = valid ? build.repository + ' · v' + build.version : t('来源未知', 'Unknown source');
 	find('code').textContent = valid
 		? build.commit
 		: t('构建未提供可核验的提交。', 'No verifiable commit was provided.');

@@ -18,6 +18,7 @@ export function checkProof(manifest, build) {
 		manifest?.schema !== 1 ||
 		manifest.repository !== build.repository ||
 		manifest.commit !== build.commit ||
+		manifest.version !== build.version ||
 		!Array.isArray(manifest.files) ||
 		!manifest.files.length ||
 		manifest.files.length > 256
