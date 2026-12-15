@@ -1392,6 +1392,10 @@ export function createRoomCall(room, render, available) {
 			s.stream.addTrack(audio.track);
 			await fanout(s, 'setAudio', audio.track);
 			broadcast(s);
+			// Only a listener's explicit first mic grant can change the set of
+			// available direct ICE candidates. Do not restart on device changes.
+			if (unmute && s.profile.connection === 'direct' && session === s && s.audio === audio)
+				networkChange();
 		} catch {
 			if (committed) fail(s, networkError());
 			else if (!signal.aborted) {
