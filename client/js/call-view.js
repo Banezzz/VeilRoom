@@ -111,7 +111,10 @@ export function createCallView(actions) {
 
 	function showDialog(id) {
 		const dialog = get(id + '-dialog');
-		if (!dialog.open) dialog.showModal();
+		if (!dialog.open) {
+			dismissKeyboard();
+			dialog.showModal();
+		}
 	}
 	function closeDialogs() {
 		for (const dialog of panel.querySelectorAll('dialog[open]')) dialog.close();
@@ -128,14 +131,38 @@ export function createCallView(actions) {
 	}
 
 	const narrow = window.matchMedia('(max-width: 768px)');
-	// Mobile browsers can shrink only the visual viewport for a soft keyboard.
+	// Keep the stage and its dialogs inside the visible rectangle when the
+	// software keyboard or browser bars move. Leave deliberate pinch zoom alone.
 	const viewport = window.visualViewport;
-	function viewportHeight() {
-		if (viewport && narrow.matches && viewport.scale === 1 && stage && side === 'chat')
-			container.style.setProperty('--meeting-height', Math.round(viewport.height) + 'px');
-		else container.style.removeProperty('--meeting-height');
+	const touch = window.matchMedia('(pointer: coarse)');
+	function fitViewport() {
+		const fit =
+			viewport &&
+			(narrow.matches || touch.matches) &&
+			!body.hidden &&
+			Math.abs(viewport.scale - 1) < 0.01 &&
+			viewport.width > 0 &&
+			viewport.height > 0;
+		const dimension = (name, value) => {
+			if (fit) container.style.setProperty(name, Math.floor(value) + 'px');
+			else container.style.removeProperty(name);
+		};
+		dimension('--meeting-width', viewport?.width);
+		dimension('--meeting-height', viewport?.height);
+		dimension('--meeting-left', viewport?.offsetLeft);
+		dimension('--meeting-top', viewport?.offsetTop);
 	}
-	viewport?.addEventListener('resize', viewportHeight);
+	function dismissKeyboard() {
+		const el = document.activeElement;
+		if (
+			(narrow.matches || touch.matches) &&
+			(el?.isContentEditable || el?.matches('input,textarea,select'))
+		)
+			el.blur();
+	}
+	viewport?.addEventListener('resize', fitViewport);
+	viewport?.addEventListener('scroll', fitViewport);
+	window.addEventListener('resize', fitViewport);
 	if (window.ResizeObserver) {
 		const barSize = new ResizeObserver(() =>
 			container.style.setProperty('--meeting-controls', get('bottom').offsetHeight + 'px')
@@ -180,10 +207,11 @@ export function createCallView(actions) {
 	messages.observe(chatArea, { childList: true });
 
 	function setSide(target) {
+		if (side === 'chat' && target !== 'chat') dismissKeyboard();
 		side = target;
 		if (target && quiet) setQuiet(false);
 		container.dataset.callSide = side;
-		viewportHeight();
+		fitViewport();
 		chatClose.hidden = side !== 'chat';
 		control('people', side === 'people', 'people');
 		control('chat', side === 'chat', 'chat');
@@ -197,11 +225,14 @@ export function createCallView(actions) {
 	}
 	chatClose.onclick = () => setSide('');
 	function expand(open) {
+		if (open) dismissKeyboard();
 		stage = !!(active() && open);
 		if (!stage) setQuiet(false);
 		container.classList.toggle('meeting-view', stage);
 		panel.classList.toggle('is-compact', active() && !stage);
 		body.hidden = !open;
+		if (open) panel.scrollTop = panel.scrollLeft = 0;
+		fitViewport();
 		toggle.setAttribute('aria-expanded', String(open));
 		label(toggle, tr(active() ? (stage ? 'compact' : 'meeting') : 'room'));
 		if (!open) clearInputs();

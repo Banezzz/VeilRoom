@@ -99,7 +99,7 @@
 	}
 
 	* {
-		touch-action: pan-y;
+		touch-action: pan-y pinch-zoom;
 	}
 
 	.container .sidebar,
@@ -465,5 +465,17 @@
 	.container .sidebar,
 	.container .rightbar {
 		width: 85vw;
+	}
+}
+
+/* Keep iOS focus from changing the page scale, including landscape and invites. */
+@media (pointer: coarse), (max-width: 768px) {
+	html {
+		-webkit-text-size-adjust: 100%;
+		text-size-adjust: 100%;
+	}
+	body :is(#login-form, #chat-container, dialog.private-dialog, dialog.room-policy)
+		:is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']), select, textarea, [contenteditable='true']) {
+		font-size: max(16px, 1rem);
 	}
 }
