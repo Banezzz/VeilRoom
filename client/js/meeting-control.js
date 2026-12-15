@@ -18,9 +18,15 @@ const messages = {
 		'本站未配置所选的连接方式，请联系房主。',
 		'This transport is not configured. Contact the host.',
 	],
-	presenter: ['已达到同时共享人数上限。','All presentation slots are in use.'],
-	'route-ended': ['原媒体服务不可用，请重新入会。若仅剩直连，需重新确认 IP 提示。','Media service unavailable. Rejoin to select a healthy route. Direct calls need fresh IP consent.'],
-	budget: ['托管服务已暂停，本次会议已结束。免费直连会向参会者公开 IP，需重新确认。','Managed calls paused. This session ended. Direct calls disclose your IP and require new consent.'],
+	presenter: ['已达到同时共享人数上限。', 'All presentation slots are in use.'],
+	'route-ended': [
+		'原媒体服务不可用，请重新入会。若仅剩直连，需重新确认 IP 提示。',
+		'Media service unavailable. Rejoin to select a healthy route. Direct calls need fresh IP consent.',
+	],
+	budget: [
+		'托管服务已暂停，本次会议已结束。免费直连会向参会者公开 IP，需重新确认。',
+		'Managed calls paused. This session ended. Direct calls disclose your IP and require new consent.',
+	],
 	deny: ['房主未批准申请。', 'The host declined your request.'],
 	kick: ['你已被移出本次会议。', 'You were removed from this meeting.'],
 	expired: ['已到托管通话时限，请重新加入。', 'Your managed call expired. Rejoin to continue.'],
@@ -97,15 +103,20 @@ export function meetingControl(room, changed) {
 	}
 	function checkBudget() {
 		if (!state) return;
+		if (state.meetingId && !state.participants.includes(room.chat?.clientId)) return;
 		room.chat?.sendMeeting?.('budget', crypto.randomUUID());
 	}
 	function update(msg) {
 		const before = state;
 		if (msg.state && (!state || msg.state.revision >= state.revision)) {
 			state = msg.state;
-			if (state.metered && !budgetTimer) {
+			if (state.metered && (!budgetTimer || before?.meetingId !== state.meetingId)) {
+				clearInterval(budgetTimer);
 				checkBudget();
-				budgetTimer = setInterval(checkBudget, 60000);
+				budgetTimer = setInterval(
+					checkBudget,
+					state.meetingId && !state.mode.endsWith('direct') ? 8000 : 60000
+				);
 			}
 			clearTimeout(electionTimer);
 			if (!state.owner) electionTimer = setTimeout(() => command('sync').catch(() => {}), 5000);
@@ -116,7 +127,7 @@ export function meetingControl(room, changed) {
 	}
 	function reset() {
 		clearInterval(budgetTimer);
-		budgetTimer=null;
+		budgetTimer = null;
 		clearTimeout(electionTimer);
 		state = null;
 		admitting.clear();

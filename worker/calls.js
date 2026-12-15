@@ -1,3 +1,4 @@
+import { routeSnapshot } from './activity.js';
 import { providers, inspectNode, selectRoute, nodeRequest } from './providers.js';
 import { liveTraffic, budgetSnapshot } from './traffic.js';
 import { monitoringEnabled } from './usage.js';
@@ -337,22 +338,31 @@ async function handleUsage(request, env, editing = false) {
 		return fail(400);
 	try {
 		if (!(await withinLimit(env, 'report'))) return fail(429);
+		const activity = await routeSnapshot(env);
 		if (providers(env).mode === 'self-hosted') {
 			if (editing) return fail(405);
-			const nodes = await Promise.all(providers(env).nodes.map((n) => inspectNode(n)));
-			return json({ mode: 'self-hosted', nodes });
+			const nodes = await Promise.all(
+				providers(env).nodes.map((n) => inspectNode(n, undefined, true))
+			);
+			return json({ mode: 'self-hosted', nodes, activity });
 		}
 		const pool = providers(env);
 		const [usage, traffic, nodes] = await Promise.all([
 			budgetSnapshot(env, editing ? body.stopGB : undefined).catch(() => null),
 			liveTraffic(env),
-			Promise.all(pool.nodes.map((n) => inspectNode(n))),
+			Promise.all(pool.nodes.map((n) => inspectNode(n, undefined, true))),
 		]);
 		if (!usage) {
-			if (!editing && nodes.length) return json({ mode: pool.mode, nodes, cloudUnavailable: true });
+			if (!editing && nodes.length)
+				return json({ mode: pool.mode, nodes, activity, cloudUnavailable: true });
 			return fail(503);
 		}
-		return json({ ...usage, traffic, ...(nodes.length ? { mode: pool.mode, nodes } : {}) });
+		return json({
+			...usage,
+			traffic,
+			activity,
+			...(nodes.length ? { mode: pool.mode, nodes } : {}),
+		});
 	} catch {
 		return fail(503);
 	}
@@ -370,7 +380,24 @@ export async function handleCallRequest(request, env, url, room) {
 		if (!(await withinLimit(env, 'report'))) return fail(429);
 		const { nodes, mode } = providers(env);
 		const edit = await readBody(request, 256);
-		if (!fields(edit)) {
+		if (fields(edit, 'id', 'origin', 'state', 'limitGB') && edit.origin === true) {
+			const node = nodes.find((n) => n.id === edit.id);
+			if (
+				!node ||
+				!['active', 'drain', 'off'].includes(edit.state) ||
+				!Number.isSafeInteger(edit.limitGB) ||
+				edit.limitGB < 0 ||
+				edit.limitGB > 1000000
+			)
+				return fail(400);
+			const result = await inspectNode(node, {
+				origin: true,
+				state: edit.state,
+				limitGB: edit.limitGB,
+			});
+			if (!result.ok || result.originState !== edit.state || result.originLimitGB !== edit.limitGB)
+				return fail(503);
+		} else if (!fields(edit)) {
 			if (
 				!fields(edit, 'id', 'state', 'weight', 'capacity', 'limitGB', 'maxSessions') ||
 				!nodes.some((n) => n.id === edit.id) ||
@@ -393,7 +420,10 @@ export async function handleCallRequest(request, env, url, room) {
 			);
 			if (!result.ok) return fail(503);
 		}
-		return json({ mode, nodes: await Promise.all(nodes.map((n) => inspectNode(n))) });
+		return json({
+			mode,
+			nodes: await Promise.all(nodes.map((n) => inspectNode(n, undefined, true))),
+		});
 	}
 	if (['/stats/api/usage', '/stats/api/policy'].includes(url.pathname)) {
 		return handleUsage(request, env, url.pathname.endsWith('/policy'));

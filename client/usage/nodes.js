@@ -1,3 +1,4 @@
+import { bytes } from './operations.js';
 // Only opaque pool IDs and aggregate health reach the operator console.
 export function nodePanel(container, snapshot, t, submit) {
 	container.replaceChildren();
@@ -15,8 +16,8 @@ export function nodePanel(container, snapshot, t, submit) {
 		container,
 		'p',
 		t(
-			'用量为入口网卡 UTC 月累计估算。延迟为控制探测，抖动与丢包来自私网 UDP 探测，不能替代端到端测量。',
-			'UTC monthly estimates use entry interface counters. Latency measures control probes. Jitter and loss measure private UDP probes, not participant links.'
+			'用量为服务网卡或公网媒体端口 UTC 月累计估算。延迟为控制探测，抖动与丢包来自私网 UDP 探测，不能替代端到端测量。',
+			'UTC monthly estimates use service interfaces or public media ports. Latency measures control probes. Jitter and loss measure private UDP probes, not participant links.'
 		)
 	);
 	if (snapshot.mode === 'hybrid')
@@ -54,8 +55,8 @@ export function nodePanel(container, snapshot, t, submit) {
 			[t('控制延迟 / UDP 抖动', 'Control RTT / UDP jitter'), n.ms + ' / ' + n.jitter + ' ms'],
 			[t('UDP 探测丢包率', 'UDP probe loss'), number(n.loss) + '%'],
 			[t('系统负载 / 核', 'Load per CPU'), number(n.load)],
-			[t('当前出口', 'Current egress'), number(n.mbps) + ' Mbps'],
-			[t('本月出站', 'Month to date'), number(n.usedGB) + ' GB'],
+			[t('当前出口', 'Current egress'), bytes(n.mbps * 125000) + '/s'],
+			[t('本月出站', 'Month to date'), bytes(n.usedGB * 1e9)],
 			[t('预计剩余天数', 'Estimated days left'), forecast],
 			[t('当前速率下剩余小时', 'Hours at current rate'), rate],
 		];
@@ -65,6 +66,51 @@ export function nodePanel(container, snapshot, t, submit) {
 			const row = add(dl, 'div', '');
 			add(row, 'dt', name);
 			add(row, 'dd', value);
+		}
+		if (!n.combined && n.originLimitGB !== undefined) {
+			const origin = add(card, 'form', null, 'node-policy origin-policy');
+			const st = add(add(origin, 'label', t('源站状态', 'SFU state')), 'select');
+			for (const [v, label] of [
+				['active', t('接入', 'Active')],
+				['drain', t('排空', 'Drain')],
+				['off', t('停用', 'Off')],
+			])
+				st.add(new Option(label, v));
+			st.value = n.originState;
+			const cap = add(
+				add(origin, 'label', t('源站月上限 GB（0 不限）', 'SFU monthly GB (0 unlimited)')),
+				'input'
+			);
+			Object.assign(cap, {
+				type: 'number',
+				min: 0,
+				max: 1000000,
+				required: true,
+				value: n.originLimitGB,
+			});
+			const btn = add(origin, 'button', t('更新源站', 'Update SFU'));
+			origin.onsubmit = async (e) => {
+				e.preventDefault();
+				if (
+					!window.confirm(
+						n.id +
+							' SFU · ' +
+							st.value +
+							' / ' +
+							cap.value +
+							' GB · ' +
+							t('停用可能中断通话，确认？', 'Disabling may interrupt calls. Continue?')
+					)
+				)
+					return;
+				btn.disabled = true;
+				try {
+					await submit({ id: n.id, origin: true, state: st.value, limitGB: cap.valueAsNumber });
+				} finally {
+					btn.disabled = false;
+				}
+			};
+			card.append(origin);
 		}
 		const form = add(card, 'form', '');
 		form.className = 'node-policy';

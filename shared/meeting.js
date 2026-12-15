@@ -96,6 +96,7 @@ function stop(room) {
 	room.meta.meetingId = null;
 	room.meta.mode = null;
 	delete room.meta.mediaRoute;
+	delete room.meta.moves;
 	room.meta.presenters = [];
 	room.meta.locked = false;
 	for (const m of room.members.values()) {
@@ -171,6 +172,7 @@ function start(room, mode, backend) {
 	}
 	room.meta.mode = mode;
 	delete room.meta.mediaRoute;
+	delete room.meta.moves;
 	room.meta.meetingId = nonce();
 }
 
@@ -381,6 +383,7 @@ export class MeetingDirectory {
 		leave(room, id);
 		room.members.delete(id);
 		if (!room.members.size) {
+			this.observe?.(room);
 			this.rooms.delete(channel);
 			return;
 		}
@@ -393,6 +396,37 @@ export class MeetingDirectory {
 
 	// Only the server's metering path may change the room transport guard.
 	// A direct meeting is never restarted or switched behind a user's back.
+	migrate(channel, expected, from, to, reason) {
+		const r = this.rooms.get(channel),
+			m = r?.meta;
+		if (
+			!m ||
+			!expected ||
+			m.meetingId !== expected ||
+			m.mediaRoute !== from ||
+			m.mode.endsWith('direct') ||
+			to === from
+		)
+			return false;
+		if (!to || (m.moves || 0) >= 5) {
+			this.observe?.(r,{from,to:from,reason:'ended'});
+			this.retireRoute(channel, expected);
+			return false;
+		}
+		for (const member of r.members.values()) {
+			if (!active(member)) continue;
+			const { until } = member.lease;
+			release(r, member);
+			member.lease = { epoch: nonce(), until, sessions: [], turns: 0 };
+		}
+		m.meetingId = nonce();
+		m.mediaRoute = to;
+		m.moves = (m.moves || 0) + 1;
+		r.failures = 0;
+		this.observe?.(r, { from, to, reason });
+		this.notify(r, { changed: true, event: 'reroute' });
+		return true;
+	}
 	retireRoute(channel, meetingId) {
 		const room = this.rooms.get(channel);
 		if (
@@ -465,7 +499,10 @@ export class MeetingDirectory {
 		room,
 		{ changed, resume, expired = [], requester, requestId, error, token, event, recipient, grant }
 	) {
-		if (changed) room.meta.revision++;
+		if (changed) {
+			room.meta.revision++;
+			this.observe?.(room);
+		}
 		const state = snapshot(room);
 		// Public host access is deployment policy. Never persist this grant in a room.
 		if (this.backend.publicHosts) state.authorized = true;

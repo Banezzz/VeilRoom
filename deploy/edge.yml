@@ -38,6 +38,17 @@ services:
     secrets: [edge_key, origin_key, turn_secret]
     volumes:
       - counters:/var/lib/veilroom
+      - measurements:/run/veilroom:ro
+  meter:
+    <<: *harden
+    build:
+      context: ..
+      dockerfile: deploy/Meter.Dockerfile
+    network_mode: service:edge
+    cap_add: [NET_ADMIN]
+    volumes:
+      - measurements:/run/veilroom
+    mem_limit: 48m
   turn:
     <<: *harden
     # The image marks turnserver with this file capability even on high ports.
@@ -74,3 +85,4 @@ secrets:
     file: ${TURN_SECRET_FILE:?external file required}
 volumes:
   counters:
+  measurements:

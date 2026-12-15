@@ -16,6 +16,61 @@ const { chromium } = require('playwright-core'),
 		await page.click('#login-button');
 		await page.waitForSelector('.node-policy');
 		const body = await page.innerText('body');
+		await page.waitForSelector('#ops .ops-table');
+		if (process.argv[2] === 'results') {
+			const data = await page.evaluate(
+				async (auth) =>
+					(
+						await fetch('/stats/api/usage', {
+							method: 'POST',
+							headers: { Authorization: 'Bearer ' + auth },
+						})
+					).json(),
+				secret
+			);
+			assert.equal(data.nodes.length, 2);
+			console.log(
+				'observed',
+				data.nodes.map((n) => [
+					n.id,
+					n.current?.measured,
+					Object.values(n.history?.days || {}).map((d) => [d.turn, d.sfu, d.originTx]),
+				]),
+				data.activity?.events.map((e) => e.reason),
+				data.activity?.routes.length
+			);
+			for (const node of data.nodes) {
+				assert(node.current.measured, 'missing meter ' + node.id);
+				const days = Object.values(node.history.days);
+				assert(
+					days.some((d) => d.turn > 0),
+					'TURN counter ' + node.id
+				);
+				assert(
+					days.some((d) => d.sfu > 0),
+					'SFU counter ' + node.id
+				);
+				assert(
+					days.some((d) => d.originTx > 0),
+					'Origin counter ' + node.id
+				);
+			}
+			assert(data.activity.events.some((e) => e.reason === 'off'));
+			assert(data.activity.events.some((e) => e.reason === 'unreachable'));
+			assert.equal(data.activity.routes.length, 0);
+			for (const [label, n] of [
+				['7d', 7],
+				['30d', 30],
+				['24h', 24],
+			]) {
+				await page.locator('#ops .segments').getByText(label, { exact: true }).click();
+				assert.equal(await page.locator('#ops .ops-bars button').count(), n);
+			}
+			await page.setViewportSize({ width: 390, height: 844 });
+			assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+			console.log('PASS per-path counters, failover reasons, mobile trends and teardown');
+			return;
+		}
 		for (const value of [
 			...fs.readFileSync('/tmp/lab-net', 'utf8').trim().split('\n'),
 			secret,
@@ -45,6 +100,10 @@ const { chromium } = require('playwright-core'),
 		await b.close();
 	}
 })().catch((e) => {
-	console.log(e.name);
+	console.log(
+		e.name,
+		e.stack?.split('\n').find((l) => l.includes('stats.cjs')),
+		e.message?.split('\n')[0].slice(0, 65)
+	);
 	process.exitCode = 1;
 });

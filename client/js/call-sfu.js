@@ -70,7 +70,7 @@ async function request(accessCode, signal, session, operation, body) {
 		if (signal.aborted) throw error;
 		throw connectionError('SFU request failed');
 	}
-	if (response.status >= 500 && operation !== 'new') throw connectionError('SFU upstream failed');
+	if (response.status >= 500) throw connectionError('SFU upstream failed');
 	if (!response.ok) throw new Error('SFU HTTP ' + response.status);
 	const result = await response.json();
 	if (

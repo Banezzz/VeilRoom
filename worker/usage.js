@@ -121,9 +121,12 @@ async function read(env, now, start, end) {
 		turnBytes: count(a.turn, days, 'turnBytes'),
 		sfuBytes: count(a.sfu, days, 'sfuBytes'),
 	};
+	const siteDays = new Map(
+		[...days.keys()].map((date) => [date, { date, turnBytes: 0, sfuBytes: 0 }])
+	);
 	const site = {
-		turnBytes: env.TURN_KEY_ID ? count(a.siteTurn, days) : 0,
-		sfuBytes: env.SFU_APP_ID ? count(a.siteSfu, days) : 0,
+		turnBytes: env.TURN_KEY_ID ? count(a.siteTurn, siteDays, 'turnBytes') : 0,
+		sfuBytes: env.SFU_APP_ID ? count(a.siteSfu, siteDays, 'sfuBytes') : 0,
 	};
 	return {
 		start: date(start),
@@ -138,6 +141,7 @@ async function read(env, now, start, end) {
 		account,
 		site,
 		daily: [...days.values()],
+		siteDaily: [...siteDays.values()],
 	};
 }
 

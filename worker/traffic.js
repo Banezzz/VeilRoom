@@ -1,6 +1,7 @@
 // This namespace key cannot be reached through the public, hex-only shard router.
 // The aggregate is advisory and never feeds authorization or the spending limit.
 const lastReports = new WeakMap();
+import { activity } from './activity.js';
 import { usageReport } from './usage.js';
 const bucketName = 'nodecrypt-live-traffic';
 const endpoint = 'https://meter.internal/';
@@ -37,7 +38,7 @@ export async function liveTraffic(env) {
 		return null;
 	}
 }
-// The operator's site-wide limit is the only new persisted value. Do not
+// Keep the site-wide limit separate from anonymous daily aggregates. Do not
 // combine it with meeting state, user identifiers or the volatile counters.
 export async function budgetSnapshot(env, limit) {
 	if (!env.CHAT_ROOM?.idFromName) return usageReport(env);
@@ -49,7 +50,15 @@ export async function budgetSnapshot(env, limit) {
 
 export function createMeter(env, storage) {
 	const buckets = new Map();
+	const routes = activity(storage);
 	return async (request) => {
+		if (request.url === endpoint + 'routes') {
+			if (request.method === 'POST') {
+				await routes(await request.json());
+				return new Response(null, { status: 204 });
+			}
+			return Response.json(await routes());
+		}
 		if (request.url === endpoint + 'budget') {
 			const report = await usageReport(env);
 			const ceiling = report.stopGB;

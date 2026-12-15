@@ -1,3 +1,4 @@
+import { machine } from './metrics.mjs';
 import { createSocket } from 'node:dgram';
 import { timingSafeEqual } from 'node:crypto';
 import { mac } from '../shared/media-gateway.js';
@@ -36,6 +37,8 @@ serve({
 		if (msg.op === 'health')
 			return {
 				ingress,
+				host: machine(),
+				people: sfu.people(),
 				sessions: sfu.count(),
 				rooms: sfu.rooms(),
 				load: loadavg()[0] / availableParallelism(),

@@ -1,3 +1,4 @@
+import { operations } from './operations.js';
 import { nodePanel } from './nodes.js';
 import { estimate, groupSizes, scenarios } from './capacity.js';
 const $ = (id) => document.getElementById(id);
@@ -59,7 +60,7 @@ function renderPolicy() {
 	set(
 		'policy-feedback',
 		policyNotice === 'saved'
-			? t('全站保护线已更新。', 'Updated for this site.')
+			? t('云端保护线已更新。', 'Updated for this site.')
 			: policyNotice === 'failed'
 				? t('未能确认更新，请刷新后核对。', 'Could not verify the change. Refresh to check.')
 				: ''
@@ -77,11 +78,11 @@ function review(event) {
 		'policy-impact',
 		(next <= size(snapshot.account)
 			? t(
-					'当前用量已达到新保护线，将暂停新建托管语音和视频连接。',
-					'Usage already meets the new limit. New managed voice and video connections will pause.'
+					'当前用量已达到新保护线，将暂停新建云端语音和视频连接。',
+					'Usage already meets the new limit. New cloud voice and video connections will pause.'
 				)
 			: t(
-					'全站托管语音与视频将共用此保护线。',
+					'全站云端语音与视频将共用此保护线。',
 					'This limit will apply to managed voice and video across this site.'
 				)) +
 			t(
@@ -222,7 +223,10 @@ function renderCapacity() {
 		if (plan.exceeds)
 			warnings.push(
 				budget === 0
-					? t('当前已停止新建 TURN 与 SFU 连接。', 'New TURN and SFU connections are paused.')
+					? t(
+							'当前已停止新建 Cloudflare TURN 与 SFU 连接。',
+							'New Cloudflare TURN and SFU connections are paused.'
+						)
 					: t('此计划超出保护余量 ', 'Plan exceeds the threshold by ') +
 							volume(Math.max(0, plan.additional - budget)) +
 							t('。', '.')
@@ -416,7 +420,7 @@ function renderTotals() {
 	const spike = prior.length >= 2 && size(data.daily.at(-1)) > Math.max(1, baseline * 2);
 	const warning = spike || used >= data.stopGB * 0.8 || projected >= data.stopGB;
 	const alert = data.blocked
-		? t('已暂停新的托管会议连接。', 'New managed connections paused.')
+		? t('已暂停新的云端会议连接。', 'New cloud connections paused.')
 		: spike
 			? t(
 					'今日流量超过此前日均的两倍，请核对用量。',
@@ -477,8 +481,8 @@ function renderTotals() {
 	set(
 		'notice',
 		t(
-			'达到保护线或查询失败时，本站停止签发新 TURN 凭据及创建 SFU 会话。既有连接仍可继续计费，保护线无法保证零超额。',
-			'At the threshold or on a failed check, this site stops issuing new TURN credentials and SFU sessions. Existing connections can still incur overages.'
+			'达到保护线或查询失败时，本站停止签发新 Cloudflare TURN 凭据及创建 SFU 会话。既有连接仍可继续计费，保护线无法保证零超额。',
+			'At the threshold or on a failed check, this site stops issuing new Cloudflare TURN credentials and SFU sessions. Existing connections can still incur overages.'
 		)
 	);
 	set('price', t('超出后 ', 'Overage · ') + '$' + data.pricePerGB + ' / GB');
@@ -658,6 +662,7 @@ function render() {
 			errorMessage() +
 				(snapshot ? t(' 下方保留上次成功的数据。', ' Showing the last successful update.') : '')
 		);
+	if (!snapshot || !request) operations($('ops'), snapshot, t);
 	if (!snapshot || !request)
 		nodePanel($('node-panel'), snapshot, t, (edit) => load(undefined, edit));
 	const localOnly = snapshot?.mode === 'self-hosted' || snapshot?.cloudUnavailable === true;
@@ -762,6 +767,12 @@ async function load(limit, edit) {
 		);
 		if (!response.ok) throw response.status;
 		const data = await response.json().catch(() => null);
+		if (data?.mode === 'hybrid' && data.account) {
+			data.stopGB = Math.min(data.stopGB, 900);
+			data.videoStopGB = Math.min(data.videoStopGB, data.stopGB);
+			data.ceilingGB = Math.min(data.ceilingGB, 900);
+			data.blocked = size(data.account) >= data.stopGB;
+		}
 		if (edit) {
 			if (request !== current || !snapshot) return;
 			if (!Array.isArray(data?.nodes)) throw 'invalid';

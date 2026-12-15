@@ -1,3 +1,4 @@
+import { machine, counters, samples } from './metrics.mjs';
 import { createHmac, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
@@ -46,41 +47,36 @@ function store() {
 	renameSync(stateFile + '.tmp', stateFile);
 }
 store();
-const read = (name) =>
-	Number(readFileSync('/sys/class/net/' + iface + '/statistics/' + name, 'utf8'));
-let last = read('tx_bytes'),
-	previous = Date.now(),
-	mbps = 0,
-	failed = false,
-	dirty = false;
+const metrics = samples(state);
+const combined = process.env.MEDIA_COLOCATED === '1';
+state.originLimitGB ??= 0;
+state.originState ??= 'active';
+state.originBytes ??= 0;
+let mbps = 0,
+	failed = false;
 const blocked = () =>
 	failed || state.state === 'off' || (state.limitGB > 0 && state.bytes >= state.limitGB * 1e9);
+const full = () => state.originLimitGB > 0 && state.originBytes >= state.originLimitGB * 1e9;
 function sample() {
 	try {
 		if (state.month !== month()) {
 			state.month = month();
 			state.bytes = 0;
-			dirty = true;
+			state.originBytes = 0;
 		}
-		const now = Date.now(),
-			tx = read('tx_bytes'),
-			diff = tx < last ? tx : tx - last;
+		const countersNow = counters();
+		const tx = metrics.sample(Date.now(), machine(), countersNow, combined);
 		if (!Number.isSafeInteger(tx)) throw Error();
-		state.bytes += diff;
-		dirty ||= diff > 0;
-		mbps = (diff * 0.008) / Math.max(1, now - previous);
-		last = tx;
-		previous = now;
-		if (dirty) {
-			store();
-			dirty = false;
-		}
-		failed = false;
+		state.bytes += tx;
+		mbps = metrics.current().outMbps;
+		store();
+		failed = combined && !countersNow;
 	} catch {
 		failed = true;
 	}
 	for (const [id, until] of leases) if (until < Date.now()) leases.delete(id);
 }
+sample();
 setInterval(sample, 5000).unref();
 function turnReady() {
 	return new Promise((resolve) => {
@@ -132,7 +128,7 @@ let lastProbe,
 	loss = 0,
 	jitter = 0,
 	busy = 0;
-async function health() {
+async function health(check = false, details = false) {
 	const [turn, r, delta] = await Promise.all([
 		turnReady(),
 		control(origin, { op: 'health' }, 1200).catch(() => null),
@@ -145,6 +141,10 @@ async function health() {
 	}
 	loss = 0.9 * loss + (delta === null ? 10 : 0);
 	const sfu = delta !== null && !!r && r.ingress === ingress;
+	if (check)
+		state.originBytes += metrics.probe(Date.now(), !combined && r?.host ? r.host : null, sfu, turn);
+	const { history, ...policy } = state;
+
 	return {
 		ingress,
 		turn,
@@ -157,17 +157,50 @@ async function health() {
 		jitter,
 		mbps,
 		uptime: Math.floor(process.uptime()),
-		...state,
+		...policy,
+		combined,
+		people: r?.people ?? 0,
+		turnLeases: leases.size,
+		current: metrics.current(),
+		originUsedGB: state.originBytes / 1e9,
+		originExhausted: full(),
+		...(details ? { history } : {}),
 		exhausted: failed || (state.limitGB > 0 && state.bytes >= state.limitGB * 1e9),
 		usedGB: state.bytes / 1e9,
 	};
 }
+let checking = false;
+async function monitor() {
+	if (checking) return;
+	checking = true;
+	try {
+		await health(true);
+	} finally {
+		checking = false;
+	}
+}
+monitor().catch(() => {});
+setInterval(() => monitor().catch(() => {}), 15000).unref();
 serve({
 	key: edgeKey,
 	host: process.env.CONTROL_BIND || '127.0.0.1',
 	port: 8090,
 	processRequest: async (msg) => {
-		if (msg.op === 'health') return health();
+		if (msg.op === 'health') return health(false, msg.details === true);
+		if (msg.op === 'originPolicy') {
+			if (
+				!['active', 'drain', 'off'].includes(msg.state) ||
+				!Number.isSafeInteger(msg.limitGB) ||
+				msg.limitGB < 0 ||
+				msg.limitGB > 1000000 ||
+				combined
+			)
+				throw Error();
+			state.originState = msg.state;
+			state.originLimitGB = msg.limitGB;
+			store();
+			return health();
+		}
 		if (msg.op === 'policy') {
 			if (!valid(msg)) throw Error();
 			const { state: mode, capacity, limitGB, maxSessions, weight } = msg;
@@ -176,13 +209,13 @@ serve({
 				store();
 			} catch {
 				failed = true;
-				dirty = true;
+
 				throw Error();
 			}
 			return health();
 		}
 		if (msg.op === 'release' || msg.op === 'tracks/close') return control(origin, msg);
-		if (blocked()) throw Error();
+		if (blocked() || (msg.op !== 'turn' && (state.originState === 'off' || full()))) throw Error();
 		if (
 			!Number.isSafeInteger(msg.expires) ||
 			msg.expires <= Date.now() ||

@@ -100,11 +100,23 @@ The private pool file is a JSON array of opaque IDs, gateway control origins, pu
 
 ## 4. Routing, budgets and recovery
 
-- Exclude unhealthy, disabled, draining, over-capacity and exhausted nodes for new meetings. Score the rest by control probe latency, private UDP probe failures and jitter, egress utilization, load and usage, with weights 35/25/15/10/5/10. Divide by the operator weight. Lower scores win. No public node inventory or per-participant global latency probing is required.
-- In hybrid mode, below 600, 750 and 800 GB of cloud egress, the best local score must exceed 45, 70 or 90 respectively for cloud preference, unless no private gateway is available. At 800 GB cloud is backup only. At 900 GB it is disabled. Lower operator limits take precedence. Pure Cloudflare mode retains its configured limits. In-flight traffic and analytics delay preclude a zero-bill guarantee.
-- The operator sees opaque IDs, health and capacity. Adjust weight, admission bandwidth, session count, monthly guard and state. Zero disables only the local monthly threshold. Interface egress is estimated by UTC calendar month, includes overhead and can differ from billing. Sessions count SFU connections and unexpired TURN grants, not people.
-- Drain prevents new meetings from selecting a node. Off blocks new issuance and retires affected meetings on health checks. Existing TURN credentials can remain usable until expiry. Bandwidth admission is not a hard network cap. Enforce hard limits at the provider or gateway.
-- A confirmed cutoff or continuing outage retires the managed meeting while chat continues. Rejoin for a new route and media keys. Direct mode still requires consent. Never silently switch a running room.
+### Active paths and failover
+
+Each path pairs a gateway with an SFU. Repeat steps 1–3 with different public IPv4 addresses, control origins and keys. Append the new unique entry to the same private pool, preserving the ticket secret, existing IDs and policies. Verify signed health, relay hairpin, UDP probes and actual selected ICE addresses. A single gateway remains a single point of failure.
+
+- Each eligible path can accept meetings. Score control and private latency, loss, jitter, egress utilization, load and occupied sessions with weights 30/20/15/15/10/10. Divide by operator weight. A random meeting ID samples the weighted choices, favoring lower scores. This does not measure each participant’s latency to every host.
+- All participants stay on one path. Drain excludes new meetings. Off, hard policy limits or two failed health checks trigger coordinated failover. Active browsers request checks about every eight seconds. Rotate the meeting ID, lease epochs and media keys, retaining the original expiry. Reuse capture tracks, mute state and active presentations when possible. A pause is possible. Suspended tabs or failed negotiations may require rejoining. Allow at most five moves per meeting. With no alternative, end managed calls and keep chat. Never fall back to direct without consent.
+- Hybrid exhausts eligible local paths before considering cloud. Require verified usage and cap cloud issuance at the lowest of 900 GB, the configured ceiling and the operator limit. Self-hosted mode never issues cloud credentials. Existing TURN credentials can outlive a policy update. Analytics delays can cause overage.
+
+### Measurement and privacy
+
+Use separate operator authentication for `/stats`. Compare live meetings and delivered site egress for TURN and SFU by provider. Direct calls count starts and completed duration only. Account usage governs the cloud guard. Site totals filter by configured app and key. Savings estimate incremental overage avoided at current account usage, excluding hosting. Missing intervals cannot be backfilled.
+
+The Compose meter needs Linux nftables and NET_ADMIN in the gateway namespace only. Its dedicated table records counters without packet logs, payloads or addresses. `deploy/meter.sh` counts public delivery on TURN 3478 and SFU 51000–51126 with transport overhead. Infrastructure counters include internal hops and tunnel overhead. Never add these to delivered traffic. The default interface is eth0. Set `MEDIA_INTERFACE` consistently on affected services. Missing counters imply partial coverage.
+
+Configure UTC calendar month limits per gateway and separate SFU. Zero means unlimited. Drain an origin independently of TURN. Admission limits cannot replace hard provider controls. The gateway volume holds policy, monthly totals, 24 hourly buckets and up to 32 daily buckets. Availability covers sampled intervals. The Worker stores aggregate daily direct-call statistics and hourly switch reasons for about one month. Ephemeral liveness tokens expire and are never written to the aggregate store. Standalone activity resets on restart.
+
+Only co-locate when the host address may be public. Use separate namespaces or bind public forwarding, loopback probes and private SFU ports to distinct addresses. Set `MEDIA_COLOCATED=1` with working media counters for a single host row. Private origins that require address isolation need separate gateways.
 
 ## 5. Isolated verification and rollback
 
