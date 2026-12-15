@@ -667,6 +667,22 @@ describe('File upload modal security, validation, and language switching', () =>
 		document.body.innerHTML = '';
 	});
 
+	it('rejects delayed native file selections from a previous conversation', () => {
+		const next = vi.fn();
+		showFileUploadModal(vi.fn());
+		const old = document.querySelector('#file-upload-input');
+		document.querySelector('.file-upload-close').click();
+		showFileUploadModal(next);
+		const file = new File(['private'], 'previous-room.txt');
+		Object.defineProperty(old, 'files', { value: [file] });
+		old.dispatchEvent(new Event('change'));
+		expect(document.querySelector('.file-upload-modal').textContent).not.toContain(file.name);
+		const send = document.querySelector('.file-upload-send-btn');
+		expect(send.disabled).toBe(true);
+		send.click();
+		expect(next).not.toHaveBeenCalled();
+	});
+
 	it('keeps the replacement picker and its selected files when the previous close finishes', () => {
 		vi.useFakeTimers();
 		try {
