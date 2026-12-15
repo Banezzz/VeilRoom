@@ -1,6 +1,7 @@
 import { MEDIA_DIGEST } from '../shared/media-release.js';
 import { control, edgeSDP } from '../shared/media-gateway.js';
 import { budgetSnapshot } from './traffic.js';
+import { freshProbe } from './probes.js';
 const secret = /^[a-f0-9]{64}$/;
 const denied = { mode: 'direct', nodes: [] };
 export function providers(env) {
@@ -202,8 +203,11 @@ export function groupUpgrade(reports, room, group) {
 	const seats = Array.from(room.members.values()).filter((m) => m.lease);
 	// Initial selection can penalize a missing probe. Upgrades need paired
 	// samples from the same participants for both sides of the comparison.
+	const now = Date.now();
 	const measured = (id) =>
-		seats.every(({ lease }) => !lease.scores || Number.isFinite(lease.scores[id]));
+		seats.every(
+			({ lease }) => !lease.scores || !freshProbe(lease, now) || Number.isFinite(lease.scores[id])
+		);
 	if (!measured(mediaRoute)) return null;
 	const next = bestRoute(
 		reports.filter((n) => measured(n.id)),

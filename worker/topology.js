@@ -2,7 +2,7 @@
 // supplied a link cost for each pair. No client can select a relay address.
 import { signedRequest } from '../shared/media-gateway.js';
 import { bestRoute, eligible, score } from './providers.js';
-import { groupScores } from './probes.js';
+import { freshProbe, groupScores } from './probes.js';
 
 export function topology(nodes, reports, room, now = Date.now()) {
 	const m = room.meta;
@@ -23,13 +23,7 @@ export function topology(nodes, reports, room, now = Date.now()) {
 	if (!options.length) return;
 	const current = seats.map((s) => s.lease.route || m.mediaRoute);
 	const different = new Set(current).size > 1;
-	if (
-		seats.length < 3 ||
-		seats.some(
-			(s) =>
-				!s.lease.paths || !Number.isFinite(s.lease.sampledAt) || now - s.lease.sampledAt > 180000
-		)
-	) {
+	if (seats.length < 3 || seats.some(({ lease }) => !lease.paths || !freshProbe(lease, now))) {
 		if (!different || seats.length >= 3) return;
 		const direct = options.find((n) => n.sessions + seats.length * 2 <= n.maxSessions);
 		return direct && { primary: direct.id, routes: new Map(), reason: 'consolidate' };
