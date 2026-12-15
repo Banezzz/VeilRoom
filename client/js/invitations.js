@@ -216,7 +216,7 @@ export function showInvitations(rd) {
 }
 
 // Do not spend one-use invitations on link previews, crawlers or page reloads.
-export function receiveInvitation(fragment) {
+export function receiveInvitation(fragment, nickname = '') {
 	history.replaceState({}, '', location.pathname);
 	const kind = fragment.split('.')[2];
 	const title =
@@ -233,6 +233,7 @@ export function receiveInvitation(fragment) {
 		<button class="primary">${title}</button></form><p role="status"></p>`);
 	el.querySelector('.dismiss').onclick = () => el.close();
 	const form = el.querySelector('form');
+	form.elements.nickname.value = nickname;
 	form.onsubmit = async (e) => {
 		e.preventDefault();
 		const name = form.elements.nickname.value.trim();

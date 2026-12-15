@@ -1,3 +1,5 @@
+import {addCodeCheck, verifiedPeer} from './identity-check.js';
+import { installEntryForm, prepareEntry, useJoinMode } from './entry.js';
 import {enableInstall} from './install-app.js';
 import {showPrivacy} from './privacy-center.js';
 import { receiveInvitation, showInvitations } from './invitations.js';
@@ -400,10 +402,12 @@ export function createUserItem(user, isMe) {
 	if (!isMe) {
 		const verifyBtn = div.querySelector('.member-verify-btn');
 		if (verifyBtn) {
+			verifyBtn.classList.toggle('peer-checked',verifiedPeer(rd,user.clientId));
 			verifyBtn.addEventListener('click', (e) => {
 				e.stopPropagation();
 				showSafetyNumberModal({
 					userName: rawName,
+					room: rd, peerId: user.clientId,
 					safetyNumber,
 					cipherSuite
 				});
@@ -673,7 +677,7 @@ function fillRandomNode(idPrefix = '') {
 
 // Wire input guards, password visibility toggle, and quick-create button on a login form container
 function setupLoginFormControls(container, idPrefix = '') {
-	if (!container) return;
+	if (!container || container.querySelector('.door-scenes')) return;
 	preventSpaceInput(container.querySelector('#userName' + idPrefix));
 	preventSpaceInput(container.querySelector('#roomName' + idPrefix));
 	const pwdInput = container.querySelector('#password' + idPrefix);
@@ -692,6 +696,7 @@ function setupLoginFormControls(container, idPrefix = '') {
 	if (randomBtn) {
 		randomBtn.onclick = () => fillRandomNode(idPrefix);
 	}
+	if (!idPrefix) installEntryForm(container);
 }
 
 // Login form submit handler
@@ -699,6 +704,14 @@ function setupLoginFormControls(container, idPrefix = '') {
 export function loginFormHandler(modal) {
 	return function(e) {
 		e.preventDefault();
+		if (!prepareEntry(e.currentTarget)) return;
+		const creating = !modal && e.currentTarget.dataset.mode === 'create';
+		if (creating) {
+			const room = document.getElementById('roomName');
+			const pwd = document.getElementById('password');
+			if (!room.value.trim()) room.value = generateRandomRoomName();
+			if (!pwd.value.trim()) pwd.value = generateRandomPassword(16);
+		}
 		let userName, roomName, password, btn, roomInput, warnTip;
 		if (modal) {
 			userName = document.getElementById('userName-modal').value.trim();
@@ -736,19 +749,27 @@ export function loginFormHandler(modal) {
 				roomInput.focus()
 			}			if (btn) {
 				btn.disabled = false;
-				btn.innerText = t('ui.enter', 'ENTER')
+				btn.innerText = btn.dataset.action || t('ui.enter', 'ENTER')
 			}
 			return
 		}		if (btn) {
 			btn.disabled = true;
 			btn.innerText = t('ui.connecting', 'Connecting...')
 		}
+		const policy=e.currentTarget.dataset.mode === 'join' ? undefined : roomPolicy(e.currentTarget);
+		const preview=creating && e.currentTarget.dataset.preflight && policy && !policy.chatOnly
+			? {kind:policy.voiceOnly?'voice':'video',muted:policy.muted} : null;
 		window.joinRoom(userName, roomName, password, modal, function(success) {
+			if(success && !modal) {
+				const input=document.getElementById('password');
+				input.value='';
+				setPasswordVisibility(input,document.getElementById('togglePasswordBtn'),false);
+			}
 			if (!success && btn) {
 				btn.disabled = false;
-				btn.innerText = t('ui.enter', 'ENTER');
+				btn.innerText = btn.dataset.action || t('ui.enter', 'ENTER');
 			}
-		}, roomPolicy(e.currentTarget))
+		}, policy, preview)
 	}
 }
 
@@ -820,9 +841,7 @@ export async function autofillRoomPwd(formPrefix = '') {
 	if (!formPrefix && hashParams.has('invite')) {
 		const value = hashParams.get('invite');
 		window.history.replaceState({}, '', location.pathname);
-		const welcome = document.getElementById('welcome-continue');
-		if (welcome) welcome.addEventListener('click', () => receiveInvitation(value), { once:true });
-		else receiveInvitation(value);
+		receiveInvitation(value);
 		return;
 	}
 	const hasHashShare = hashParams.has('r') || hashParams.has('node');
@@ -866,6 +885,7 @@ export async function autofillRoomPwd(formPrefix = '') {
 
 	// Fill in the form fields (IDs are roomName / roomName-modal, password / password-modal)
 	if (roomValue) {
+		if (!formPrefix) useJoinMode(document.getElementById('login-form'));
 		const roomInput = document.getElementById('roomName' + formPrefix);
 		if (roomInput) {
 			roomInput.value = roomValue;
@@ -941,6 +961,7 @@ window.addEventListener('languageChange', () => {
 
 // Listen for regenerate login form event
 // 监听重新生成登录表单事件（保留当前已填内容并重新绑定控件）
+window.addEventListener('veilroom:identity', () => renderUserList(false));
 window.addEventListener('regenerateLoginForm', () => {
 	const loginFormContainer = document.getElementById('login-form');
 	if (!loginFormContainer) return;
@@ -997,49 +1018,16 @@ window.addEventListener('regenerateLoginForm', () => {
 	setupLoginFormControls(loginFormContainer, '');
 });
 
-// 初始化翻转卡片功能
-// Initialize flip card functionality
 export function initFlipCard() {
-	const flipCard = document.getElementById('flip-card');
-	const helpBtn = document.getElementById('help-btn');
-	const backBtn = document.getElementById('back-btn');
-
-	if (!flipCard || !helpBtn || !backBtn) return;
-
-	const flipCardInner = flipCard.querySelector('.flip-card-inner');
-	if (!flipCardInner) return;
-
-	// 翻转状态
-	let isFlipped = false;
-
-	// 简单的翻转函数
-	function toggleFlip() {
-		isFlipped = !isFlipped;
-		if (isFlipped) {
-			flipCardInner.classList.add('flipped');
-		} else {
-			flipCardInner.classList.remove('flipped');
-		}
-	}
-
-	// 帮助按钮点击事件
-	helpBtn.addEventListener('click', (e) => {
-		e.preventDefault();
-		e.stopPropagation();
-		toggleFlip();
-	});
-
-	// 返回按钮点击事件
-	backBtn.addEventListener('click', (e) => {
-		e.preventDefault();
-		e.stopPropagation();
-		toggleFlip();
-	});
+	const guide = document.getElementById('flip-card');
+	if (!guide) return;
+	document.getElementById('help-btn').onclick = () => guide.showModal();
+	document.getElementById('back-btn').onclick = () => guide.close();
 }
 
 // Show peer Safety Number verification modal
 // 显示对端安全码验证模态框
-export function showSafetyNumberModal({ userName = '', safetyNumber = '', cipherSuite = '' } = {}) {
+export function showSafetyNumberModal({ room, peerId, userName = '', safetyNumber = '', cipherSuite = '' } = {}) {
 	// Clean up existing modal and its document listeners if present
 	const existing = document.querySelector('.safety-number-modal');
 	if (existing) {
@@ -1076,7 +1064,7 @@ export function showSafetyNumberModal({ userName = '', safetyNumber = '', cipher
 		.map((group) => `<span class="safety-number-group">${escapeHTML(group)}</span>`)
 		.join('');
 
-	const modal = document.createElement('div');
+	const modal = document.createElement('dialog');
 	modal.className = 'safety-number-modal';
 	modal.setAttribute('role', 'dialog');
 	modal.setAttribute('aria-modal', 'true');
@@ -1110,34 +1098,13 @@ export function showSafetyNumberModal({ userName = '', safetyNumber = '', cipher
 		</div>
 	`;
 
-	let isClosing = false;
-	let closeTimer = null;
-
-	const handleEsc = (e) => {
-		if (e.key === 'Escape') closeModal();
-	};
-
-	const cleanup = () => {
-		document.removeEventListener('keydown', handleEsc);
-		if (closeTimer !== null) {
-			clearTimeout(closeTimer);
-			closeTimer = null;
-		}
-	};
-
+	addCodeCheck(modal,room,peerId,normalizedSafetyNumber);
 	const closeModal = () => {
-		if (isClosing) return;
-		isClosing = true;
-		cleanup();
-		modal.classList.add('closing');
-		closeTimer = setTimeout(() => {
-			closeTimer = null;
-			modal.remove();
-		}, 300);
+		modal.close?.();
+		modal.remove();
 	};
-
-	modal._cleanup = cleanup;
-	document.addEventListener('keydown', handleEsc);
+	modal._cleanup = closeModal;
+	modal.addEventListener('close', () => modal.remove(), { once:true });
 
 	const bgEl = modal.querySelector('.safety-number-bg');
 	const closeBtn = modal.querySelector('.safety-number-close');
@@ -1154,6 +1121,7 @@ export function showSafetyNumberModal({ userName = '', safetyNumber = '', cipher
 	});
 
 	document.body.appendChild(modal);
+	modal.showModal?.();
 	if (typeof requestAnimationFrame === 'function') {
 		requestAnimationFrame(() => modal.classList.add('show'));
 	} else {

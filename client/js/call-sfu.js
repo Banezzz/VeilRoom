@@ -137,6 +137,7 @@ export async function createSFU({
 	screenStream,
 	onScreen,
 	onQuality,
+	onPublishing,
 	canReceiveScreen = () => true,
 	signal: parent,
 	onStream,
@@ -162,6 +163,7 @@ export async function createSFU({
 	let reconnecting = false;
 	let replacements = 0;
 	const monitor = networkMonitor({
+		onPublishing,
 		links() {
 			const links = [];
 			if (publisher) links.push({ pc: publisher.pc, outgoing: [...local.values()] });

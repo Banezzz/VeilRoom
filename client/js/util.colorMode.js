@@ -72,18 +72,18 @@ export function toggleColorMode() {
  */
 export function initColorMode() {
 	// Apply the saved or system preference mode
-	const mode = getCurrentColorMode();
-	applyColorMode(mode);
+	if (isFollowingSystemPreference()) resetColorModeToSystem();
+	else applyColorMode(getCurrentColorMode());
 
 	// Listen for system preference changes
 	if (typeof window !== 'undefined' && window.matchMedia) {
 		const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
 		// Only follow system preference if user hasn't explicitly set a preference
-		const handleChange = (e) => {
+		const handleChange = () => {
 			const saved = localStorage.getItem(COLOR_MODE_KEY);
 			if (!saved) {
-				applyColorMode(e.matches ? 'dark' : 'light');
+				resetColorModeToSystem();
 			}
 		};
 

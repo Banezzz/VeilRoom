@@ -51,6 +51,8 @@ Preconditions:
 - **Check operator isolation.** In a disposable deployment send an empty POST to `/stats/api/usage` and JSON `{"stopGB":900}` to `/stats/api/policy` using `Authorization: Bearer <CALL_USAGE_CODE>`. Verify same-origin checks, 401 for incorrect credentials and failure with a meeting ticket or restricted host code. Logout clears in-memory access. Reload does not restore a credential. A configured legacy stats hostname returns 410.
 - **Proof.** Record only sanitized pass/fail evidence and dashboard totals. Clear any synthetic credentials, QR codes and invite fragments from view before capturing screenshots.
 
+- **Safety number and client status.** Expand the shield dialog. Confirm the QR is local, mismatches clear the verified state and a code from the opposite peer matches. The privacy center must lose that marker after an identity change. Verify the build status changes only after an explicit check, and permissions do not request capture.
+
 ## Gotchas
 
 - Treat a room invitation as a chat credential. Redact the entire fragment. A link does not confer host rights or bypass meeting approval. The relay processes meeting metadata. TURN sees addresses and timing, and the SFU receives negotiation metadata. Never include credentials or raw SDP in screenshots or reports.

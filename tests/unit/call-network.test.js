@@ -113,8 +113,9 @@ it('backs off on high loss, retains speech, and waits for stable recovery before
 	expect(rate()).toBe(reduced);
 	await tick(0);
 	expect(rate()).toBeGreaterThan(reduced);
-	expect(sender.setParameters.mock.calls.map(([params]) => params.encodings[0].maxFramerate))
-		.toEqual([5, 24]);
+	expect(
+		sender.setParameters.mock.calls.map(([params]) => params.encodings[0].maxFramerate)
+	).toEqual([5, 24]);
 	monitor.close();
 	await vi.advanceTimersByTimeAsync(10000);
 	expect(report).toHaveBeenCalledTimes(4);
@@ -315,6 +316,63 @@ it('recovers after a presenter stops sharing even if the browser keeps the old R
 			maxFramerate: 24,
 			scaleResolutionDownBy: 1,
 		});
+	} finally {
+		monitor.close();
+	}
+});
+
+it('distinguishes static screen content from incoming frames the decoder cannot render', () => {
+	const incoming = [track('A', 'screen', '2')];
+	const meter = trafficMeter();
+	function sample(time, bytes, frames) {
+		return meter
+			.sample(snapshot(packet('2', bytes, { timestamp: time, framesDecoded: frames })), incoming)
+			.results.get('A');
+	}
+	sample(1, 100, 1);
+	expect(sample(30000, 100, 1).screenStalled).toBe(false);
+	expect(sample(32500, 200, 1).screenStalled).toBe(false);
+	expect(sample(35000, 300, 1).screenStalled).toBe(false);
+	expect(sample(37500, 400, 1).screenStalled).toBe(true);
+	expect(sample(40000, 500, 2).screenStalled).toBe(false);
+});
+
+it('limits mobile video and reports real sent screen dimensions independently of the camera', async () => {
+	vi.useFakeTimers();
+	const sender = {
+		track: { contentHint: 'motion' },
+		getParameters: () => ({ encodings: [{}] }),
+		setParameters: vi.fn().mockResolvedValue(undefined),
+	};
+	const outgoing = [{ role: 'screen', transceiver: { mid: '2', sender } }];
+	const pc = {
+		connectionState: 'connected',
+		getStats: async () =>
+			snapshot(
+				{ type: 'outbound-rtp', id: 'cam', mid: '1', frameWidth: 320, frameHeight: 180 },
+				{
+					type: 'outbound-rtp',
+					id: 'share',
+					mid: '2',
+					frameWidth: 1280,
+					frameHeight: 720,
+					framesPerSecond: 7,
+				}
+			),
+	};
+	const onPublishing = vi.fn();
+	const monitor = networkMonitor({ links: () => [{ pc, outgoing }], onPublishing });
+	try {
+		await monitor.setQuality('eco');
+		expect(monitor.initial('camera')).toMatchObject({ maxFramerate: 5, maxBitrate: 110000 });
+		expect(sender.setParameters.mock.lastCall[0].degradationPreference).toBe('maintain-framerate');
+		await monitor.setQuality('standard', true);
+		expect(sender.setParameters.mock.lastCall[0]).toMatchObject({
+			degradationPreference: 'maintain-resolution',
+			encodings: [{ maxFramerate: 8 }],
+		});
+		await vi.advanceTimersByTimeAsync(2500);
+		expect(onPublishing).toHaveBeenCalledWith({ width: 1280, height: 720, fps: 7 });
 	} finally {
 		monitor.close();
 	}

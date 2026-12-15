@@ -92,6 +92,7 @@ class NodeCrypt {
 			onClientList: callbacks.onClientList || null,
 			onClientMessage: callbacks.onClientMessage || null,
 			onCallSignal: callbacks.onCallSignal || null,
+			onReaction: callbacks.onReaction || null,
 			onMeeting: callbacks.onMeeting || null,
 			onReconnectFailed: callbacks.onReconnectFailed || null,
 			onClientDecryptFailed: callbacks.onClientDecryptFailed || null
@@ -318,6 +319,7 @@ class NodeCrypt {
 		this.callbacks.onClientList = null;
 		this.callbacks.onClientMessage = null;
 		this.callbacks.onCallSignal = null;
+		this.callbacks.onReaction = null;
 		this.callbacks.onMeeting = null;
 		this.meetingResume = null;
 		this.callbacks.onReconnectFailed = null;
@@ -776,6 +778,10 @@ class NodeCrypt {
 		}
 
 		// A distinct action keeps signaling out of history and invisible to legacy clients.
+		if (clientDecrypted.a === 'reaction1') {
+			this.callbacks.onReaction?.(peerId, clientDecrypted.d);
+			return;
+		}
 		if (clientDecrypted.a === 'rtc1' && this.isObject(clientDecrypted.d)) {
 			this.callbacks.onCallSignal?.(peerId, clientDecrypted.d);
 			return;
@@ -793,6 +799,7 @@ class NodeCrypt {
 						username: peer.username,
 						type: clientDecrypted.t,
 						...(Number.isSafeInteger(clientDecrypted.sentAt) ? { sentAt: clientDecrypted.sentAt } : {}),
+						...(clientDecrypted.note ? { note: clientDecrypted.note } : {}),
 						data: clientDecrypted.d
 					});
 				} catch (error) {
@@ -935,13 +942,18 @@ class NodeCrypt {
 		return this.isPeerSecured(peerId) && this._sendPeerPayload(peerId, { a: 'rtc1', d: data });
 	}
 
-	sendPrivateMessage(targetClientId, type, data) {
+	sendReaction(peerId, reaction) {
+		return this.isPeerSecured(peerId) && this._sendPeerPayload(peerId, { a: 'reaction1', d: reaction });
+	}
+
+	sendPrivateMessage(targetClientId, type, data, note) {
 		if (!this.isPeerSecured(targetClientId)) {
 			return false;
 		}
 		return this._sendPeerPayload(targetClientId, {
 			a: 'm',
 			sentAt: Date.now(),
+			...(note ? { note } : {}),
 			t: type,
 			d: data
 		});
@@ -1106,7 +1118,7 @@ class NodeCrypt {
 	}
 
 	// Send a message to all secured peers in the channel with atomic pre-flight seq validation
-	sendChannelMessage(type, data) {
+	sendChannelMessage(type, data, note) {
 		if (!this._hasServerSession() || !this.isOpen()) {
 			return false;
 		}
@@ -1123,6 +1135,7 @@ class NodeCrypt {
 					{
 						a: 'm',
 						sentAt,
+						...(note ? { note } : {}),
 						t: type,
 						d: data
 					},

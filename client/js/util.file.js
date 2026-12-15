@@ -3,7 +3,7 @@
 import { deflate, inflate } from 'fflate';
 import { showFileUploadModal } from './util.fileUpload.js';
 import { roomsData, activeRoomIndex } from './room.js';
-import { t } from './util.i18n.js';
+import { t, getCurrentLanguage } from './util.i18n.js';
 
 // Volume chunk size configuration
 // Each volume undergoes base64 -> ChaCha20+base64 -> AES-CBC+base64 (~2.37x expansion),
@@ -501,17 +501,38 @@ export function setupFileSend({
 			e.preventDefault();
 			e.stopPropagation();
 
+			// Capture the audience before opening the picker. A participant may leave
+			// while the user is still choosing a file, or before an explicit retry.
+			const room = getActiveRoom();
+			if (!room) return;
+			const uploadContext = {
+				roomId: room.roomId,
+				userName: room.myUserName,
+				privateChatTargetId: room.privateChatTargetId ?? null,
+				privateChatTargetName: room.privateChatTargetName ?? null
+			};
+			const members = () => room.userList.map(u => u.clientId).sort().join(',');
+			const originalMembers = members();
+			const valid = () => room === getActiveRoom() &&
+				(room.privateChatTargetId ?? null) === uploadContext.privateChatTargetId;
 			showFileUploadModal(async (files) => {
-				const activeRoom = getActiveRoom();
-				const uploadContext = {
-					roomId: activeRoom?.roomId ?? null,
-					userName: activeRoom?.myUserName || '',
-					privateChatTargetId: activeRoom?.privateChatTargetId ?? null,
-					privateChatTargetName: activeRoom?.privateChatTargetName ?? null
-				};
-				await handleFilesUpload(files, (msg) => {
+				if (!valid()) return;
+				const upload = async () => handleFilesUpload(files, (msg) => {
 					return onSend({ ...msg, userName: uploadContext.userName }, uploadContext);
-				}, uploadContext.roomId);
+				}, uploadContext.roomId, retry);
+				const retry = () => {
+					const id = uploadContext.privateChatTargetId;
+					if (!valid() || !room.chat?.isOpen?.() ||
+						(id ? !room.chat.isPeerSecured(id) : !originalMembers || members() !== originalMembers)) {
+						window.addSystemMsg?.(getCurrentLanguage() === 'zh'
+							? '接收人或连接已变化，请确认对象后重新选择文件。'
+							: 'Recipient or connection changed. Confirm recipients and select the file again.');
+						return false;
+					}
+					void upload();
+					return true;
+				};
+				await upload();
 			});
 		});
 	}
@@ -519,7 +540,7 @@ export function setupFileSend({
 
 // Handle files upload
 // 处理文件上传
-async function handleFilesUpload(files, onSend, roomId = null) {
+async function handleFilesUpload(files, onSend, roomId = null, retry = null) {
 	if (!files || files.length === 0) return;
 
 	const transfers = getFileTransfers();
@@ -601,14 +622,14 @@ async function handleFilesUpload(files, onSend, roomId = null) {
 			if (startResult === false) {
 				fileTransfer.status = 'failed';
 				updateFileProgress(fileId);
-				if (window.addSystemMsg) {
+				if (window.addSystemMsg && transferRoomId === getActiveRoomId() && !retry) {
 					window.addSystemMsg(`${t('system.file_send_failed', 'Failed to send files:')} ${file.name}`);
 				}
 				return;
 			}
 
 			// Send volumes
-			await sendVolumes(fileId, volumes, onSend, updateProgress, file.name);
+			await sendVolumes(fileId, volumes, onSend, updateProgress, file.name, !retry);
 
 		} else {
 			// Multiple files upload - create archive
@@ -654,23 +675,27 @@ async function handleFilesUpload(files, onSend, roomId = null) {
 			if (startResult === false) {
 				fileTransfer.status = 'failed';
 				updateFileProgress(fileId);
-				if (window.addSystemMsg) {
+				if (window.addSystemMsg && transferRoomId === getActiveRoomId() && !retry) {
 					window.addSystemMsg(`${t('system.file_send_failed', 'Failed to send files:')} ${files.length} files`);
 				}
 				return;
 			}
 
 			// Send volumes
-			await sendVolumes(fileId, volumes, onSend, updateProgress, `${files.length} files`);
+			await sendVolumes(fileId, volumes, onSend, updateProgress, `${files.length} files`, !retry);
 		}
 
-	} catch (error) {
+	} catch {
 		if (!preparing.has(pending)) return;
-		console.error('File compression error:', error);
-		if (window.addSystemMsg) {
-			window.addSystemMsg(`Failed to compress files: ${error.message}`);
+		if (window.addSystemMsg && transferRoomId === getActiveRoomId()) {
+			window.addSystemMsg(getCurrentLanguage() === 'zh' ? '无法压缩，请重新选择文件。' : 'Compression failed. Select the files again.');
 		}
 	} finally {
+		const transfer = transfers.get(fileId);
+		if (transfer?.status === 'failed' && retry) {
+			transfer.retry = retry;
+			updateFileProgress(fileId);
+		}
 		preparing.delete(pending);
 	}
 }
@@ -709,6 +734,7 @@ export function forgetFileTransfer(fileId, roomId) {
 		transfer.status = 'cancelled';
 	}
 	transfer._resolveSend?.(false);
+	transfer.retry = null;
 	transfer.receivedVolumes?.clear();
 	if (transfer.volumeData) transfer.volumeData.length = 0;
 	unregisterFileElement(fileId);
@@ -737,7 +763,7 @@ export function clearRoomFileTransfers(roomId) {
 
 // Send volumes with progress tracking, error handling, and WebSocket backpressure control
 // 发送分卷并跟踪进度，处理发送失败与 WebSocket 背压控制
-export function sendVolumes(fileId, volumes, onSend, updateProgress = () => {}, fileName = '') {
+export function sendVolumes(fileId, volumes, onSend, updateProgress = () => {}, fileName = '', reportFailure = true) {
 	const transfers = getFileTransfers();
 	const fileTransfer = transfers ? transfers.get(fileId) : null;
 	if (!fileTransfer) return Promise.resolve(false);
@@ -758,7 +784,7 @@ export function sendVolumes(fileId, volumes, onSend, updateProgress = () => {}, 
 		function markFailed() {
 			fileTransfer.status = 'failed';
 			updateFileProgress(fileId);
-			if (window.addSystemMsg) {
+			if (reportFailure && window.addSystemMsg) {
 				const label = fileName || fileTransfer.fileName || fileId;
 				window.addSystemMsg(`${t('system.file_send_failed', 'Failed to send files:')} ${label}`);
 			}
@@ -880,6 +906,19 @@ export function updateFileProgress(fileId) {
 
 	if (element) {
 		element.setAttribute('data-status', transfer.status);
+		if (transfer.retry && !element.querySelector('.file-retry')) {
+			const button = document.createElement('button');
+			button.type = 'button';
+			button.className = 'file-retry';
+			button.textContent = getCurrentLanguage() === 'zh' ? '重新发送' : 'Retry send';
+			button.onclick = () => {
+				if (transfer.retry?.()) {
+					transfer.retry = null;
+					button.remove();
+				}
+			};
+			element.append(button);
+		}
 	}
 
 	// Determine if sender (sender has no receivedVolumes/volumeData)
@@ -897,7 +936,7 @@ export function updateFileProgress(fileId) {
 		}
 		if (statusText) {
 			statusText.classList.remove(...terminalStatusClasses);
-			statusText.textContent = `${t('file.sending', 'Sending')} ${transfer.sentVolumes}/${transfer.totalVolumes}`;
+			statusText.textContent = `${t('file.sending', 'Sending')} ${Math.floor(progress)}% · ${transfer.sentVolumes}/${transfer.totalVolumes}`;
 		}
 		if (downloadBtn) {
 			downloadBtn.classList.remove('show', 'animate-in');
@@ -916,7 +955,7 @@ export function updateFileProgress(fileId) {
 		}
 		if (statusText) {
 			statusText.classList.remove(...terminalStatusClasses);
-			statusText.textContent = `${t('file.receiving', 'Receiving')} ${receivedCount}/${transfer.totalVolumes}`;
+			statusText.textContent = `${t('file.receiving', 'Receiving')} ${Math.floor(progress)}% · ${receivedCount}/${transfer.totalVolumes}`;
 		}
 		if (downloadBtn) {
 			downloadBtn.classList.remove('show', 'animate-in');

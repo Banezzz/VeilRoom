@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-VeilRoom (`v2.1.0`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
+VeilRoom (`v3.0.0`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
 
 ## Project identity and compatibility
 
@@ -68,7 +68,7 @@ SERVER (two deployment options)
   └── server/server.js  # Node.js 22 ESM WebSocket server (ws@^8, imports ../shared/relay-crypto-core.js)
 ```
 
-### Security Model (Full-Stack Post-Quantum v2.1.0)
+### Security Model (Full-Stack Post-Quantum v3.0.0)
 
 VeilRoom strictly separates peer-to-peer content encryption from relay signaling, using audited `@noble/*` pure-JS cryptography on both layers:
 
@@ -181,12 +181,20 @@ For full real-browser verification procedures and user-POV journeys (including `
 | Ten-person encrypted audio-only meeting | `npm run verify:e2e -- --voice` |
 | Automated PR / `main` verification pipeline (contract gates, lint, unit tests, Vite build, standalone server syntax check) | `.github/workflows/ci.yml` and `.github/workflows/main.yml` |
 
+## Interface invariants
+
+- The lobby in `entry.js` is immediately interactive. Keep the two entry paths separate. Generating missing credentials only applies to creation. Resolve same-origin invitation fragments locally, confirm redemption explicitly and never auto-start devices. Keep room policy in the form WeakMap until the relay accepts the host settings.
+- Scope notes and reactions to authenticated peers and original private recipients. Quotes reference retained local messages by ID. Clear quotes, pins, search results, retry state and file references on expiry. Require original recipients for retry. Do not persist communication content.
+- Bind safety number checks to the live authenticated peer and room in memory. Keep QR generation on device and report GitHub build status separately. Permission inspection must not start capture.
+- Share receipts travel through peer envelopes, scoped to the current share revision. A frame callback or detached media source is only a client observation. Do not publish window titles. Keep hidden views, speaker subscriptions, presenter grants, document priority and the eco encoder profile distinct.
+- The hosted operator route is protected by a separate path-scoped Cloudflare Access app. Keep same-origin credentials on both operator API calls, block redirects and continue to validate the independent operator secret. Access is deployment infrastructure and must not become a prerequisite for local or standalone chat.
+
 ## Development Notes
 
 - Client is vanilla ES6+ JavaScript (no framework)
 - Both peer-to-peer E2EE (`client/js/crypto.pq.js`) and relay signaling (`shared/relay-crypto.js`) use audited `@noble/*` pure-JS packages (`@noble/post-quantum`, `@noble/curves`, `@noble/ciphers`, `@noble/hashes`); `elliptic`, `js-chacha20`, `aes-js`, and `js-sha256` are banned
 - HTML sanitization via DOMPurify
-- User-facing terminology is unified on **"Room / 房间"** (`Enter a Room` / `进入新的房间`, `Room Name` / `房间名称`, `Room Password` / `房间密码`, `Generate Random Room` / `随机生成安全房间`, generated prefix `room-xxxxxx`), while the brand name `VeilRoom` and existing i18n keys (`ui.enter_node`, `ui.node_name`, etc.) remain stable for compatibility
+- User-facing terminology is unified on **"Room / 房间"** (`Enter a Room` / `进入新的房间`, `Room Name` / `房间名称`, `Room Password` / `房间密码`, `Generate` / `随机生成`, generated prefix `room-xxxxxx`), while the brand name `VeilRoom` and existing i18n keys (`ui.enter_node`, `ui.node_name`, etc.) remain stable for compatibility
 - Login and join-room password visibility buttons must follow `<label class="floating-label">` to preserve `input + .floating-label`. `#randomNodeBtn` reveals generated passwords. Keep legacy locked fields masked with the toggle hidden. New invitations use a separate redemption dialog. Never log, persist or screenshot real invitation fragments or QR codes.
 - `server/server.js` uses ESM (`"type": "module"`), `ws@^8`, and `../shared/relay-crypto-core.js` (resolving `@noble/*` directly from `server/node_modules`), emitting `clientId` on `server-hello` and `s: member` on member lists (`a: 'l'`) for full PQ v3 / v2 parity with `worker/index.js`
 - Global config available at `window.config = { wsAddress, debug }`

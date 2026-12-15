@@ -3,7 +3,6 @@
 /* 极客风格设计系统 - 橙色 + 黑白灰主题 */
 /* Privacy-focused | Minimalist | Professional */
 
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap');
 
 :root {
 	/* === Base Color Palette / 基础色板 === */
@@ -26,8 +25,8 @@
 	--accent-200: #fed7aa;
 	--accent-300: #fdba74;
 	--accent-400: #fb923c;
-	--accent-500: #f97316;  /* Primary accent / 主点缀色 */
-	--accent-600: #ea580c;
+	--accent-500: #ff6b35;  /* Primary accent / 主点缀色 */
+	--accent-600: #da460e;
 	--accent-700: #c2410c;
 	--accent-800: #9a3412;
 	--accent-900: #7c2d12;
@@ -140,7 +139,7 @@
 
 	/* Typography / 字体 */
 	--font-mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', 'Consolas', monospace;
-	--font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
+	--font-sans: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
 }
 
 /* === Dark Mode / 暗色模式 === */

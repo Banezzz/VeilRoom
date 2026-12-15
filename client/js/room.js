@@ -1,3 +1,4 @@
+import { receiveReaction, storedNote, changeScope, trackUnread } from './chat-actions.js';
 import {
 	trackMessage,
 	rememberExpiry,
@@ -153,6 +154,7 @@ function trimMessages(messages) {
 export function pushMessage(rd, msg, sentAt) {
 	if (!rd || !rd.messages || !trackMessage(rd, msg, sentAt)) return;
 	rd.messages.push(msg);
+	trackUnread(rd,msg);
 	trimMessages(rd.messages);
 	return msg;
 }
@@ -182,7 +184,10 @@ export function getNewRoomData() {
 // 切换到指定索引的房间
 export function switchRoom(index) {
 	if (index < 0 || index >= roomsData.length) return;
-	if (activeRoomIndex !== index) roomsData[activeRoomIndex]?.call?.leave();
+	if (activeRoomIndex !== index) {
+		changeScope();
+		roomsData[activeRoomIndex]?.call?.leave();
+	}
 	activeRoomIndex = index;
 	renderCall();
 	const rd = roomsData[index];
@@ -220,6 +225,15 @@ export function renderRooms(activeId = 0) {
 			class: 'room' + (i === activeId ? ' active' : ''),
 			onclick: () => switchRoom(i)
 		});
+		div.setAttribute('role', 'button');
+		div.tabIndex = 0;
+		div.setAttribute('aria-current',String(i===activeId));
+		div.onkeydown = (event) => {
+			if (event.key === 'Enter' || event.key === ' ') {
+				event.preventDefault();
+				div.click();
+			}
+		};
 		const safeRoomName = escapeHTML(rd.roomName);
 		let unreadHtml = '';
 		if (rd.unreadCount && i !== activeId) {
@@ -307,6 +321,7 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 		onClientList: (list, selfId) => handleClientList(getRoomIndex(), list, selfId),
 		onClientLeft: (clientId) => handleClientLeft(getRoomIndex(), clientId),
 		onClientMessage: (msg) => handleClientMessage(getRoomIndex(), msg),
+		onReaction: (id, data) => receiveReaction(newRd, id, data),
 		onCallSignal: (id, signal) => newRd.call.receive(id, signal),
 		onMeeting: (message) => {
 			rememberExpiry(newRd, message.state?.policy);
@@ -424,6 +439,7 @@ export function handleClientLeft(idx, clientId) {
 	if (!rd) return;
 	rd.call?.drop(clientId);
 	if (rd.privateChatTargetId === clientId) {
+		if (idx === activeRoomIndex) changeScope();
 		rd.privateChatTargetId = null;
 		rd.privateChatTargetName = null;
 		if (activeRoomIndex === idx) {
@@ -471,14 +487,14 @@ export function handleClientMessage(idx, msg) {
 			if (!fileId || window.fileTransfers?.has(fileId)) return;
 			const user = newRd.userMap?.[msg.clientId];
 			const realUserName = msg.userName || msg.username || msg.data.userName || user?.username || user?.userName || user?.name;
-			record = pushMessage(newRd, {
+			record = pushMessage(newRd, storedNote(newRd, {
 				type: 'other',
 				text: msg.data,
 				userName: realUserName,
 				avatar: realUserName,
 				msgType: isPrivate ? 'file_private' : 'file',
 				timestamp: Date.now()
-			}, msg.sentAt);
+			}, msg.note, msg.clientId, realUserName), msg.sentAt);
 			if (!record) return;
 			if (msg.data.fileName) {
 				window.notifyMessage?.(newRd.roomName, isPrivate ? 'private file' : 'file', msg.data.fileName, realUserName);
@@ -510,20 +526,20 @@ export function handleClientMessage(idx, msg) {
 			msgType = 'image';
 		}
 	}
-	let realUserName = msg.userName;
+	let realUserName = msg.username || msg.userName;
 	if (!realUserName && msg.clientId && newRd.userMap[msg.clientId]) {
 		realUserName = newRd.userMap[msg.clientId].userName || newRd.userMap[msg.clientId].username || newRd.userMap[msg.clientId].name;
 	}
 
 	// Add message to messages array for chat history
-	const record = pushMessage(newRd, {
+	const record = pushMessage(newRd, storedNote(newRd, {
 		type: 'other',
 		text: msg.data,
 		userName: realUserName,
 		avatar: realUserName,
 		msgType: msgType,
 		timestamp: Date.now()
-	}, msg.sentAt);
+	}, msg.note, msg.clientId, realUserName), msg.sentAt);
 	if (!record) return;
 
 	// Only add message to chat display if it's for the active room
@@ -547,6 +563,7 @@ export function handleClientMessage(idx, msg) {
 export function togglePrivateChat(targetId, targetName) {
 	const rd = roomsData[activeRoomIndex];
 	if (!rd) return;
+	changeScope();
 	if (rd.privateChatTargetId === targetId) {
 		rd.privateChatTargetId = null;
 		rd.privateChatTargetName = null
@@ -564,6 +581,7 @@ export function togglePrivateChat(targetId, targetName) {
 export function exitRoom(discardAll = false) {
 	if (activeRoomIndex >= 0 && roomsData[activeRoomIndex]) {
 		const rd = roomsData[activeRoomIndex];
+		changeScope();
 		rd.call?.depart();
 
 		// 1. Disconnect chat instance

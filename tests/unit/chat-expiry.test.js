@@ -229,3 +229,36 @@ describe('ephemeral room payloads', () => {
 		expect(document.querySelector('#password')).toBeNull();
 	});
 });
+
+describe('encrypted chat references and local search', () => {
+	it('removes local pins, replies, reactions and search previews with their source', async () => {
+		const room = createRoom('sent300');
+		const { receiveReaction } = await import('../../client/js/chat-actions.js');
+		const { updateChatInputStyle } = await import('../../client/js/chat.js');
+		room.chat.isPeerSecured = () => true;
+		document.body.insertAdjacentHTML('beforeend', '<div class="chat-input-area"></div>');
+		updateChatInputStyle();
+		const id = crypto.randomUUID();
+		const receiveNote = (clientId, text, note, sentAt = Date.now()) =>
+			handleClientMessage(activeRoomIndex, { clientId, username: clientId, type: 'text_private', data: text, note, sentAt });
+		receiveNote('Bob', 'remove-me', { id }, Date.now() - 298000);
+		const key = 'Bob:' + id;
+		receiveNote('Carol', 'foreign reference', { id: crypto.randomUUID(), reply: key });
+		expect(document.querySelector('.note-quote')).toBeNull();
+		receiveReaction(room, 'Carol', { key, value: '👍' });
+		expect(document.querySelector('.note-votes button')).toBeNull();
+		receiveReaction(room, 'Bob', { key, value: '👍' });
+		expect(document.querySelector('.note-votes button')?.textContent).toContain('👍');
+		receiveNote('Bob', 'retained reply', { id: crypto.randomUUID(), reply: key });
+		expect(document.querySelector('.note-quote')?.textContent).toContain('remove-me');
+		document.querySelector('.note-more').click();
+		document.querySelector('.note-pin').click();
+		expect(document.querySelector('.note-context')?.textContent).toContain('remove-me');
+		document.querySelector('.note-search').click();
+		expect(document.querySelector('.note-list')?.textContent).toContain('remove-me');
+		vi.advanceTimersByTime(2500);
+		expect(document.body.textContent).not.toContain('remove-me');
+		expect(document.body.textContent).toContain('retained reply');
+		expect(document.querySelector('.note-quote, .note-votes button, .note-context, .chat-sheet')).toBeNull();
+	});
+});

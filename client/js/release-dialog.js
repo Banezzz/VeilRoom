@@ -3,6 +3,15 @@ import { knownBuild, verifyRelease } from './release-proof.js';
 import '../css/private-dialog.css';
 import '../css/release.css';
 
+let lastVerification = null;
+export function buildStatus() {
+	return lastVerification;
+}
+function publishStatus(state, latest) {
+	lastVerification = { state, latest, time: Date.now() };
+	window.dispatchEvent(new Event('veilroom:build-check'));
+}
+
 const build = typeof __VEILROOM_BUILD__ === 'undefined' ? null : __VEILROOM_BUILD__;
 const t = (zh, en) => (getCurrentLanguage() === 'zh' ? zh : en);
 const label = () => t('核验版本', 'Verify build');
@@ -51,7 +60,7 @@ function openVerification() {
 		status = find('.build-result'),
 		links = find('.build-links');
 	const valid = knownBuild(build);
-	find('strong').textContent = valid ? build.repository : t('来源未知', 'Unknown source');
+	find('strong').textContent = valid ? build.repository + ' · v' + build.version : t('来源未知', 'Unknown source');
 	find('code').textContent = valid
 		? build.commit
 		: t('构建未提供可核验的提交。', 'No verifiable commit was provided.');
@@ -84,6 +93,7 @@ function openVerification() {
 	}
 	let controller;
 	function showResult(result) {
+		publishStatus(result.state, result.latest);
 		status.replaceChildren();
 		const messages = {
 			unknown: t('来源未知，无法核验。', 'Unknown build.'),
@@ -137,6 +147,7 @@ function openVerification() {
 	action.onclick = async () => {
 		if (action.disabled) return;
 		controller = new AbortController();
+		publishStatus('checking');
 		const timer = setTimeout(() => controller.abort(), 90000);
 		action.disabled = true;
 		links.querySelector('.build-run')?.remove();
@@ -164,6 +175,7 @@ function openVerification() {
 	find('.dismiss').onclick = () => view.close();
 	view.onclose = () => {
 		controller?.abort();
+		if (lastVerification?.state === 'checking') publishStatus('interrupted');
 		view.remove();
 	};
 	document.body.append(view);

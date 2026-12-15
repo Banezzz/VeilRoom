@@ -1,4 +1,4 @@
-# VeilRoom
+# VeilRoom 3.0.0
 
 [简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author Banezzz](https://github.com/Banezzz)
 
@@ -8,24 +8,28 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 
 ## First room
 
-1. Open the [hosted instance](https://privacy.curvlabs.xyz/), enter a nickname and click **Generate Random Room**. Hide the generated password before sharing your screen.
-2. Open **New room settings** and choose chat, voice or video. Select **Chat and video calls** for screen sharing. Each room has one meeting at a time. The host sets the connection and admission policy for everyone.
-3. In the room menu, create a timed invitation. Send the link or QR code through a trusted channel. Share the room password separately if the invitation omits it.
-4. When someone joins, click their shield and compare all eight groups of the Safety Number over an independent channel. The host and admitted members can start a meeting. Entering chat alone does not activate the camera or microphone.
+1. Open the [hosted instance](https://privacy.curvlabs.xyz/). Choose Chinese or English and switch the theme in the header. Shift-click the theme button to follow the system.
+2. Select **Create room** and choose Chat, Call, Meeting or Voice. Chat has no calls. Voice excludes video and presentation. Meeting starts muted. Both Call and Meeting support video and automatic routing. Open **Room settings** for a specific transport, admission rules or message lifetime. The host can change policy while idle.
+3. Blank creation fields generate a nickname, room name and strong password. **Generate** reveals random room credentials. Hide the password before sharing. Matching names and passwords are necessary to decrypt messages. Entering an existing name does not reserve it.
+4. Share a timed invitation from the room menu through a trusted channel. Guests can open the link, paste a same-site invitation under **Join room**, or enter room details manually. The user confirms redemption. Ask for the password separately when omitted. Entry alone does not start media capture.
+5. Click a peer’s shield and compare all eight groups of the safety number independently. Expand **QR and identity check** to show the QR or enter the code provided by the peer. A match applies to this connection only. Recheck after reconnecting. Pasting your own code back cannot establish who is at the other end.
 
 **Self-hosting** includes encrypted chat and direct P2P calls by default. To hide IP addresses from other callers or host video meetings for 5–16 people, review the [connection options](#room-calls) and [managed setup](#optional-cloudflare-realtime-setup). The hosted instance and your deployment manage rooms and quotas separately.
 
 ## Chat features
 
+- **Replies and reactions.** Use the message menu to reply, react or pin on this device. Replies reference an ID. A recipient without the original cannot reconstruct the quote. Private interactions stay between the original peers.
+- **Search & media.** Search retained messages locally, filter files, photos and links, or jump to unread content. Switching rooms or private recipients discards unsent drafts.
+- **Retry.** Senders can retry failed transfers while the original recipients remain online. Reselect the file if group membership changes. Expiry or cleanup removes associated previews, pins and retry controls.
 - **Multi-Room & 1-to-1 Private Chat**: Join multiple encrypted rooms simultaneously with unread badges; click a peer in `#member-list` to toggle encrypted 1-to-1 private messaging, or click the shield icon to verify their Safety Number without activating private mode.
 - **Encrypted File Transfers**: Single-file and multi-file archive uploads compressed asynchronously with `fflate` Web Workers, split into **96 KB chunks** (`DEFAULT_VOLUME_SIZE`) to stay within the **512 KB WebSocket frame cap**, verified with **SHA-256** on download, and protected by a **50 MB per-transfer size guard** and WebSocket backpressure throttling.
 - **Adaptive Image Paste**: Paste images directly into the composer (8 MB input limit), adaptively resized and encoded (WebP / JPEG) to fit within the `180 KB` data URL relay budget, encrypted end-to-end with lightbox preview.
 - **[Invitations and message lifetime](#invitations-and-message-lifetime)** Generate QR codes locally, limit redemption, revoke invitations, expire messages and exit all rooms quickly.
-- **One-Click Random Secure Room & Password Toggle**: Password visibility toggles on both the login card and join-room modal; clicking `Generate Random Room` fills a random `room-xxxxxx` name and 16-character strong password and automatically reveals the password input for immediate copying.
+- **One-Click Random Secure Room & Password Toggle**: Password visibility toggles on both the login card and join-room modal; clicking `Generate` fills a random `room-xxxxxx` name and 16-character strong password and automatically reveals the password input for immediate copying.
 - **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
 - **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` supports `fflate` workers and same-origin media encryption workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
-## Security Architecture (v2.1.0)
+## Security Architecture (v3.0.0)
 
 VeilRoom separates end-to-end content protection from the encrypted client-to-relay channel. Both use `@noble/*` for hybrid key agreement.
 
@@ -123,6 +127,9 @@ Limits include the initiator and apply to the call only. In a ten-person call ea
 
 ### During a meeting
 
+- **Preflight and layout.** Preview your video, test microphones, play a speaker tone and check latency. Two-person video highlights the other participant. Drag the self-view or use the arrow keys on its handle. Switch to grid, speaker, presentation or distraction-free view. Collapse the stage for chat. Resize desktop chat by dragging its divider or using arrow keys. On touch screens swipe between participants, double-tap to adjust the video or switch cameras where available.
+- **Network and presentation receipts.** Tiles distinguish camera off, starting, waiting for frames, stalled decoding and reconnection. The share bar reports the surface type and available outgoing dimensions and FPS. Prioritize text to reserve bandwidth. A frame confirmation reports browser presentation of a frame. A pause confirmation reports player source detachment. Neither proves human attention or absence of recording. Older clients, background tabs, unselected presentations and browsers without frame callbacks may not acknowledge. No window title is sent as feedback.
+- **Quick tools.** More tools includes the board, captions and lower data usage. Data saver in device settings caps outgoing video at 5 fps. Privacy shows handshake, safety numbers, build status, capture and device permissions without activating devices.
 - **Layouts and chat.** Switch between gallery, speaker and presentation layouts, pin, zoom or go full screen. Use the chat sidebar for messages, images, files and private chats. Open system picture-in-picture from the meeting tools when supported, or minimize the meeting. Adjust each participant's local playback volume independently.
 - **Screen sharing.** One person presents by default. The host may allow two simultaneous presenters. Switch between them, keep the camera on independently and choose a document, slides or motion preset. Confirm each new or replacement source. Include audio only when explicitly enabled and supported. Local redaction masks hide selected regions before sending. If masking fails, the protected source stops. Masks stay fixed on the frame. Recheck them after scrolling or moving a window. Annotations and the laser pointer do not redact content. VeilRoom suppresses its own chat notifications during sharing. Check other applications separately.
 - **Collaboration.** Raise a hand, react, draw on the board, or use the laser pointer, pen, arrows and ellipses on a presentation. Board history is not replayed. With 3–16 participants including the host, the host can open an anonymous poll with 2–6 options. Everyone must vote or abstain to reveal totals. A roster or host change or a three-minute timeout cancels the round. Pairwise masks protect individual choices, but collusion or unanimous results can reveal them.
@@ -156,6 +163,10 @@ Direct calls work on Workers, Docker and standalone Node.js without managed cred
 ### Cost and usage
 
 Direct P2P uses no Realtime media egress. [Cloudflare Realtime pricing](https://developers.cloudflare.com/realtime/sfu/platform/pricing/) includes 1,000 GB per account per month shared by TURN and SFU, then $0.05/GB. Workers and Durable Objects have separate quotas.
+
+**Operator access.** The hosted instance protects `/stats` and all descendants with a single Cloudflare Access application. Use an approved GitHub account or an allowlisted email with a one-time PIN and then enter the independent operator password. Signing out of the panel clears local credentials. Access sessions expire separately. Reload if Access expires. Chat requires no Access sign-in.
+
+For self-hosting, configure Access separately from the repository. Create a [self-hosted application](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/app-paths/) for just your hostname and `/stats`. Use separate Allow policies for GitHub organization members and approved email addresses, each requiring its intended login method. Scope the HttpOnly cookie to this path. Check that the page, both management APIs and their assets are protected, while the root page and calling endpoints remain public. Cover any alternate hostnames. Without Access, the operator password is still required.
 
 **Operator dashboard.** Open `/stats` on your own deployment. Verify the domain before entering the separate operator password for that deployment. The chat and call UI have no dashboard link. Check current usage, daily trends, projected charges and estimated meeting time. Duration estimates depend on the number of participants, bitrate and subscribed videos. Refresh manually or every 60 seconds. Browser alerts require permission and an open panel. Signing out clears the in-memory password.
 
@@ -316,7 +327,7 @@ For optional local media checks after building, run `node tests/unit/local-effec
 
 ## Security Recommendations
 
-- **Use strong room passwords**: Use `Generate Random Room` or a high-entropy room password and share it through a trusted channel.
+- **Use strong room passwords**: Use `Generate` or a high-entropy room password and share it through a trusted channel.
 - **Verify 128-bit Safety Numbers**: For sensitive conversations, click a peer's shield icon and compare the 8-group Safety Number out-of-band to detect active MITM attacks.
 - **Use modern browsers over HTTPS**: Keep browsers up to date and serve production deployments strictly over HTTPS / WSS.
 

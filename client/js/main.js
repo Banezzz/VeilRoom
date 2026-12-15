@@ -1,3 +1,4 @@
+import { nextNote, storedNote } from './chat-actions.js';
 // 导入 NodeCrypt 模块（加密功能模块）
 // Import the NodeCrypt module (used for encryption)
 import './NodeCrypt.js';
@@ -61,12 +62,8 @@ import {
 	initScreenshotProtection  // 初始化截图保护 / Initialize screenshot protection
 } from './util.security.js';
 
-// 从 util.welcome.js 中导入欢迎向导功能函数
-// Import welcome wizard functions from util.welcome.js
-import {
-	initWelcome,              // 初始化欢迎向导 / Initialize welcome wizard
-	setupPreferencesButton    // 设置偏好设置按钮 / Setup preferences button
-} from './util.welcome.js';
+import { setupEntry } from './entry.js';
+
 
 // 从 util.dom.js 中导入常用 DOM 操作函数
 // Import common DOM manipulation functions from util.dom.js
@@ -155,9 +152,7 @@ window.downloadFile = downloadFile;
 // 当 DOM 内容加载完成后执行初始化逻辑
 // Run initialization logic when the DOM content is fully loaded
 window.addEventListener('DOMContentLoaded', () => {
-	// 初始化欢迎向导（首次访问时显示）
-	// Initialize welcome wizard (shown on first visit)
-	initWelcome();
+	setupEntry();
 	bindVerification(document.getElementById('verify-build'));
 
 	// 移除预加载样式类，允许过渡效果
@@ -177,6 +172,13 @@ window.addEventListener('DOMContentLoaded', () => {
 		loginForm.addEventListener('submit', loginFormHandler(null))
 	}
 
+	for (const node of document.querySelectorAll('.join-room,#sidebar-security-btn')) {
+		node.setAttribute('role','button');
+		node.tabIndex = 0;
+		node.onkeydown = e => {
+			if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); node.click(); }
+		};
+	}
 	const joinBtn = $('.join-room'); // 加入房间按钮 / Join room button
 	if (joinBtn) {
 		joinBtn.onclick = openLoginModal; // 点击打开登录窗口 / Click to open login modal
@@ -196,7 +198,7 @@ window.addEventListener('DOMContentLoaded', () => {
 	autofillRoomPwd();	setupInputPlaceholder();
 	setupMoreBtnMenu();
 	setupSecurityInfoButton(); // 设置安全信息按钮 / Setup security info button
-	setupPreferencesButton();  // 设置偏好设置按钮 / Setup preferences button
+
 	setupImagePreview();
 	setupMessageCopy();
 	setupEmojiPicker();
@@ -239,7 +241,7 @@ window.addEventListener('DOMContentLoaded', () => {
 		input.addEventListener('keydown', (e) => {
 			// 按下 Enter 键并且不按 Shift，表示发送消息
 			// Pressing Enter (without Shift) sends the message
-			if (e.key === 'Enter' && !e.shiftKey) {
+			if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
 				e.preventDefault();
 				sendMessage();
 			}
@@ -267,7 +269,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
 	// Encrypt and send a private message/file payload to a target peer (locked snapshot when provided)
 	// 加密并发送私聊消息或文件载荷，返回布尔发送结果
-	function sendPrivatePayload(rd, msgType, data, isFile = false, targetOverride = null) {
+	function sendPrivatePayload(rd, msgType, data, isFile = false, targetOverride = null, note = null) {
 		const targetId = targetOverride ? targetOverride.targetId : rd.privateChatTargetId;
 		const targetName = targetOverride ? targetOverride.targetName : rd.privateChatTargetName;
 		if (!targetId || typeof rd.chat.isPeerSecured !== 'function' || !rd.chat.isPeerSecured(targetId)) {
@@ -278,7 +280,7 @@ window.addEventListener('DOMContentLoaded', () => {
 			return false;
 		}
 
-		const sent = Boolean(rd.chat.sendPrivateMessage(targetId, msgType, data));
+		const sent = Boolean(rd.chat.sendPrivateMessage(targetId, msgType, data, note));
 		if (!sent && !isFile) {
 			addSystemMsg(t('system.send_failed', 'Message failed to send. It may be too large or the connection was lost.'));
 		}
@@ -322,22 +324,23 @@ window.addEventListener('DOMContentLoaded', () => {
 				}];
 
 			for (const messageContent of payloads) {
+				const note = nextNote(rd);
 				if (rd.privateChatTargetId) {
-					const sent = sendPrivatePayload(rd, 'image_private', messageContent, false);
+					const sent = sendPrivatePayload(rd, 'image_private', messageContent, false, null, note);
 					if (!sent) {
 						allSent = false;
 						break;
 					}
-					addMsg(messageContent, false, 'image_private');
+					addMsg(messageContent, false, 'image_private', null, null, note);
 					anySent = true;
 				} else {
-					const sent = Boolean(rd.chat.sendChannelMessage('image', messageContent));
+					const sent = Boolean(rd.chat.sendChannelMessage('image', messageContent, note));
 					if (!sent) {
 						addSystemMsg(t('system.send_failed', 'Message failed to send. It may be too large or the connection was lost.'));
 						allSent = false;
 						break;
 					}
-					addMsg(messageContent, false, 'image');
+					addMsg(messageContent, false, 'image', null, null, note);
 					maybeNotifyEmptyRoom(rd);
 					anySent = true;
 				}
@@ -347,20 +350,21 @@ window.addEventListener('DOMContentLoaded', () => {
 				imagePasteHandler.clearImages();
 			}
 		} else if (text) {
+			const note = nextNote(rd);
 			if (rd.privateChatTargetId) {
-				const sent = sendPrivatePayload(rd, 'text_private', text, false);
+				const sent = sendPrivatePayload(rd, 'text_private', text, false, null, note);
 				if (!sent) {
 					return false;
 				}
-				addMsg(text, false, 'text_private');
+				addMsg(text, false, 'text_private', null, null, note);
 				anySent = true;
 			} else {
-				const sent = Boolean(rd.chat.sendChannelMessage('text', text));
+				const sent = Boolean(rd.chat.sendChannelMessage('text', text, note));
 				if (!sent) {
 					addSystemMsg(t('system.send_failed', 'Message failed to send. It may be too large or the connection was lost.'));
 					return false;
 				}
-				addMsg(text);
+				addMsg(text, false, 'text', null, null, note);
 				maybeNotifyEmptyRoom(rd);
 				anySent = true;
 			}
@@ -383,6 +387,16 @@ window.addEventListener('DOMContentLoaded', () => {
 	const sendButton = document.querySelector('.send-message-btn');
 	if (sendButton) {
 		sendButton.addEventListener('click', sendMessage);
+		if (sendButton.tagName !== 'BUTTON') {
+			sendButton.setAttribute('role','button');
+			sendButton.tabIndex = 0;
+			sendButton.addEventListener('keydown', e => {
+				if (e.key === 'Enter' || e.key === ' ') {
+					e.preventDefault();
+					sendMessage();
+				}
+			});
+		}
 	}
 	
 	// 设置发送文件功能
@@ -404,7 +418,7 @@ window.addEventListener('DOMContentLoaded', () => {
 				}
 				return false;
 			}
-			if (typeof rd.chat.isOpen === 'function' && !rd.chat.isOpen()) {
+			if (message.type !== 'file_start' && typeof rd.chat.isOpen === 'function' && !rd.chat.isOpen()) {
 				addSystemMsg(t('system.not_connected', 'Not connected to room. Waiting to reconnect...'));
 				return false;
 			}
@@ -415,16 +429,17 @@ window.addEventListener('DOMContentLoaded', () => {
 			const lockedPrivateName = uploadContext ? uploadContext.privateChatTargetName : rd.privateChatTargetName;
 			const isActiveTargetRoom = roomsData[activeRoomIndex] === rd;
 
+			const note = message.type === 'file_start' ? { id: crypto.randomUUID() } : null;
 			const recordSentFileBubble = (bubbleType) => {
 				if (isActiveTargetRoom) {
-					addMsg(msgWithUser, false, bubbleType);
+					addMsg(msgWithUser, false, bubbleType, null, null, note, lockedPrivateId, lockedPrivateName);
 				} else {
-					pushMessage(rd, {
+					pushMessage(rd, storedNote(rd, {
 						type: 'me',
 						text: msgWithUser,
 						msgType: bubbleType,
 						timestamp: Date.now()
-					});
+					}, note, lockedPrivateId, lockedPrivateName));
 				}
 			};
 
@@ -434,17 +449,17 @@ window.addEventListener('DOMContentLoaded', () => {
 					msgWithUser.type + '_private',
 					msgWithUser,
 					true,
-					{ targetId: lockedPrivateId, targetName: lockedPrivateName }
+					{ targetId: lockedPrivateId, targetName: lockedPrivateName }, note
 				);
-				if (sent && msgWithUser.type === 'file_start') {
+				if (msgWithUser.type === 'file_start') {
 					recordSentFileBubble('file_private');
 				}
 				return sent;
 			} else {
-				const sent = Boolean(rd.chat.sendChannelMessage(msgWithUser.type, msgWithUser));
-				if (sent && msgWithUser.type === 'file_start') {
+				const sent = Boolean(rd.chat.sendChannelMessage(msgWithUser.type, msgWithUser, note));
+				if (msgWithUser.type === 'file_start') {
 					recordSentFileBubble('file');
-					if (isActiveTargetRoom) {
+					if (sent && isActiveTargetRoom) {
 						maybeNotifyEmptyRoom(rd);
 					}
 				}

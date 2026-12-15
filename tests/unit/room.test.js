@@ -801,7 +801,7 @@ describe('private chat apostrophe escaping and XSS safety', () => {
 	});
 });
 
-describe('v2.1.0 footer, keywords, and full-stack PQ security copy', () => {
+describe('Release footer, keywords, and full-stack PQ security copy', () => {
 	const STALE_CRYPTO_PATTERN = /RSA-2048|ECDH[\s-]*P-?384|AES-256-CBC|\bRSA\b|\bECDH\b/i;
 
 	afterEach(() => {
@@ -814,12 +814,16 @@ describe('v2.1.0 footer, keywords, and full-stack PQ security copy', () => {
 		document.body.innerHTML = '';
 	});
 
-	it('updates index.html footer to v2.1.0, keywords with ML-DSA-65, and removes stale relay crypto copy', async () => {
+	it('matches the client and standalone package versions and shows current PQ metadata', async () => {
 		const fs = await import('node:fs');
 		const path = await import('node:path');
 		const html = fs.readFileSync(path.resolve('client/index.html'), 'utf8');
 
-		expect(html).toContain('v2.1.0');
+		const { version } = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8'));
+		const server = JSON.parse(fs.readFileSync(path.resolve('server/package.json'), 'utf8'));
+		expect(server.version).toBe(version);
+		expect(html).toContain('v' + version + ' by');
+		expect(fs.readFileSync(path.resolve('client/usage/index.html'), 'utf8')).toContain('v' + version);
 		expect(html).not.toContain('v2.0.0');
 
 		const keywordsMatch = html.match(/<meta\s+name="keywords"\s+content="([^"]+)"/i);

@@ -75,7 +75,8 @@ function addIntegrity(dir) {
 }
 
 export function buildProof(mode) {
-	const identity = buildIdentity(mode);
+	const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+	const identity = { ...buildIdentity(mode), version };
 	return {
 		name: 'veilroom-build-proof',
 		apply: 'build',

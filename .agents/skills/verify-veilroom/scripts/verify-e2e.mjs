@@ -784,18 +784,19 @@ async function createTab(cdp, name, downloadDir = null) {
 	return page;
 }
 
-async function dismissWelcomeAndJoin(page, { userName, roomName, password, timeoutMs }) {
-	// Wait briefly for welcome modal on first visit and dismiss via real button clicks
-	const hasWelcome = await page.eval(`Boolean(document.getElementById('welcome-modal'))`);
-	if (hasWelcome) {
-		await page.eval(`(() => {
-			const enBtn = document.querySelector('#welcome-modal [data-lang="en"]');
-			if (enBtn) enBtn.click();
-			const cont = document.getElementById('welcome-continue');
-			if (cont) cont.click();
-		})()`);
-		await page.waitFor(`!document.getElementById('welcome-modal')`, timeoutMs, 'welcome modal close');
-	}
+async function enterRoom(page, { userName, roomName, password, timeoutMs }) {
+	await page.waitFor(
+		`document.querySelectorAll('#login-form .scene').length === 4`,
+		timeoutMs,
+		'room presets ready'
+	);
+	await page.eval(`(() => {
+		if (document.documentElement.lang !== 'en') document.getElementById('door-lang').click();
+		const mode = ${JSON.stringify(userName === 'AliceE2E' ? 'create' : 'join')};
+		document.querySelector('[data-tab="' + mode + '"]').click();
+		if (document.getElementById('login-form').dataset.mode !== mode)
+			throw Error('Room entry tab mismatch');
+	})()`);
 
 	await page.waitFor(
 		`Boolean(document.getElementById('userName') && document.getElementById('roomName') && document.getElementById('password'))`,
@@ -1138,8 +1139,8 @@ async function main() {
 
 		console.log(`Joining room #${roomName} in Alice & Bob tabs...`);
 		await Promise.all([alice.navigate(report.targetUrl), bob.navigate(report.targetUrl)]);
-		await dismissWelcomeAndJoin(alice, { userName: aliceName, roomName, password, timeoutMs: opts.timeoutMs });
-		await dismissWelcomeAndJoin(bob, { userName: bobName, roomName, password, timeoutMs: opts.timeoutMs });
+		await enterRoom(alice, { userName: aliceName, roomName, password, timeoutMs: opts.timeoutMs });
+		await enterRoom(bob, { userName: bobName, roomName, password, timeoutMs: opts.timeoutMs });
 
 		await Promise.all([
 			waitForPeerJoined(alice, bobName, opts.timeoutMs),
@@ -1205,6 +1206,23 @@ async function main() {
 			);
 		}
 
+		await alice.eval(`document.querySelector('.peer-match summary').click()`);
+		await alice.waitFor(
+			`Boolean(document.querySelector('.peer-match canvas:not([hidden])'))`,
+			opts.timeoutMs,
+			'locally generated peer QR'
+		);
+		await alice.eval(`((code) => {
+			const form = document.querySelector('.peer-match form');
+			const input = form.querySelector('input');
+			input.value = 'incorrect';
+			form.requestSubmit();
+			if (!document.querySelector('.peer-match .warning') || document.querySelector('.peer-checked'))
+				throw Error('Wrong safety code was not rejected');
+			input.value = code;
+			form.requestSubmit();
+			if (!document.querySelector('.peer-checked')) throw Error('Peer match was not marked');
+		})(${JSON.stringify(bobSeesAlice)})`);
 		await alice.eval(`document.querySelector('.safety-number-modal .safety-number-close')?.click()`);
 		await alice.waitFor(
 			`!document.querySelector('.safety-number-modal')`,
@@ -1312,7 +1330,7 @@ async function main() {
 				const page = await createTab(cdp, userName);
 				pages.push(page);
 				await page.navigate(report.targetUrl);
-				await dismissWelcomeAndJoin(page, { userName, roomName, password, timeoutMs: opts.timeoutMs });
+				await enterRoom(page, { userName, roomName, password, timeoutMs: opts.timeoutMs });
 				await waitForPeerJoined(alice, userName, opts.timeoutMs);
 			}
 			report.checks.voice = await verifyVoice(
@@ -1332,7 +1350,7 @@ async function main() {
 			console.log('Checking three-way room calls with synthetic media sources...');
 			const carol = await createTab(cdp, 'carol');
 			await carol.navigate(report.targetUrl);
-			await dismissWelcomeAndJoin(carol, { userName: 'CarolE2E', roomName, password, timeoutMs: opts.timeoutMs });
+			await enterRoom(carol, { userName: 'CarolE2E', roomName, password, timeoutMs: opts.timeoutMs });
 			await Promise.all([alice, bob].map((page) => waitForPeerJoined(page, 'CarolE2E', opts.timeoutMs)));
 			report.checks.calls = await verifyCalls(
 				[alice, bob, carol], opts.timeoutMs, opts.evidenceDir && path.join(opts.evidenceDir, 'call.png')
