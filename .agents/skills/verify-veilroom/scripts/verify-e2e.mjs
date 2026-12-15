@@ -786,9 +786,9 @@ async function createTab(cdp, name, downloadDir = null) {
 
 async function enterRoom(page, { userName, roomName, password, timeoutMs }) {
 	await page.waitFor(
-		`document.querySelectorAll('#login-form .scene').length === 4`,
+		`document.querySelector('#login-form .door-invite') && !document.querySelector('#login-form .scene')`,
 		timeoutMs,
-		'room presets ready'
+		'unified room entry ready'
 	);
 	await page.eval(`(() => {
 		if (document.documentElement.lang !== 'en') document.getElementById('door-lang').click();

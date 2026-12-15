@@ -192,8 +192,8 @@ const labels = new Map(
 		network: ['测试到站点的延迟', 'Test site latency'],
 		networkError: ['无法连接站点', 'Cannot reach site'],
 		shortcut: ['快捷键', 'Shortcuts'],
-		voiceMeeting: ['纯语音会议', 'Audio-only meeting'],
-		videoMeeting: ['音视频会议', 'Video meeting'],
+		voiceMeeting: ['仅允许语音', 'Audio only'],
+		videoMeeting: ['允许语音和视频', 'Audio and video allowed'],
 		fullscreenMeeting: ['切换全屏', 'Toggle full screen'],
 		inMeeting: ['会议中', 'In meeting'],
 	})

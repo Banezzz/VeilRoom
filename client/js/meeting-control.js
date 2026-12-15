@@ -41,13 +41,13 @@ export function messageFor(code) {
 
 // The relay owns the meeting. Only a host without a live meeting resolves an
 // automatic preference. The resulting transport remains fixed until it ends.
-export function resolveProfile(state, services, count) {
+export function resolveProfile(state, services) {
 	if (!state) return null;
 	if (state.mode) return callProfile(state.mode);
 	const { connection, voiceOnly } = state.policy;
 	let mode = state.directOnly ? 'direct' : connection;
 	if (mode === 'auto') {
-		if (services.sfu && (!services.relay || count >= (voiceOnly ? 5 : 3))) mode = 'sfu';
+		if (services.sfu) mode = 'sfu';
 		else mode = services.relay ? 'relay' : 'direct';
 	}
 	return callProfile(voiceOnly ? 'voice-' + mode : mode);

@@ -1,7 +1,7 @@
 import { getCurrentLanguage, setLanguage } from './util.i18n.js';
 import { toggleColorMode, resetColorModeToSystem } from './util.colorMode.js';
 import { receiveInvitation } from './invitations.js';
-import { roomPolicy, selectScenario } from './meeting-policy.js';
+import { roomPolicy } from './meeting-policy.js';
 
 const t = (zh, en) => (getCurrentLanguage() === 'zh' ? zh : en);
 const paths = {
@@ -15,10 +15,6 @@ const paths = {
 	sun: 'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
 	plus: 'M5 12h14M12 5v14',
 	enter: 'M14 3h5a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-5M3 12h13m-5-5 5 5-5 5',
-	chat: 'M4 20V7q0-3 3-3h10q3 0 3 3v8q0 3-3 3H8Zm4-11h8m-8 4h5',
-	call: 'M5 5h9q2 0 2 2v10q0 2-2 2H5q-2 0-2-2V7q0-2 2-2Zm11 5 6-3v10l-6-3',
-	group: 'M15 21H3v-2a6 6 0 0 1 12 0ZM13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M17 4q6 3 0 6m1 4q4 1 4 6',
-	voice: 'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 10v2a7 7 0 0 0 14 0v-2M12 19v3',
 	dice: 'M6 3h12q3 0 3 3v12q0 3-3 3H6q-3 0-3-3V6q0-3 3-3ZM8 8h.2M16 8h.2M12 12h.2M8 16h.2M16 16h.2',
 	tune: 'M3 7h4m5 0h9m-18 10h10m5 0h3M12 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
 	arrow: 'M4 12h16m-6-6 6 6-6 6',
@@ -94,12 +90,6 @@ function drawVeil() {
 		lines.join('') +
 		'</g></svg>';
 }
-const choices = [
-	['chat', '文字聊天', 'Chat'],
-	['call', '私密通话', 'Call'],
-	['group', '多人会议', 'Meeting'],
-	['voice', '语音会议', 'Voice'],
-];
 function randomName() {
 	const n = crypto.getRandomValues(new Uint16Array(2));
 	return (
@@ -157,32 +147,9 @@ export function installEntryForm(form) {
 	random.title = t('随机生成房间名和密码', 'Generate room name and password');
 	random.prepend(icon('dice'));
 	room.parentElement.append(random);
-	const scenes = document.createElement('div');
-	scenes.className = 'door-scenes';
-	scenes.setAttribute('role', 'group');
-	scenes.setAttribute('aria-label', t('房间用途', 'Room type'));
-	for (const [key, zh, en] of choices) {
-		const b = btn(t(zh, en), key, () => {
-			selectScenario(form, key);
-			update();
-		});
-		b.className = 'scene';
-		b.append(t(zh, en));
-		b.dataset.scene = key;
-		scenes.append(b);
-	}
 	const policy = form.querySelector('.room-policy-open');
 	function update() {
 		const p = roomPolicy(form);
-		const scene = p?.chatOnly
-			? 'chat'
-			: p?.voiceOnly
-				? 'voice'
-				: form.dataset.scenario === 'group'
-					? 'group'
-					: 'call';
-		for (const b of scenes.children)
-			b.setAttribute('aria-pressed', String(b.dataset.scene === scene));
 		const label = t('高级设置', 'Room settings');
 		policy.replaceChildren(icon('tune'), label);
 		const mode = p?.chatOnly
@@ -195,10 +162,13 @@ export function installEntryForm(form) {
 				}[p?.connection || 'auto'];
 		const small = document.createElement('span');
 		small.textContent =
-			mode + (p?.muted && !p?.chatOnly ? t(' · 入会静音', ' · Start muted') : '') + '  ›';
+			(p?.voiceOnly ? t('仅语音 · ', 'Audio only · ') : '') +
+			mode +
+			(p?.muted && !p?.chatOnly ? t(' · 入会静音', ' · Start muted') : '') +
+			'  ›';
 		policy.append(small);
 	}
-	form.prepend(scenes);
+
 	form.onpolicychange = update;
 	update();
 	const link = document.createElement('div');
