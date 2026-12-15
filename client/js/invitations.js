@@ -1,4 +1,11 @@
 import QR from 'qrcode';
+import {
+	collectInvite,
+	publishInvite,
+	refreshSharing,
+	shortKind,
+	stopSharing,
+} from './online-invite.js';
 import { inviteKind, openInvite, sealInvite } from './invite-codec.js';
 export { openInvite, sealInvite };
 import { getCurrentLanguage } from './util.i18n.js';
@@ -24,7 +31,13 @@ function modal(html) {
 const openInvites = new WeakMap();
 
 export function refreshInvitation(room) {
+	refreshSharing(room);
 	openInvites.get(room)?.();
+}
+
+// Keep the temporary sender independent of the dialog's lifetime.
+function publisherClosed(room, token) {
+	openInvites.get(room)?.(token);
 }
 
 export function showInvitations(rd) {
@@ -50,7 +63,15 @@ export function showInvitations(rd) {
 			<p>${canLimit ? t('新建时会替换上一个邀请。撤销无法收回已经获得的房间密码。仅向可信成员发送。', 'A new link replaces the previous one. Revoking cannot recall a password already received. Share privately.') : t('访客只能分享房间名，密码请通过可信渠道另行提供。', 'Guests can share the room name only. Share the password separately.')}</p>
 			<footer><button type="button" id="revoke-invite">${t('撤销邀请', 'Revoke')}</button><button class="primary" id="create-invite">${t('生成邀请', 'Create link')}</button></footer>
 		</form>
-		<div class="invite-result" hidden><canvas></canvas><input readonly aria-label="${t('邀请链接', 'Invite link')}" id="invite-url">
+		<div class="invite-result" hidden>
+			<label>${t('链接格式', 'Link format')}
+				<select id="invite-format">
+					<option value="short">${t('短链接 · 需留在房间', 'Short link · Stay in the room')}</option>
+					<option value="full">${t('完整链接', 'Full link')}</option>
+				</select>
+			</label>
+			<p id="invite-availability"></p>
+			<canvas></canvas><input readonly aria-label="${t('邀请链接', 'Invite link')}" id="invite-url">
 		<button class="primary" id="copy-invite">${t('复制链接', 'Copy link')}</button></div>
 		<p role="status"></p>`);
 	const form = el.querySelector('form'),
@@ -60,10 +81,50 @@ export function showInvitations(rd) {
 	const link = el.querySelector('#invite-url'),
 		revoke = el.querySelector('#revoke-invite'),
 		submit = el.querySelector('#create-invite');
+	const format = el.querySelector('#invite-format');
+	const availability = el.querySelector('#invite-availability');
+	let full = '',
+		short = '',
+		publishing = false;
+	const displayLink = () => {
+		const compact = !!short && format.value === 'short';
+		const value = location.origin + (compact ? '/#i=' + short : '/#invite=' + full);
+		link.value = value;
+		output.hidden = false;
+		availability.textContent = compact
+			? t(
+					'可关闭弹窗，请保持本页在线。刷新、离房或断线后短链接失效。',
+					'You can close this dialog. Keep this tab online. Reloading, leaving or disconnecting ends the short link.'
+				)
+			: t(
+					'完整链接可独立传递邀请，原有有效期和兑换限制不变。',
+					'The full link carries the invitation. Existing time and redemption limits still apply.'
+				);
+		if (compact && !canLimit)
+			availability.textContent += t(' 最长有效 1 小时。', ' Valid for up to one hour.');
+		status.textContent = t(
+			'持有链接即可使用此邀请。请勿公开二维码。',
+			'The link grants access. Keep the QR code private.'
+		);
+		const canvas = el.querySelector('canvas');
+		canvas.width = 0;
+		QR.toCanvas(canvas, value, { errorCorrectionLevel: 'M', margin: 4, scale: 5 }).catch(() => {
+			if (el.open && link.value === value)
+				status.textContent = t(
+					'二维码不可用，请复制链接。',
+					'QR unavailable. Copy the link instead.'
+				);
+		});
+	};
+	format.onchange = () => {
+		if (full && !output.hidden) displayLink();
+	};
 	let revision = 0;
 	let deadline, timer;
 	const clear = () => {
 		revision++;
+		if (publishing) stopSharing(rd);
+		full = short = '';
 		clearTimeout(timer);
 		deadline = null;
 		output.hidden = true;
@@ -80,15 +141,26 @@ export function showInvitations(rd) {
 	};
 	// Redeeming a one-use link changes the authoritative meeting state even
 	// while this dialog is open. Never leave its QR or copy action available.
-	const refresh = () => {
-		if (!el.open || !canLimit) return;
+	const refresh = (stopped) => {
+		if (!el.open) return;
 		const current = call.state().meeting?.inviteUntil || 0;
-		revoke.hidden = current <= Date.now();
+		revoke.hidden = !canLimit || current <= Date.now();
 		if (deadline && (deadline !== current || deadline <= Date.now())) {
 			clear();
 			status.textContent = t(
 				'此邀请已失效，请重新生成。',
 				'This link is no longer valid. Create a new one.'
+			);
+			return;
+		}
+		if (stopped && stopped === short && full) {
+			short = '';
+			format.value = 'full';
+			format.disabled = true;
+			displayLink();
+			status.textContent = t(
+				'短链接已离线，当前为完整链接。',
+				'Short link offline. Showing the full link.'
 			);
 		}
 	};
@@ -97,6 +169,9 @@ export function showInvitations(rd) {
 		'close',
 		() => {
 			clearTimeout(timer);
+			if (publishing) stopSharing(rd);
+			full = short = '';
+			link.value = '';
 			if (openInvites.get(rd) === refresh) openInvites.delete(rd);
 		},
 		{ once: true }
@@ -110,6 +185,7 @@ export function showInvitations(rd) {
 		submit.disabled = revoke.disabled = true;
 		try {
 			await call.invite('revoke');
+			stopSharing(rd);
 			if (!el.open) return;
 			update();
 			status.textContent = t('旧邀请已失效。', 'Link revoked.');
@@ -140,7 +216,7 @@ export function showInvitations(rd) {
 				: null;
 			if (!el.open || requested !== revision) return;
 			if (canLimit && !grant) throw new Error('Invitation unavailable');
-			const value = location.origin + '/#invite=' + (await sealInvite(payload, grant));
+			const sealed = await sealInvite(payload, grant);
 			if (!el.open || requested !== revision) return;
 			if (grant?.e) {
 				deadline = grant.e;
@@ -148,19 +224,32 @@ export function showInvitations(rd) {
 				if (!deadline) return;
 				timer = setTimeout(refresh, Math.max(0, deadline - Date.now()));
 			}
-			link.value = value;
-			output.hidden = false;
+			stopSharing(rd);
+			if (rd.chat && window.config?.wsAddress) {
+				publishing = true;
+				status.textContent = t('正在准备加密短链接…', 'Preparing encrypted short link…');
+				try {
+					short = await publishInvite(rd, sealed, deadline, publisherClosed);
+				} catch {
+					short = '';
+				} finally {
+					publishing = false;
+				}
+			}
+			if (!el.open || requested !== revision) return;
+			refresh();
+			if (requested !== revision) return;
+			full = sealed;
+			format.value = short ? 'short' : 'full';
+			format.disabled = !short;
 			revoke.hidden = !grant;
-			status.textContent = t(
-				'持有链接即可使用此邀请。请勿公开二维码。',
-				'The link grants access. Keep the QR code private.'
-			);
-			if (el.open && link.value === value)
-				await QR.toCanvas(el.querySelector('canvas'), value, {
-					errorCorrectionLevel: 'M',
-					margin: 4,
-					scale: 5,
-				});
+			displayLink();
+			output.scrollIntoView?.({ block: 'nearest' });
+			if (!short)
+				status.textContent = t(
+					'短链接不可用，已生成完整链接。',
+					'Short link unavailable. Full link ready.'
+				);
 		} catch {
 			if (!el.open || requested !== revision) return;
 			status.textContent = t(
@@ -182,8 +271,8 @@ export function showInvitations(rd) {
 		refresh();
 		if (output.hidden || !link.value) return;
 		const requested = revision;
+		const value = link.value;
 		try {
-			const value = link.value;
 			// Rich-text destinations can show a short, recognizable invitation.
 			// Keep the complete URL for plain-text apps and the join form.
 			if (navigator.clipboard?.write && window.ClipboardItem) {
@@ -199,14 +288,14 @@ export function showInvitations(rd) {
 						}),
 					]);
 				} catch {
-					if (!el.open || requested !== revision) return;
+					if (!el.open || requested !== revision || link.value !== value) return;
 					await navigator.clipboard.writeText(value);
 				}
 			} else await navigator.clipboard.writeText(value);
-			if (!el.open || requested !== revision) return;
+			if (!el.open || requested !== revision || link.value !== value) return;
 			status.textContent = t('邀请链接已复制。', 'Link copied.');
 		} catch {
-			if (!el.open || requested !== revision) return;
+			if (!el.open || requested !== revision || link.value !== value) return;
 			link.select();
 			status.textContent = t('请手动复制链接。', 'Copy the selected link.');
 		}
@@ -214,9 +303,9 @@ export function showInvitations(rd) {
 }
 
 // Do not spend one-use invitations on link previews, crawlers or page reloads.
-export function receiveInvitation(fragment, nickname = '') {
+export function receiveInvitation(fragment, nickname = '', short = false) {
 	history.replaceState({}, '', location.pathname);
-	const kind = inviteKind(fragment);
+	const kind = short ? shortKind(fragment) : inviteKind(fragment);
 	const title =
 		kind === 'voice'
 			? t('加入语音会议', 'Join voice meeting')
@@ -232,18 +321,24 @@ export function receiveInvitation(fragment, nickname = '') {
 	form.elements.nickname.value = nickname;
 	const submit = form.querySelector('button');
 	let invite, secretInput, cancelPending;
+	const closing = new AbortController();
 	const cancelJoin = () => {
 		cancelPending?.();
 		cancelPending = null;
 	};
 	el.querySelector('.dismiss').onclick = () => {
 		cancelJoin();
+		closing.abort();
 		el.close();
 	};
-	el.addEventListener('cancel', cancelJoin);
+	el.addEventListener('cancel', () => {
+		closing.abort();
+		cancelJoin();
+	});
 	el.addEventListener(
 		'close',
 		() => {
+			closing.abort();
 			cancelJoin();
 			invite = null;
 			fragment = '';
@@ -265,10 +360,20 @@ export function receiveInvitation(fragment, nickname = '') {
 		submit.disabled = true;
 		try {
 			if (!invite) {
+				if (short) {
+					el.querySelector('[role=status]').textContent = t(
+						'正在向邀请人加密获取邀请…',
+						'Requesting the invitation over an encrypted connection…'
+					);
+					const sealed = await collectInvite(fragment, closing.signal);
+					if (!el.open || closing.signal.aborted) return;
+					fragment = sealed;
+					short = false;
+				}
 				const info = await openInvite(fragment, (channel, code) =>
 					window.NodeCrypt.redeem(window.config, channel, code)
 				);
-				if (!el.open) return;
+				if (!el.open || closing.signal.aborted) return;
 				invite = info;
 				fragment = '';
 			}
@@ -327,10 +432,15 @@ export function receiveInvitation(fragment, nickname = '') {
 			});
 		} catch {
 			if (!el.open) return;
-			el.querySelector('[role=status]').textContent = t(
-				'邀请不可用，可能已到期、被撤销或已兑换。请联系房主。',
-				'Invitation expired, revoked or used. Ask the host for a new link.'
-			);
+			el.querySelector('[role=status]').textContent = short
+				? t(
+						'短链接已失效或邀请人不在线。请重试或索取完整链接。',
+						'Short link unavailable or sender offline. Retry or ask for a full link.'
+					)
+				: t(
+						'邀请不可用，可能已到期、被撤销或已兑换。请联系房主。',
+						'Invitation expired, revoked or used. Ask the host for a new link.'
+					);
 			form.querySelector('button').disabled = false;
 		}
 	};

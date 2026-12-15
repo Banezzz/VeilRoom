@@ -75,6 +75,7 @@ class NodeCrypt {
 		this.config = {
 			serverSigPub: config.serverSigPub || '',
 			meetingPolicy: config.meetingPolicy,
+			onlineInvite: config.onlineInvite === true,
 			wsAddress: config.wsAddress || '',
 			reconnectDelay: config.reconnectDelay || 3000,
 			pingInterval: config.pingInterval || 20000,
@@ -276,7 +277,12 @@ class NodeCrypt {
 		this.connection = null;
 		this._detachAndCloseSocket(previousSocket);
 
-		const targetUrl = buildShardWsUrl(this.config.wsAddress, this.credentials.channel);
+		// Reuse a bounded set of relay shards for short-lived invitation exchanges.
+		// The URL identifies only a bucket, never the invite or its private channel.
+		const routing = this.config.onlineInvite
+			? sha256Hex('VeilRoom/online-invite/v1/bucket/' + this.credentials.channel.slice(0, 2))
+			: this.credentials.channel;
+		const targetUrl = buildShardWsUrl(this.config.wsAddress, routing);
 		this.logEvent('connect', targetUrl);
 		this.stopReconnect();
 		this.stopPing();
@@ -419,7 +425,7 @@ class NodeCrypt {
 			this.serverS2cKey = handshake.s2cKey;
 			this.serverSendSeq = 0;
 			this.serverLastRecvSeq = 0;
-			this._persistServerKey(handshake.sigPub);
+			if (!this.config.onlineInvite) this._persistServerKey(handshake.sigPub);
 
 			const sentHello = this.sendMessage(handshake.clientHelloWire);
 			if (this.redemption) {
