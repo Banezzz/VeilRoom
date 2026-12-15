@@ -153,6 +153,63 @@ describe('room call privacy boundaries', () => {
 		expect(call.state().phase).toBe('idle');
 	});
 
+	it.each([
+		['mic', 'mute', 'audio'],
+		['camera', 'camera', 'video'],
+		['screen', 'share', 'video'],
+	])(
+		'allows withdrawing a pending %s request before first publication',
+		async (kind, action, media) => {
+			const { call, capture } = example();
+			const grant = Promise.withResolvers();
+			const late = source(media);
+			navigator.mediaDevices.getDisplayMedia = capture;
+			capture.mockReturnValueOnce(grant.promise);
+			try {
+				await call.actions.join({ ...direct, listenOnly: true });
+				const starting = call.actions[action]();
+				expect(call.state().pendingStart).toBe(kind);
+				await call.actions[action]();
+				expect(call.state().pendingStart).toBeNull();
+				grant.resolve(late);
+				await starting;
+				expect(late.getTracks()[0].readyState).toBe('ended');
+				expect(call.state()).toMatchObject({
+					phase: 'active',
+					busy: false,
+					screen: false,
+					video: false,
+					inputLive: false,
+					listenOnly: true,
+				});
+				expect(capture).toHaveBeenCalledOnce();
+			} finally {
+				call.actions.leave();
+			}
+		}
+	);
+
+	it('revokes a pending camera switch when the browser ends the original camera', async () => {
+		const { call, capture } = example();
+		const first = source('video');
+		const camera = first.getVideoTracks()[0];
+		const replacement = source('video');
+		const grant = Promise.withResolvers();
+		capture.mockResolvedValueOnce(first).mockReturnValueOnce(grant.promise);
+		try {
+			await call.actions.join({ ...direct, listenOnly: true, video: true });
+			const flip = call.actions.device('facing', 'environment');
+			camera.stop();
+			camera.onended();
+			grant.resolve(replacement);
+			await flip;
+			expect(replacement.getVideoTracks()[0].readyState).toBe('ended');
+			expect(call.state()).toMatchObject({ phase: 'active', video: false, busy: false });
+		} finally {
+			call.actions.leave();
+		}
+	});
+
 	it('stops the current camera while switching and discards a late permission grant', async () => {
 		const { call, capture } = example();
 		const first = source('video');
