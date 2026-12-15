@@ -10,11 +10,14 @@ export async function control(node, payload, timeout = 8000) {
 	const body = JSON.stringify({ ts: Date.now(), nonce: randomBytes(16).toString('hex'), payload });
 	const response = await fetch(node.control + '/v1/control', {
 		method: 'POST',
-		headers: { 'content-type': 'application/json', 'x-veil-mac': mac(node.key, body) },
+		headers: {
+			'content-type': 'application/json',
+			'cache-control': 'no-store',
+			'x-veil-mac': mac(node.key, body),
+		},
 		body,
-		redirect: 'error',
+		redirect: 'manual',
 		signal: AbortSignal.timeout(timeout),
-		cache: 'no-store',
 	});
 	if (!response.ok) throw new Error('Media service unavailable');
 	return response.json();
