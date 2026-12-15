@@ -1,5 +1,7 @@
 // Run after npm run build with an isolated Playwright installation.
 // Only the local Worker and synthetic sources are used, with no external STUN.
+// Pass --mixed for Firefox and Chromium with both room creation orders.
+// --upgrade starts Firefox in listen-only mode before explicitly opening devices.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -14,17 +16,25 @@ const synthetic =
 	'(function syntheticDevices' +
 	source.split('function syntheticDevices')[1].split('const click = (page, id)')[0] +
 	')()';
-const scenarios = [
-	['chromium', 'Desktop Chrome'],
-	['firefox', 'Desktop Firefox'],
-	['webkit', 'Desktop Safari'],
-	['chromium', 'Pixel 7'],
-	['webkit', 'iPhone 15'],
-];
+const upgrade = process.argv[2] === '--upgrade';
+const mixed = upgrade || process.argv[2] === '--mixed';
+const scenarios = mixed
+	? [
+			['firefox', 'Firefox to Chromium', 'chromium'],
+			['chromium', 'Chromium to Firefox', 'firefox'],
+		]
+	: [
+			['chromium', 'Desktop Chrome'],
+			['firefox', 'Desktop Firefox'],
+			['webkit', 'Desktop Safari'],
+			['chromium', 'Pixel 7'],
+			['webkit', 'iPhone 15'],
+		];
 const dir = mkdtempSync(join(tmpdir(), 'vr-compat-'));
 const loopback = process.env.VEILROOM_TEST_LOOPBACK === '1';
 const managed = process.env.VEILROOM_TEST_POOL;
 const rescue = process.env.VEILROOM_TEST_TCP === '1';
+if (upgrade && managed) throw Error('--upgrade requires a direct call');
 if (rescue && (!managed || process.env.VEILROOM_TEST_MODE !== 'sfu'))
 	throw Error('TCP rescue requires a dedicated self-hosted SFU test pool');
 const vars = managed
@@ -126,31 +136,55 @@ async function checkPhone(page) {
 	});
 	await page.click('#call-chat-close');
 }
+function launch(engine) {
+	return pw[engine].launch({
+		headless: true,
+		...browserOptions(engine, dir),
+		...(engine === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {}),
+		...(engine === 'firefox'
+			? {
+					firefoxUserPrefs: {
+						'media.autoplay.default': 0,
+						'media.navigator.streams.fake': true,
+						'media.navigator.permission.fake': true,
+						'media.navigator.permission.disabled': true,
+					},
+				}
+			: {}),
+	});
+}
+
+// Firefox may limit ICE to the default route without an active capture or
+// permission. A canvas/oscillator alone never exercises that browser path.
+// Use native fake devices in the disposable profile. Never alter ICE candidates.
+function useFirefoxFakeCapture() {
+	const media = navigator.mediaDevices;
+	media.getUserMedia = async (options) => {
+		const stream = await MediaDevices.prototype.getUserMedia.call(media, {
+			...options,
+			fake: true,
+		});
+		window.checkMedia.captured.push(...stream.getTracks());
+		return stream;
+	};
+}
+
 let failed = false;
 try {
-	for (const [name, device] of scenarios) {
-		if (process.argv[2] && !device.includes(process.argv[2])) continue;
-		const mobile = !device.startsWith('Desktop');
-		let browser,
-			phase = 'launch';
+	for (const [host, device, guest = host] of scenarios) {
+		if (!mixed && process.argv[2] && !device.includes(process.argv[2])) continue;
+		const mobile = !mixed && !device.startsWith('Desktop');
+		const browsers = new Map();
+		let phase = 'launch';
 		const pages = [];
 		try {
-			browser = await pw[name].launch({
-				headless: true,
-				...browserOptions(name, dir),
-				...(name === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {}),
-				...(name === 'firefox'
-					? {
-							firefoxUserPrefs: {
-								'media.autoplay.default': 0,
-								'media.peerconnection.ice.obfuscate_host_addresses': false,
-							},
-						}
-					: {}),
-			});
 			const room = randomBytes(12).toString('hex'),
 				password = randomBytes(16).toString('hex');
 			for (let i = 0; i < 2; i++) {
+				const engine = i ? guest : host;
+				phase = 'launch ' + engine;
+				if (!browsers.has(engine)) browsers.set(engine, await launch(engine));
+				const browser = browsers.get(engine);
 				phase = 'open lobby ' + i;
 				const ctx = await browser.newContext({
 					...(mobile ? pw.devices[device] : { viewport: { width: 1340, height: 840 } }),
@@ -184,6 +218,7 @@ try {
 							? synthetic.replace('super({ ...config, iceServers: [] });', 'super(config);')
 							: synthetic
 					);
+				if (support && engine === 'firefox') await p.evaluate(useFirefoxFakeCapture);
 				if (support && mobile && i)
 					await p.evaluate(() => {
 						const media = navigator.mediaDevices;
@@ -221,6 +256,7 @@ try {
 				await p.click('#call-toggle');
 				if (!support) {
 					await p.waitForFunction(() => document.querySelector('#call-join').disabled);
+					if (mixed) throw Error('Required media support unavailable in ' + engine);
 					console.log('SAFE FALLBACK', device, browser.version());
 					break;
 				}
@@ -237,7 +273,8 @@ try {
 					});
 				}
 				if (!managed) assert.equal(await p.isDisabled('#call-join'), true);
-				if (!rescue) await p.check('#call-video');
+				if (upgrade && engine === 'firefox') await p.check('#call-listen');
+				else if (!rescue) await p.check('#call-video');
 				if (!managed) await p.check('#call-consent');
 				phase = 'start call ' + i;
 				await p.click('#call-join');
@@ -246,6 +283,24 @@ try {
 				});
 			}
 			if (pages.length < 2) continue;
+			if (upgrade) {
+				phase = 'listen-only before user consent';
+				const listener = pages[host === 'firefox' ? 0 : 1];
+				await listener.waitForFunction(() =>
+					window.checkMedia.peers.some(
+						(pc) => pc.localDescription && pc.remoteDescription && pc.signalingState === 'stable'
+					)
+				);
+				assert.equal(await listener.evaluate(() => window.checkMedia.captured.length), 0);
+				phase = 'enable microphone and camera after listen-only negotiation';
+				await listener.click('#call-mute');
+				await listener.waitForFunction(() =>
+					window.checkMedia.captured.some(
+						(t) => t.kind === 'audio' && t.enabled && t.readyState === 'live'
+					)
+				);
+				await listener.click('#call-camera');
+			}
 			if (rescue) {
 				phase = 'audio first over TCP relay';
 				for (const p of pages) {
@@ -308,7 +363,19 @@ try {
 			}
 			phase = 'leave';
 			for (const p of pages) await p.evaluate(() => document.querySelector('#call-leave').click());
-			console.log('PASS', name, device, browser.version(), mobile ? 'emulation' : 'desktop engine');
+			for (const p of pages)
+				await p.waitForFunction(
+					() =>
+						window.checkMedia.captured.every((track) => track.readyState === 'ended') &&
+						window.checkMedia.peers.every((pc) => pc.connectionState === 'closed')
+				);
+			const versions = [...browsers].map(([engine, browser]) => engine + ' ' + browser.version());
+			console.log(
+				'PASS',
+				device,
+				versions.join(' / '),
+				upgrade ? 'listen-only upgrade' : mobile ? 'emulation' : 'desktop engine'
+			);
 		} catch (error) {
 			failed = true;
 			console.log('FAIL', device, phase, error.name, error.message.split('\n')[0].slice(0, 110));
@@ -327,7 +394,7 @@ try {
 						.catch(() => [])
 				);
 		} finally {
-			await browser?.close();
+			await Promise.all([...browsers.values()].map((browser) => browser.close()));
 		}
 	}
 } finally {
