@@ -1,3 +1,4 @@
+import QR from 'qrcode';
 import { sha256Hex } from '../../shared/relay-crypto.js';
 import { getCurrentLanguage } from './util.i18n.js';
 import '../css/private-dialog.css';
@@ -209,7 +210,6 @@ export function showInvitations(rd) {
 				'持有链接即可使用此邀请。请勿公开二维码。',
 				'The link grants access. Keep the QR code private.'
 			);
-			const { default: QR } = await import('qrcode');
 			if (el.open && link.value === value)
 				await QR.toCanvas(el.querySelector('canvas'), value, {
 					errorCorrectionLevel: 'M',
