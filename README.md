@@ -4,7 +4,7 @@
 
 VeilRoom 是可自托管的端到端加密聊天室和会议应用。打开浏览器就能用昵称加入房间，收发消息、图片和文件，或发起语音、视频和屏幕共享。无需注册，服务器不保存聊天记录，新成员只能看到加入后的内容。聊天和会议共用混合后量子密钥协商（X25519 + ML-KEM-768），浏览器用 AES-256-GCM 加密消息和音视频帧。
 
-[核验版本](#verify-build) · [房间通话](#房间通话) · [限时邀请](#邀请与消息保留) · [隐私与兼容性](#加密隐私与兼容性) · [部署](#部署方式) · [升级](#已有部署升级) · [用量管理](#费用与用量) · [开发与验证](#本地开发与验证)
+[核验版本](#verify-build) · [房间通话](#房间通话) · [限时邀请](#邀请与消息保留) · [隐私与兼容性](#加密隐私与兼容性) · [部署](#部署方式) · [多节点自建](docs/private-media.md) · [升级](#已有部署升级) · [用量管理](#费用与用量) · [开发与验证](#本地开发与验证)
 
 ## 第一次使用
 
@@ -147,9 +147,15 @@ VeilRoom 不录制通话，不持久化媒体、通话密钥、字幕、白板�
 
 请使用 HTTPS（本机 localhost 除外）和新版 Chrome、Edge、Firefox 或 Safari。通话需要 [WebRTC 编码帧变换](https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransform)及相应编解码器（音频 Opus、视频 VP8）。缺少必要能力时仍可聊天，通话不会降级加密。共享屏幕还需浏览器支持 `getDisplayMedia`。
 
+### 自建和混合媒体服务
+
+可使用一台或多台自建媒体服务器。每套服务将公网入口与私网源站分开，浏览器只连接入口。房主仍然统一选择通话方式，部署者可以让 Worker 优先选择自建节点、在额度内回退到 Cloudflare，或完全关闭云端媒体签发。切换服务时需要重新入会，直连必须重新确认 IP 提示。
+
+完整指南见[私网媒体部署、运维与回退](docs/private-media.md)。请勿把服务器清单、密钥、真实地址或部署位置放进仓库、截图或公开文档。入口 IP 对连接双方可见。不要把源站配置成公网入口。
+
 ### 可选的 Cloudflare Realtime 配置
 
-不配置托管服务也能在 Worker、Docker 或独立 Node.js 中继上使用直连。仓库通过 Worker 提供 TURN 和 SFU。请只配置需要的服务，凭据放在 [Worker Secrets](https://developers.cloudflare.com/workers/configuration/secrets/)。
+不配置托管服务也能在 Worker、Docker 或独立 Node.js 中继上使用直连。默认的 Cloudflare 托管方式由 Worker 提供 TURN 和 SFU。请只配置需要的服务，凭据放在 [Worker Secrets](https://developers.cloudflare.com/workers/configuration/secrets/)。
 
 | 配置 | 来源与用途 |
 | --- | --- |
@@ -172,7 +178,7 @@ P2P 不占用 Realtime 媒体出站额度。按 [Cloudflare Realtime 定价](htt
 
 **如何估算时长**　先选 P2P、TURN 或 SFU，输入 2～16 人、每场时长和场次。对照表覆盖纯语音、单人开镜、全员开镜、主讲人、单屏、双屏和全员开镜加共享。按实际情况调整语音、视频、共享码率与额外开销。以 10 人纯语音为例，全员互听有 90 路接收流。面板按接收端流量估算整场会议的小时数，分别显示距总保护线和距免费上限的余量。提前设置的视频线可能先限制视频。
 
-启用监测需配置下表前三项，管理密码和 Analytics Token 使用 Worker Secrets。仅设置账期或保护线也会触发监测，缺少必需项时将无法新建托管连接。Docker 和独立 Node.js 部署用 `npm run build:docker` 构建，不包含面板。
+启用监测需配置下表前三项，管理密码和 Analytics Token 使用 Worker Secrets。仅设置账期或保护线也会触发监测，缺少必需项时将无法新建托管连接。默认 Docker 和独立 Node.js 构建不含面板。自建媒体版使用专用 Compose 配置，包含独立的节点运维面板。
 
 | 配置 | 设置方法 |
 | --- | --- |
@@ -250,6 +256,10 @@ cd server && npm ci && node server.js
 `server/server.js` 使用 `"type": "module"`、`ws@^8` 与 `../shared/relay-crypto-core.js`，默认在 `127.0.0.1:8088` 监听 WebSocket 连接（与 Cloudflare Worker 完整保持 PQ v3 信令及 `clientId` / `selfId` 元数据一致）。请在前方配置 Nginx / Caddy 等反向代理：托管 `dist/` 静态文件并将 WebSocket 升级请求代理至 `127.0.0.1:8088`。
 
 > 注意：非 `localhost` 环境下，浏览器 Web Cryptography API 必须在 **HTTPS / WSS** 安全上下文中运行，自托管部署请务必配置有效 TLS 证书。
+
+### 方式三：多台自建服务器
+
+按[自建指南](docs/private-media.md)先准备私网源站和独立入口，再选择 Worker 或独立 Docker 控制层。`/stats` 的节点面板沿用独立站长密码，只展示匿名编号和聚合指标。接入保护线按网卡估算，供应商硬限额需要另行设置。可在隔离环境运行 `bash scripts/verify-private-media.sh`，验证无需真实密钥。
 
 ### 已有部署升级
 

@@ -19,6 +19,7 @@ const messages = {
 		'This transport is not configured. Contact the host.',
 	],
 	presenter: ['已达到同时共享人数上限。','All presentation slots are in use.'],
+	'route-ended': ['原媒体服务不可用，请重新入会。若仅剩直连，需重新确认 IP 提示。','Media service unavailable. Rejoin to select a healthy route. Direct calls need fresh IP consent.'],
 	budget: ['托管服务已暂停，本次会议已结束。免费直连会向参会者公开 IP，需重新确认。','Managed calls paused. This session ended. Direct calls disclose your IP and require new consent.'],
 	deny: ['房主未批准申请。', 'The host declined your request.'],
 	kick: ['你已被移出本次会议。', 'You were removed from this meeting.'],

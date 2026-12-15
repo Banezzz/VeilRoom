@@ -1,3 +1,4 @@
+import { nodePanel } from './nodes.js';
 import { estimate, groupSizes, scenarios } from './capacity.js';
 const $ = (id) => document.getElementById(id);
 const set = (id, value) => {
@@ -357,6 +358,8 @@ const size = (row) => (row.turnBytes + row.sfuBytes) / GB;
 
 // Missing days or fields must not look like a verified zero.
 function valid(data) {
+	if (data?.mode === 'self-hosted' || data?.cloudUnavailable)
+		return Array.isArray(data.nodes) && data.nodes.length > 0;
 	const count = (x) => Number.isFinite(x) && x >= 0;
 	const bytes = (row) => count(row?.turnBytes) && count(row?.sfuBytes);
 	if (
@@ -655,7 +658,19 @@ function render() {
 			errorMessage() +
 				(snapshot ? t(' 下方保留上次成功的数据。', ' Showing the last successful update.') : '')
 		);
-	if (snapshot) {
+	if (!snapshot || !request)
+		nodePanel($('node-panel'), snapshot, t, (edit) => load(undefined, edit));
+	const localOnly = snapshot?.mode === 'self-hosted' || snapshot?.cloudUnavailable === true;
+	$('cloud-report').hidden = localOnly;
+	$('notify').hidden = localOnly;
+	if (localOnly)
+		set(
+			'period',
+			snapshot.cloudUnavailable
+				? t('云端额度暂时无法核验', 'Cloud usage unavailable')
+				: t('自建服务', 'Self-hosted')
+		);
+	if (snapshot && !localOnly) {
 		renderPolicy();
 		renderCapacity();
 		renderTotals();
@@ -672,7 +687,10 @@ function schedule() {
 		snapshot &&
 		!request
 	)
-		timer = setTimeout(load, 60000);
+		timer = setTimeout(() => {
+			if ($('node-panel').contains(document.activeElement)) schedule();
+			else load();
+		}, 60000);
 }
 
 function signOut() {
@@ -710,7 +728,7 @@ function signOut() {
 	render();
 }
 
-async function load(limit) {
+async function load(limit, edit) {
 	const updating = Number.isInteger(limit);
 	if (request || !accessCode || $('policy-dialog').open) return;
 	policyNotice = '';
@@ -720,26 +738,43 @@ async function load(limit) {
 	const timeout = setTimeout(() => current.abort(), 15000);
 	render();
 	try {
-		const response = await fetch(updating ? '/stats/api/policy' : '/stats/api/usage', {
-			method: 'POST',
-			headers: {
-				Authorization: 'Bearer ' + accessCode,
-				...(updating ? { 'Content-Type': 'application/json' } : {}),
-			},
-			body: updating ? JSON.stringify({ stopGB: limit }) : undefined,
-			mode: 'same-origin',
-			referrerPolicy: 'strict-origin',
-			redirect: 'error',
-			cache: 'no-store',
-			// Forward the path-scoped Access cookie only to our own operator API.
-			credentials: 'same-origin',
-			signal: current.signal,
-		});
+		const response = await fetch(
+			edit ? '/stats/api/nodes' : updating ? '/stats/api/policy' : '/stats/api/usage',
+			{
+				method: 'POST',
+				headers: {
+					Authorization: 'Bearer ' + accessCode,
+					...(updating || edit ? { 'Content-Type': 'application/json' } : {}),
+				},
+				body: edit
+					? JSON.stringify(edit)
+					: updating
+						? JSON.stringify({ stopGB: limit })
+						: undefined,
+				mode: 'same-origin',
+				referrerPolicy: 'strict-origin',
+				redirect: 'error',
+				cache: 'no-store',
+				// Forward the path-scoped Access cookie only to our own operator API.
+				credentials: 'same-origin',
+				signal: current.signal,
+			}
+		);
 		if (!response.ok) throw response.status;
 		const data = await response.json().catch(() => null);
+		if (edit) {
+			if (request !== current || !snapshot) return;
+			if (!Array.isArray(data?.nodes)) throw 'invalid';
+			snapshot = { ...snapshot, nodes: data.nodes };
+			failure = null;
+			return;
+		}
 		if (!valid(data) || (updating && data.stopGB !== limit)) throw 'invalid';
 		if (request !== current) return;
-		if (snapshot?.start !== data.start || selectedDay === snapshot?.daily.at(-1).date)
+		if (
+			data.daily &&
+			(snapshot?.start !== data.start || selectedDay === snapshot?.daily?.at(-1)?.date)
+		)
 			selectedDay = data.daily.at(-1).date;
 		snapshot = data;
 		if (updating) policyNotice = 'saved';

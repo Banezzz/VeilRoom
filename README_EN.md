@@ -4,7 +4,7 @@
 
 VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a room with a nickname, exchange messages, images and files, or start a voice call, video meeting or screen share. No account is required. The server keeps no chat history, so newcomers see only new messages. Chat and meetings share a hybrid post-quantum key exchange (X25519 + ML-KEM-768). Browsers encrypt messages and media frames with AES-256-GCM.
 
-[Verify build](#verify-build) · [Room calls](#room-calls) · [Invitations](#invitations-and-message-lifetime) · [Privacy and compatibility](#encryption-privacy-and-compatibility) · [Deployment](#deployment) · [Upgrading](#upgrading-an-existing-deployment) · [Usage](#cost-and-usage) · [Development](#local-development--verification)
+[Verify build](#verify-build) · [Room calls](#room-calls) · [Invitations](#invitations-and-message-lifetime) · [Privacy and compatibility](#encryption-privacy-and-compatibility) · [Deployment](#deployment) · [Private media](docs/private-media.en.md) · [Upgrading](#upgrading-an-existing-deployment) · [Usage](#cost-and-usage) · [Development](#local-development--verification)
 
 ## First room
 
@@ -147,9 +147,15 @@ VeilRoom does not record calls or persist media, media keys, captions, board str
 
 Use HTTPS (or localhost) and a current Chrome, Edge, Firefox or Safari with [WebRTC encoded transforms](https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransform) and the relevant codecs (Opus for audio, VP8 for video). Incompatible browsers retain chat. Calls never downgrade encryption. Screen sharing requires `getDisplayMedia`.
 
+### Private and hybrid media
+
+Deploy one or more independent gateways backed by private SFUs. Room owners continue to choose the transport. Operators may select private gateways only or permit metered cloud fallback from the Worker. Moving to a new provider requires rejoining. Direct P2P always needs fresh IP consent.
+
+See [network separation, deployment and rollback](docs/private-media.en.md). Never include real inventories, credentials, addresses or deployment locations in source, screenshots or public documentation. Clients can observe the gateway IP. Do not use the public address of an origin as a gateway.
+
 ### Optional Cloudflare Realtime setup
 
-Direct calls work on Workers, Docker and standalone Node.js without managed credentials. This repository implements TURN and SFU endpoints on Workers. Enable only the services you need and store credentials in [Worker Secrets](https://developers.cloudflare.com/workers/configuration/secrets/).
+Direct calls work on Workers, Docker and standalone Node.js without managed credentials. The Cloudflare provider uses Worker-side TURN and SFU endpoints. Enable only the services you need and store credentials in [Worker Secrets](https://developers.cloudflare.com/workers/configuration/secrets/).
 
 | Setting | Source and purpose |
 | --- | --- |
@@ -172,7 +178,7 @@ For self-hosting, configure Access separately from the repository. Create a [sel
 
 **Estimate meeting hours.** Choose P2P, TURN or SFU, then enter 2–16 people, minutes per meeting and the number of meetings. Compare audio only, one camera, all cameras, speaker view, one screen, two screens, and all cameras with screen sharing. Adjust voice, camera and screen bitrates and overhead. For example, ten callers listening to each other receive 90 audio streams in total. The dashboard uses receiver traffic to estimate whole-meeting hours until the overall threshold and the free allowance are reached. A lower video threshold may restrict video sooner.
 
-Configure the first three settings below for monitoring. Store the operator password and analytics token as Worker Secrets. Setting a cycle day or a threshold alone also activates monitoring. Missing required settings will block new managed connections. Docker and standalone deployments use `npm run build:docker` and omit the dashboard.
+Configure the first three settings below for monitoring. Store the operator password and analytics token as Worker Secrets. Setting a cycle day or a threshold alone also activates monitoring. Missing required settings will block new managed connections. Default Docker and standalone builds omit the dashboard. The managed Compose build includes a separate node panel.
 
 | Setting | Value |
 | --- | --- |
@@ -250,6 +256,10 @@ cd server && npm ci && node server.js
 `server/server.js` runs as an ES module (`"type": "module"`) with `ws@^8` and `../shared/relay-crypto-core.js`, listening on `127.0.0.1:8088` for WebSocket upgrades (full PQ v3 relay signaling and `clientId` / `selfId` metadata parity with `worker/index.js`). Put Nginx or Caddy in front to serve `dist/` and proxy WebSocket upgrades to `127.0.0.1:8088`.
 
 > Note: Outside `localhost`, browsers require **HTTPS / WSS** for Web Cryptography API (`crypto.subtle`) access. Always terminate TLS at your reverse proxy when self-hosting.
+
+### Option 3: Multiple self-hosted servers
+
+Follow the [private media guide](docs/private-media.en.md) to provision independent ingress and private origins with a Worker or standalone controller. The operator panel at `/stats` uses a separate operator password and reports opaque node IDs and aggregate metrics. Admission limits use interface estimates. Set hard limits at the provider separately. Run `bash scripts/verify-private-media.sh` to exercise the isolated lab without production credentials.
 
 ### Upgrading an existing deployment
 

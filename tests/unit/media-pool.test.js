@@ -1,0 +1,299 @@
+// @vitest-environment node
+import { afterEach, expect, it, vi } from 'vitest';
+import worker from '../../worker/index.js';
+import { managedFixture } from '../helpers/meeting.js';
+import { providers, chooseRoute, selectRoute, eligible } from '../../worker/providers.js';
+import { edgeSDP, mac } from '../../shared/media-gateway.js';
+import { serve } from '../../media/control.mjs';
+import { once } from 'node:events';
+
+const entry = {
+	id: 'n1',
+	control: 'https://control.example.com',
+	ingress: '192.0.2.15',
+	key: '1'.repeat(64),
+	turn: true,
+	sfu: true,
+};
+const other = {
+	...entry,
+	id: 'n2',
+	ingress: '192.0.2.16',
+	key: '2'.repeat(64),
+	control: 'https://backup.example.com',
+};
+const config = () => ({
+	MEDIA_PROVIDER: 'self-hosted',
+	MEDIA_NODES: JSON.stringify([entry, other]),
+	MEDIA_TICKET_KEY: '3'.repeat(64),
+	CALL_HOST_ACCESS: 'public',
+	CALL_USAGE_CODE: 'a'.repeat(48),
+});
+const metrics = (n, overrides = {}) => ({
+	state: 'active',
+	ingress: n.ingress,
+	turn: true,
+	sfu: true,
+	weight: 1,
+	usedGB: 5,
+	limitGB: 500,
+	rooms: 0,
+	sessions: 1,
+	maxSessions: 32,
+	uptime: 42,
+	capacity: 100,
+	mbps: 10,
+	load: 0.1,
+	loss: 1,
+	jitter: 2,
+	...overrides,
+});
+const call = (env, path, token, body) =>
+	worker.fetch(
+		new Request('https://room.example.com' + path, {
+			method: 'POST',
+			headers: {
+				Origin: 'https://room.example.com',
+				Authorization: 'Bearer ' + token,
+				'Content-Type': 'application/json',
+			},
+			body: body && JSON.stringify(body),
+		}),
+		env
+	);
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.useRealTimers();
+});
+it('never publishes deployment secrets, locations, or private candidates in discovery or diagnostics', async () => {
+	const env = config();
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async (url) => {
+			const n = url.startsWith(entry.control) ? entry : other;
+			return Response.json(metrics(n, { location: 'hidden', privateUrl: n.control, key: n.key }));
+		})
+	);
+	const result = await worker.fetch(new Request('https://room.example.com/api/calls'), env);
+	expect(await result.json()).toEqual({ relay: true, sfu: true });
+	expect((await call(env, '/stats/api/nodes', 'unknown')).status).toBe(401);
+	const info = await (await call(env, '/stats/api/usage', env.CALL_USAGE_CODE)).json();
+	expect(info.nodes.map((n) => n.id)).toEqual(['n1', 'n2']);
+	for (const hidden of [entry.control, entry.ingress, entry.key, 'hidden'])
+		expect(JSON.stringify(info)).not.toContain(hidden);
+	const sdp =
+		'v=0\r\no=- 22 0 IN IP4 10.0.0.4\r\nc=IN IP4 10.0.0.4\r\na=candidate:1 1 udp 100 10.0.0.4 51003 typ host\r\na=candidate:2 1 udp 101 10.0.0.5 53000 typ srflx raddr 10.0.0.4 rport 22\r\n';
+	const desc = edgeSDP({ type: 'offer', sdp }, entry.ingress, 51000, 51127);
+	expect(desc.sdp).not.toContain('10.0.');
+	expect(desc.sdp).toContain('192.0.2.15 51003 typ host');
+	expect(() =>
+		edgeSDP({ type: 'offer', sdp: sdp + 'a=unexpected:10.0.0.2\r\n' }, entry.ingress, 51000, 51127)
+	).toThrow();
+	expect(() => edgeSDP({ type: 'answer', sdp: 'v=0' }, entry.ingress, 51000, 51127)).toThrow();
+});
+it('rejects invalid pools and prevents self-hosted deployments from silently enabling cloud routes', () => {
+	for (const nodes of [
+		[],
+		[entry, entry],
+		[{ ...entry, id: 'city' }],
+		[{ ...entry, control: 'http://example.com' }],
+		[{ ...entry, control: 'https://u:p@example.com' }],
+	]) {
+		expect(providers({ ...config(), MEDIA_NODES: JSON.stringify(nodes) }).mode).toBe('direct');
+	}
+	expect(eligible({ ...metrics(entry), ok: true, state: 'drain' }, 'turn')).toBe(false);
+	expect(eligible({ ...metrics(entry), ok: true, state: 'drain' }, 'turn', true)).toBe(true);
+});
+it('keeps one backend for racing seats, never mixes sessions and forgets the pin on stop', async () => {
+	const env = {
+		...config(),
+		TURN_KEY_API_TOKEN: 'test'.repeat(10),
+		SFU_APP_SECRET: 'test'.repeat(10),
+	};
+	const { tickets, room, command } = managedFixture(env);
+	const selected = [];
+	let retired = false;
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async (url, { body }) => {
+			const n = url.startsWith(entry.control) ? entry : other;
+			const { payload } = JSON.parse(body);
+			if (payload.op === 'health')
+				return Response.json(metrics(n, { state: (n === entry) === retired ? 'off' : 'active' }));
+			if (payload.op === 'turn') {
+				selected.push(n.id);
+				return Response.json({
+					username: '100:' + 'b'.repeat(32),
+					credential: 'ephemeral',
+					ttl: 100,
+				});
+			}
+			throw Error();
+		})
+	);
+	const responses = await Promise.all(
+		tickets.relay.slice(0, 3).map((t) => call(env, '/api/calls/turn', t))
+	);
+	expect(responses.every((r) => r.ok)).toBe(true);
+	expect(selected).toEqual(['n1', 'n1', 'n1']);
+	const value = await responses[0].json();
+	expect(value.iceServers[0].urls.every((url) => url.includes(entry.ingress))).toBe(true);
+	const meta = room.meetings.rooms.get('room-relay').meta;
+	expect(meta.mediaRoute).toBe('n1');
+	expect(JSON.stringify(command('relay', 0, 'sync'))).not.toContain('mediaRoute');
+	retired = true;
+	expect(await chooseRoute(env, 'relay', false)).toBe('n2');
+	await room.checkLimit('room-relay');
+	expect(meta.meetingId).toBeNull();
+	expect(meta.mediaRoute).toBeUndefined();
+	expect((await call(env, '/api/calls/turn', tickets.relay[0])).status).toBe(403);
+});
+it('will not attach an old asynchronous choice to a replacement meeting', async () => {
+	const meta = { meetingId: 'one' };
+	const room = { mediaMeta: () => meta, activePermit: () => true, persistMedia: vi.fn() };
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async () => Response.json(metrics(entry)))
+	);
+	const pending = selectRoute(config(), room, { meetingId: 'one', mode: 'sfu' }, false);
+	meta.meetingId = 'two';
+	expect(await pending).toBeNull();
+	expect(room.persistMedia).not.toHaveBeenCalled();
+});
+it('withholds fallback on analytics failure or exhausted funds, even when no gateway is healthy', async () => {
+	vi.useFakeTimers();
+	vi.setSystemTime(new Date('2026-03-01T12:30:00Z'));
+	let used = 0;
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async (url) => {
+			if (!url.startsWith('https://api.cloudflare.com/')) return Response.json({}, { status: 503 });
+			if (used === null) throw Error('no data');
+			return Response.json({
+				data: {
+					viewer: {
+						accounts: [
+							{
+								turn: [{ dimensions: { date: '2026-03-01' }, sum: { egressBytes: used * 1e9 } }],
+								siteTurn: [],
+								sfu: [],
+								siteSfu: [],
+							},
+						],
+					},
+				},
+			});
+		})
+	);
+	for (const [amount, result] of [
+		[14, 'cloud'],
+		[899, 'cloud'],
+		[900, null],
+		[null, null],
+	]) {
+		used = amount;
+		const env = {
+			...config(),
+			MEDIA_PROVIDER: 'hybrid',
+			CALL_ACCOUNT_ID: 'a'.repeat(32),
+			CALL_ANALYTICS_TOKEN: 't'.repeat(40),
+		};
+		expect(await chooseRoute(env, 'sfu', true)).toBe(result);
+		expect(await chooseRoute(env, 'sfu', false)).toBeNull();
+	}
+});
+it('authenticates control requests once and rejects replays and tampering', async () => {
+	const key = entry.key,
+		handler = vi.fn(async () => ({ ok: true }));
+	const server = serve({ key, port: 0, processRequest: handler });
+	await once(server, 'listening');
+	try {
+		const body = JSON.stringify({
+			ts: Date.now(),
+			nonce: 'a'.repeat(32),
+			payload: { op: 'health' },
+		});
+		const send = (b) =>
+			fetch('http://127.0.0.1:' + server.address().port + '/v1/control', {
+				method: 'POST',
+				body: b,
+				headers: { 'x-veil-mac': mac(key, body) },
+			});
+		expect((await send(body + ' ')).status).toBe(403);
+		expect((await send(body)).status).toBe(200);
+		expect((await send(body)).status).toBe(403);
+		expect(handler).toHaveBeenCalledTimes(1);
+	} finally {
+		server.closeAllConnections();
+		server.close();
+	}
+});
+
+it('requires explicit direct consent after pool exhaustion and restores managed options after recovery', async () => {
+	const env = { ...config(), TURN_KEY_API_TOKEN: 'x'.repeat(40) };
+	const { room, tickets, command } = managedFixture(env);
+	let quota = 500;
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async (url) =>
+			Response.json(metrics(url.startsWith(entry.control) ? entry : other, { usedGB: quota }))
+		)
+	);
+	expect((await call(env, '/api/calls/turn', tickets.relay[0])).status).toBe(503);
+	const frame = command('relay', 0, 'sync');
+	expect(frame.state.directOnly).toBe(true);
+	expect(frame.state.meetingId).toBeNull();
+	expect(frame.state.participants).toHaveLength(0);
+	expect((await call(env, '/api/calls/turn', tickets.relay[0])).status).toBe(403);
+	quota = 1;
+	await room.checkLimit('room-relay');
+	expect(command('relay', 0, 'sync').state.directOnly).toBe(false);
+});
+
+it('keeps a draining route for a live meeting but excludes it from the next election', async () => {
+	const env = config();
+	const token = { mode: 'sfu', meetingId: 'one' };
+	const meta = { meetingId: 'one' };
+	const scope = { activePermit: () => true, persistMedia: vi.fn(), mediaMeta: () => meta };
+	let draining = false;
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async (url) => {
+			const n = url.startsWith(entry.control) ? entry : other;
+			return Response.json(
+				metrics(n, {
+					state: n === entry && draining ? 'drain' : 'active',
+					weight: n === entry ? 10 : 1,
+				})
+			);
+		})
+	);
+	expect(await selectRoute(env, scope, token, false)).toBe('n1');
+	draining = true;
+	expect(await selectRoute(env, scope, token, false)).toBe('n1');
+	expect(await chooseRoute(env, 'sfu', false)).toBe('n2');
+	expect(scope.persistMedia).toHaveBeenCalledTimes(1);
+});
+
+it('accepts operator-only policy changes without allowing browser-selected URLs', async () => {
+	const env = config();
+	const post = vi.fn(async (url) =>
+		Response.json(metrics(url.startsWith(entry.control) ? entry : other))
+	);
+	vi.stubGlobal('fetch', post);
+	const edit = { id: 'n1', state: 'drain', weight: 2, maxSessions: 16, limitGB: 100, capacity: 50 };
+	for (const invalid of [
+		{ ...edit, control: entry.control },
+		{ ...edit, weight: 0 },
+		{ ...edit, id: 'n3' },
+		{ ...edit, state: 'unknown' },
+	]) {
+		expect((await call(env, '/stats/api/nodes', env.CALL_USAGE_CODE, invalid)).status).toBe(400);
+	}
+	expect(post).not.toHaveBeenCalled();
+	expect((await call(env, '/stats/api/nodes', env.CALL_USAGE_CODE, edit)).status).toBe(200);
+	const [url, request] = post.mock.calls[0];
+	expect(url).toEqual(entry.control + '/v1/control');
+	expect(request.headers['x-veil-mac']).toBe(mac(entry.key, request.body));
+	expect(request.body).not.toContain(env.CALL_USAGE_CODE);
+});

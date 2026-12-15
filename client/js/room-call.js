@@ -340,7 +340,7 @@ export function createRoomCall(room, render, available) {
 		if (previous?.meetingId !== next?.meetingId) invites.clear();
 		if (s?.seated && (s.meetingId !== next?.meetingId || !next.participants.includes(self()))) {
 			leave(
-				event === 'kick' || event === 'expired' || event === 'budget'
+				event === 'kick' || event === 'expired' || event === 'budget' || event === 'route-ended'
 					? messageFor(event)
 					: text('本次会议已结束。', 'Meeting ended.'),
 				false

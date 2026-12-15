@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createServer } from 'node:http';
 
 import crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
@@ -38,11 +39,18 @@ const config = {
 	debug: false
 };
 
+const enabled = process.env.MEDIA_PROVIDER === 'self-hosted';
+const http = createServer((req, res) => {
+	if (enabled && (req.url.startsWith('/api/calls') || req.url.startsWith('/stats/api/')))
+		return managed.handle(req, res);
+	res.writeHead(404);
+	res.end();
+});
 const wss = new WebSocketServer({
-	host: config.wsHost,
-	port: config.wsPort,
+	server: http,
+	verifyClient: ({ origin }) => !enabled || origin === managed.origin,
 	perMessageDeflate: false,
-	maxPayload: MAX_WS_MESSAGE_BYTES
+	maxPayload: MAX_WS_MESSAGE_BYTES,
 });
 
 wss.on('listening', () => {
@@ -236,7 +244,11 @@ const sendEncryptedToClient = (targetClientId, messageObj) => {
 	}
 };
 
-const meetings = new MeetingDirectory({ send: sendEncryptedToClient });
+const managed = enabled
+	? (await import('./managed.js')).managedBackend(clients, sendEncryptedToClient)
+	: null;
+const meetings = managed?.meetings || new MeetingDirectory({ send: sendEncryptedToClient });
+http.listen(config.wsPort, config.wsHost);
 
 const processEncryptedMessage = (clientId, message) => {
 	const client = clients[clientId];

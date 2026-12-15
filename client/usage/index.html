@@ -29,7 +29,7 @@
 		<section id="gate" class="card">
 			<div class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19h18M6 15V9m6 6V4m6 11v-3"/></svg></div>
 			<h1 data-en="Call usage">通话用量</h1>
-			<p data-en="Review your Cloudflare Realtime usage, estimate meeting time and manage the site's limits.">查看本期 Cloudflare Realtime 免费额度，估算会议时长并调整保护线。</p>
+			<p data-en="Review media usage and manage deployment limits.">查看媒体用量并管理部署保护线。</p>
 			<form id="login" autocomplete="off">
 				<label for="code" data-en="Operator password">站长管理密码</label>
 				<input id="code" type="password" required autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="hint" maxlength="128">
@@ -52,6 +52,8 @@
 				</div>
 			</div>
 			<p role="alert" id="error" hidden></p>
+			<section id="node-panel" class="card" hidden></section>
+			<div id="cloud-report">
 			<div class="card overview">
 				<div class="row">
 					<h2 data-en="Shared account allowance">账号共享额度</h2>
@@ -226,6 +228,7 @@
 				<div id="updated" role="status"></div>
 				<p data-en="Cloudflare GraphQL Analytics may be sampled or delayed. Check your invoice for final charges. TURN and SFU share one allowance. Direct P2P does not use it. Workers and Durable Objects are billed separately.">数据来自 Cloudflare GraphQL Analytics，可能存在采样或延迟，结算以账单为准。TURN 与 SFU 共享额度，P2P 直连不占此额度。Workers 和 Durable Objects 另行计费。</p>
 			</footer>
+			</div>
 		</section>
 	</main>
 </body>

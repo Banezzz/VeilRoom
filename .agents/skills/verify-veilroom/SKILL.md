@@ -73,6 +73,10 @@ The first meeting-capable member owns the room and controls policy. Admitted mem
 
 For manual checks see [room controls](features/room-controls.md) and [privacy](features/share-link-and-privacy.md). Test invitation redemption, automatic cleanup, screen confirmation, masking and dual presentation, collaboration, local media effects and emergency exit. Distinguish unsupported browser features and local relay substitutes from successful live tests. Keep secrets, temporary tickets, QR codes, invitation fragments, real media, private ballots and transcripts out of evidence.
 
+## Optional private media verification
+
+Run `bash scripts/verify-private-media.sh` with Docker and netem support. The lab uses synthetic devices, temporary credentials, isolated networks and no public listener. Verify control signatures, the candidate allowlist, TURN relay selection, ten-person SFU, screen receipts, membership changes, drain/off and cleanup. Pair this with `npx vitest run tests/unit/media-pool.test.js` for provider pins, budget guards and fail-closed behavior. Never put live deployment inventory in evidence.
+
 ## Operator usage checks
 
 On the hosted site, check the GitHub and email challenge for the page, both API routes and operator assets while the public room remains accessible. Use an isolated cookie fixture to check that real browser requests send the operator cookie only under /stats. Use a disposable local Worker and deterministic usage data for [the dashboard and admission checks](features/room-controls.md). Authenticate same-origin `POST /stats/api/usage` and `POST /stats/api/policy` on `/stats` with an independent operator password. Exercise valid and invalid integer thresholds on disposable storage only. Check the UTC cycle, time estimates, five-minute anonymous media mix, projections, notifications and pause/resume behavior. A managed meeting must end after confirmed total exhaustion. A failed query blocks issuance without asserting exhaustion. Direct P2P requires renewed consent. The browser harness cannot validate a provider invoice. Keep only sanitized totals.

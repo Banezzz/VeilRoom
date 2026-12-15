@@ -9,7 +9,8 @@ COPY server/package.json server/package-lock.json ./server/
 RUN cd server && npm ci --omit=dev --no-audit
 
 # Copy the server entrypoint and shared PQ crypto module
-COPY server/server.js ./server/
+COPY server/*.js ./server/
+COPY worker/ ./worker/
 COPY shared/ ./shared/
 
 # Frontend build stage
@@ -29,7 +30,9 @@ COPY shared/ ./shared/
 COPY client/ ./client/
 
 # Build the frontend
-RUN npm run build:docker
+ARG MEDIA_BUILD=standalone
+RUN npm run build -- --mode "$MEDIA_BUILD" && \
+    if [ -e dist/usage/index.html ]; then sed -i 's|../assets/|/stats/assets/|g' dist/usage/index.html; fi
 
 # Final stage: minimal runtime image (Alpine 3.21 ships Node.js 22)
 FROM alpine:3.21
@@ -44,6 +47,7 @@ COPY --from=backend-builder /app/server/node_modules /app/server/node_modules
 COPY --from=backend-builder /app/server/package.json /app/server/package.json
 COPY --from=backend-builder /app/server/*.js /app/server/
 COPY --from=backend-builder /app/shared/ /app/shared/
+COPY --from=backend-builder /app/worker/ /app/worker/
 # Symlink /app/node_modules -> /app/server/node_modules so /app/shared/relay-crypto.js resolves @noble/*
 # and provide root ESM scope so Node loads /app/shared/*.js cleanly without type warnings
 RUN ln -s /app/server/node_modules /app/node_modules && \
@@ -93,6 +97,17 @@ http {
         listen 80;
         server_name localhost;
         
+        location ~ ^/(api/calls|stats/api)(/|$) {
+            proxy_pass http://127.0.0.1:8088;
+            proxy_set_header Host $host;
+            client_max_body_size 256k;
+        }
+        location = /stats { root /app/client; try_files /usage/index.html =404; add_header Cache-Control "no-store"; }
+        location = /stats/ { root /app/client; try_files /usage/index.html =404; add_header Cache-Control "no-store"; }
+        location ^~ /stats/assets/ { alias /app/client/assets/; }
+        location ^~ /usage/ { return 404; }
+        location ^~ /assets/usage- { return 404; }
+
         # Main location block - handles both HTTP and WebSocket
         # 主位置块 - 处理 HTTP 和 WebSocket
         location / {

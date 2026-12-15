@@ -1,3 +1,4 @@
+import { providers, inspectNode, selectRoute, nodeRequest } from './providers.js';
 import { liveTraffic, budgetSnapshot } from './traffic.js';
 import { monitoringEnabled } from './usage.js';
 import { Buffer } from 'node:buffer';
@@ -19,6 +20,7 @@ function validCode(env, code) {
 		typeof code === 'string' &&
 		/^[a-zA-Z0-9_-]{32,128}$/.test(code) &&
 		![
+			env.MEDIA_TICKET_KEY,
 			env.TURN_KEY_ID,
 			env.SFU_APP_ID,
 			env.TURN_KEY_API_TOKEN,
@@ -34,7 +36,7 @@ function authorized(request, code) {
 	return auth.length <= 135 && timingSafeEqual(digest(auth), digest('Bearer ' + code));
 }
 
-function features(env) {
+function cloudFeatures(env) {
 	const enabled =
 		env.CALL_HOST_ACCESS === 'public' ||
 		(validCode(env, env.CALL_ACCESS_CODE) && env.CALL_ACCESS_CODE !== env.CALL_USAGE_CODE);
@@ -44,6 +46,21 @@ function features(env) {
 	};
 }
 
+function features(env) {
+	const { mode, nodes } = providers(env);
+	const cloud = cloudFeatures(env);
+	const allowed =
+		env.CALL_HOST_ACCESS === 'public' ||
+		(validCode(env, env.CALL_ACCESS_CODE) && env.CALL_ACCESS_CODE !== env.CALL_USAGE_CODE);
+	if (mode === 'cloudflare') return cloud;
+	const fallback =
+		mode === 'hybrid' &&
+		!!(env.CALL_ANALYTICS_TOKEN && env.CALL_ACCOUNT_ID && configuredMonitor(env));
+	return {
+		relay: allowed && (nodes.some((n) => n.turn) || (fallback && cloud.relay)),
+		sfu: allowed && (nodes.some((n) => n.sfu) || (fallback && cloud.sfu)),
+	};
+}
 function json(data, status = 200) {
 	return Response.json(data, {
 		status,
@@ -74,8 +91,9 @@ async function withinLimit(env, bucket) {
 // the host nor participants receive, so knowing the code cannot mint tickets.
 function signature(env, mode, data) {
 	const sfu = mode.endsWith('sfu');
-	const key = sfu ? env.SFU_APP_SECRET : env.TURN_KEY_API_TOKEN;
-	const resource = sfu ? env.SFU_APP_ID : env.TURN_KEY_ID;
+	const multi = providers(env).nodes.length > 0;
+	const key = multi ? env.MEDIA_TICKET_KEY : sfu ? env.SFU_APP_SECRET : env.TURN_KEY_API_TOKEN;
+	const resource = multi ? 'pool' : sfu ? env.SFU_APP_ID : env.TURN_KEY_ID;
 	return createHmac('sha256', key)
 		.update(
 			'nodecrypt:room-ticket:v1:' + resource + ':' + (env.CALL_ACCESS_CODE || '') + ':' + data
@@ -87,7 +105,8 @@ export function meetingAccess(env, objectId) {
 	const offered = features(env);
 	return {
 		publicHosts: env.CALL_HOST_ACCESS === 'public',
-		metered: monitoringEnabled(env) && (offered.sfu || offered.relay),
+		metered:
+			(providers(env).nodes.length > 0 || monitoringEnabled(env)) && (offered.sfu || offered.relay),
 		available(connection) {
 			return (
 				!!objectId && (connection === 'sfu' ? offered.sfu : connection === 'relay' && offered.relay)
@@ -318,11 +337,22 @@ async function handleUsage(request, env, editing = false) {
 		return fail(400);
 	try {
 		if (!(await withinLimit(env, 'report'))) return fail(429);
-		const [usage, traffic] = await Promise.all([
-			budgetSnapshot(env, editing ? body.stopGB : undefined),
+		if (providers(env).mode === 'self-hosted') {
+			if (editing) return fail(405);
+			const nodes = await Promise.all(providers(env).nodes.map((n) => inspectNode(n)));
+			return json({ mode: 'self-hosted', nodes });
+		}
+		const pool = providers(env);
+		const [usage, traffic, nodes] = await Promise.all([
+			budgetSnapshot(env, editing ? body.stopGB : undefined).catch(() => null),
 			liveTraffic(env),
+			Promise.all(pool.nodes.map((n) => inspectNode(n))),
 		]);
-		return json({ ...usage, traffic });
+		if (!usage) {
+			if (!editing && nodes.length) return json({ mode: pool.mode, nodes, cloudUnavailable: true });
+			return fail(503);
+		}
+		return json({ ...usage, traffic, ...(nodes.length ? { mode: pool.mode, nodes } : {}) });
 	} catch {
 		return fail(503);
 	}
@@ -334,6 +364,37 @@ export async function handleCallRequest(request, env, url, room) {
 	if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
 		return fail(403);
 	if (url.search || request.headers.has('Upgrade')) return fail(400);
+	if (url.pathname === '/stats/api/nodes') {
+		if (request.method !== 'POST') return fail(405);
+		if (!configuredMonitor(env) || !authorized(request, env.CALL_USAGE_CODE)) return fail(401);
+		if (!(await withinLimit(env, 'report'))) return fail(429);
+		const { nodes, mode } = providers(env);
+		const edit = await readBody(request, 256);
+		if (!fields(edit)) {
+			if (
+				!fields(edit, 'id', 'state', 'weight', 'capacity', 'limitGB', 'maxSessions') ||
+				!nodes.some((n) => n.id === edit.id) ||
+				!['active', 'drain', 'off'].includes(edit.state) ||
+				![edit.weight, edit.capacity, edit.limitGB, edit.maxSessions].every(Number.isSafeInteger) ||
+				edit.weight < 1 ||
+				edit.weight > 10 ||
+				edit.capacity < 1 ||
+				edit.capacity > 100000 ||
+				edit.limitGB < 0 ||
+				edit.limitGB > 1000000 ||
+				edit.maxSessions < 1 ||
+				edit.maxSessions > 64
+			)
+				return fail(400);
+			const { state, weight, capacity, limitGB, maxSessions } = edit;
+			const result = await inspectNode(
+				nodes.find((n) => n.id === edit.id),
+				{ state, weight, capacity, limitGB, maxSessions }
+			);
+			if (!result.ok) return fail(503);
+		}
+		return json({ mode, nodes: await Promise.all(nodes.map((n) => inspectNode(n))) });
+	}
 	if (['/stats/api/usage', '/stats/api/policy'].includes(url.pathname)) {
 		return handleUsage(request, env, url.pathname.endsWith('/policy'));
 	}
@@ -374,8 +435,20 @@ export async function handleCallRequest(request, env, url, room) {
 		const body = await readBody(request, sessionId ? MAX_BODY_BYTES : 256);
 		if (!validBody(action, body)) return fail(400);
 		if (!(await withinLimit(env, sessionId ? 'control' : action))) return fail(429);
+		const cfg = providers(env);
+		const cloud = cloudFeatures(env);
+		const routeId = await selectRoute(
+			env,
+			room,
+			ticket,
+			ticket.mode.endsWith('sfu') ? cloud.sfu : cloud.relay
+		);
+		if (!routeId || room.activePermit(ticket) !== lease) return fail(503);
+		const node = cfg.nodes.find((n) => n.id === routeId);
+		if (!node && routeId !== 'cloud') return fail(503);
 		// Enforce the shared budget only at issuance. Existing sessions can always close.
 		if (
+			!node &&
 			monitoringEnabled(env) &&
 			(action === 'turn' || action === 'session' || action === 'tracks/new')
 		) {
@@ -383,8 +456,11 @@ export async function handleCallRequest(request, env, url, room) {
 				if (Number(env.CALL_STOP_GB) === 0) return json({ error: 'call_budget_reached' }, 429);
 				if (!configuredMonitor(env)) return json({ error: 'call_usage_unavailable' }, 503);
 				const usage = await budgetSnapshot(env);
-				if (usage.blocked) room.enforceLimit(ticket.memberId, true);
-				if (usage.blocked || (usage.videoBlocked && !ticket.mode.startsWith('voice-')))
+				const exhausted =
+					usage.blocked ||
+					(cfg.mode === 'hybrid' && usage.account.turnBytes + usage.account.sfuBytes >= 900e9);
+				if (exhausted) room.enforceLimit(ticket.memberId, true);
+				if (exhausted || (usage.videoBlocked && !ticket.mode.startsWith('voice-')))
 					return json({ error: 'call_budget_reached' }, 429);
 			} catch {
 				return json({ error: 'call_usage_unavailable' }, 503);
@@ -396,7 +472,9 @@ export async function handleCallRequest(request, env, url, room) {
 			if (remaining < 60 || lease.turns >= 3) return fail(429);
 			lease.turns++;
 			room.savePermit(ticket);
-			const result = await turnCredentials(env, remaining);
+			const result = node
+				? json(await nodeRequest(node, ticket, 'turn'))
+				: await turnCredentials(env, remaining);
 			return room.activePermit(ticket) === lease ? result : fail(403);
 		}
 		if (
@@ -408,7 +486,9 @@ export async function handleCallRequest(request, env, url, room) {
 		const path =
 			'/apps/' + env.SFU_APP_ID + '/sessions/' + (sessionId ? sessionId + '/' + action : 'new');
 		if (sessionId) {
-			const result = await upstream(path, method, env.SFU_APP_SECRET, body);
+			const result = node
+				? await nodeRequest(node, ticket, action, sessionId, body)
+				: await upstream(path, method, env.SFU_APP_SECRET, body);
 			return room.activePermit(ticket) === lease ? json(result) : fail(403);
 		}
 		// Reserve before awaiting the provider so parallel requests cannot exceed
@@ -417,13 +497,16 @@ export async function handleCallRequest(request, env, url, room) {
 		if (pending + lease.sessions.length >= MAX_SFU_SESSIONS) return fail(429);
 		issuing.set(lease, pending + 1);
 		try {
-			const data = await upstream(path, method, env.SFU_APP_SECRET, undefined);
+			const data = node
+				? await nodeRequest(node, ticket, 'session')
+				: await upstream(path, method, env.SFU_APP_SECRET, undefined);
 			if (room.activePermit(ticket) !== lease) return fail(403);
 			if (!isSession(data?.sessionId)) return fail(502);
 			lease.sessions.push(data.sessionId);
 			room.savePermit(ticket);
 			return json({
 				sessionId: data.sessionId,
+				...(node ? { selfHosted: true } : {}),
 				ownerToken: ownerMac(env, ticket, data.sessionId).toString('hex'),
 			});
 		} finally {

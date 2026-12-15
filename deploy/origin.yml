@@ -1,0 +1,26 @@
+# Run only on a private origin host. Bind exclusively to its private overlay interface.
+services:
+  origin:
+    build:
+      context: ..
+      dockerfile: media/Dockerfile
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    user: node
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ulimits:
+      core: 0
+    logging:
+      driver: none
+    mem_limit: 2g
+    cpus: 2
+    environment:
+      PRIVATE_BIND: ${ORIGIN_PRIVATE_ADDR:?set the private tunnel address}
+      ENTRY_ADDRESS: ${ENTRY_ADDRESS:?set the independent ingress address}
+      ORIGIN_KEY_FILE: /run/secrets/origin_key
+    secrets: [origin_key]
+secrets:
+  origin_key:
+    file: ${ORIGIN_KEY_FILE:?set the path outside the checkout}

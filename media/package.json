@@ -1,0 +1,8 @@
+{
+  "name": "veilroom-media",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node node.mjs" },
+  "engines": { "node": ">=22" },
+  "dependencies": { "werift": "0.29.4" }
+}

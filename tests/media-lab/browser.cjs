@@ -1,0 +1,142 @@
+const { chromium } = require('playwright-core'),
+	fs = require('node:fs'),
+	{ randomBytes } = require('node:crypto'),
+	assert = require('node:assert/strict');
+const mode = process.argv[2],
+	count = Number(process.argv[3] || 2);
+const [primary, backup, ...origins] = fs.readFileSync('/tmp/lab-net', 'utf8').trim().split('\n');
+const ingress = process.argv[4] === 'backup' ? backup : primary;
+const synthetic = fs.readFileSync('/qa/devices', 'utf8');
+(async () => {
+	const b = await chromium.launch({
+		executablePath: '/usr/bin/chromium',
+		args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--disable-dev-shm-usage'],
+	});
+	const pages = [],
+		bad = [],
+		errors = [];
+	try {
+		const room = randomBytes(10).toString('hex'),
+			pw = randomBytes(14).toString('hex');
+		for (let i = 0; i < count; i++) {
+			const p = await b.newPage({ viewport: { width: 1300, height: 850 }, locale: 'en-US' });
+			pages.push(p);
+			p.setDefaultTimeout(22000);
+			p.on('pageerror', (e) => errors.push(e.name));
+			p.on('response', async (r) => {
+				if (!r.url().includes('/api/calls')) return;
+				const path = r.url().split('/').at(-1);
+				if (!r.ok()) console.log('response', i, path, r.status());
+				try {
+					const raw = await r.text();
+					if (
+						origins.some((origin) => raw.includes(origin)) ||
+						raw.includes('media-edge') ||
+						raw.includes('ORIGIN_KEY')
+					)
+						bad.push(path);
+					const data = JSON.parse(raw);
+					if (data.sessionDescription) {
+						const candidates = data.sessionDescription.sdp
+							.split('\r\n')
+							.filter((l) => l.startsWith('a=candidate:'));
+						if (!candidates.length || candidates.some((l) => l.split(' ')[4] !== ingress))
+							bad.push('not ingress');
+					}
+				} catch {}
+			});
+			await p.goto('http://localhost');
+			await p.evaluate('(function syntheticDevices' + synthetic + ')()');
+			await p.fill('#userName', 'Peer' + i);
+			await p.fill('#roomName', room);
+			await p.fill('#password', pw);
+			if (!i) {
+				await p.click('.room-policy-open');
+				await p.selectOption('#room-mode', mode);
+				await p.selectOption('#room-kind', 'standard');
+				await p.click('.room-policy [value=apply]');
+			}
+			await p.click('#login-form .login-btn');
+			await p.click('#call-toggle');
+			await p.waitForSelector('#call-ready');
+			await p.check('#call-video');
+			await p.click('#call-join');
+			await p.waitForSelector('#call-panel[data-phase=active]');
+			console.log('joined', i);
+		}
+		for (const p of pages) {
+			await p.waitForFunction(() =>
+				Array.from(document.querySelectorAll('.call-tile[data-local=false] video')).some(
+					(v) => v.videoWidth > 0 && v.currentTime > 0.5
+				)
+			);
+			await p.waitForFunction(
+				async (n) => (await checkMedia.audio()).filter((x) => x > 0).length >= n,
+				count - 1
+			);
+			const info = await p.evaluate(async () => {
+				const results = [];
+				for (const pc of checkMedia.peers.filter((p) => p.connectionState === 'connected')) {
+					const stats = await pc.getStats();
+					const selected = [...stats.values()].find(
+						(v) => v.type === 'transport' && v.selectedCandidatePairId
+					);
+					const pair = stats.get(selected?.selectedCandidatePairId);
+					results.push([
+						stats.get(pair?.localCandidateId)?.candidateType,
+						stats.get(pair?.remoteCandidateId)?.address,
+					]);
+				}
+				return results;
+			});
+			assert(info.length);
+			assert(
+				info.every(([type, addr]) => (mode !== 'relay' || type === 'relay') && addr === ingress),
+				'unexpected ICE path'
+			);
+		}
+		console.log(
+			'received camera and microphone in both directions, only expected ingress visible',
+			count
+		);
+		const [a, z] = pages;
+		await a.click('#call-share');
+		await a.check('#call-share-audio');
+		await a.click('#call-share-source');
+		await z.waitForFunction(
+			() => document.querySelector('#call-content video')?.videoWidth === 640
+		);
+		await a.waitForFunction(
+			(n) => document.querySelector('.delivery-receipt')?.textContent.includes(n + '/' + n),
+			count - 1
+		);
+		await a.click('#call-pause');
+		await z.waitForFunction(
+			() =>
+				!document.querySelector('#call-content video')?.srcObject &&
+				!document.querySelector('#call-content audio')?.srcObject
+		);
+		await a.click('#call-pause');
+		await z.waitForFunction(
+			() => document.querySelector('#call-content video')?.videoWidth === 640
+		);
+		await a.click('#call-stop-share');
+		await z.waitForFunction(() => !document.querySelector('#call-content video')?.srcObject);
+		console.log('screen with audio, pause and restore OK');
+		assert.equal(bad.length, 0);
+		assert.equal(errors.length, 0);
+		for (const [i, p] of pages.entries()) {
+			console.log('leaving', i);
+			await p.click('#call-leave', { timeout: 2000 });
+			await new Promise((r) => setTimeout(r, 1500));
+			for (const peer of pages.slice(i + 1))
+				assert.equal(await peer.getAttribute('#call-panel', 'data-phase'), 'active');
+		}
+		console.log('PASS', mode, count);
+	} catch (e) {
+		console.error('Media verification failed:', mode, count, e.name, bad.length, errors.length);
+		process.exitCode = 1;
+	} finally {
+		await b.close();
+	}
+})();

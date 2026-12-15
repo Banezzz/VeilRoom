@@ -84,13 +84,21 @@ function snapshot(room) {
 	return state;
 }
 
+function release(room, member) {
+	if (member.lease && room.meta.mediaRoute && room.meta.mediaRoute !== 'cloud')
+		room.release?.(room.meta, member.lease);
+	member.lease = null;
+}
+
 function stop(room) {
+	for (const member of room.members.values()) release(room, member);
+	room.failures = 0;
 	room.meta.meetingId = null;
 	room.meta.mode = null;
+	delete room.meta.mediaRoute;
 	room.meta.presenters = [];
 	room.meta.locked = false;
 	for (const m of room.members.values()) {
-		m.lease = null;
 		if (m.status === 'blocked') m.status = 'pending';
 	}
 }
@@ -98,7 +106,7 @@ function stop(room) {
 function leave(room, id) {
 	const member = room.members.get(id);
 	if (!active(member)) return;
-	member.lease = null;
+	release(room, member);
 	room.meta.presenters = room.meta.presenters.filter((who) => who !== id);
 	if (![...room.members.values()].some(active)) stop(room);
 }
@@ -162,6 +170,7 @@ function start(room, mode, backend) {
 		if (!authorized && !backend.publicHosts) return 'access_code';
 	}
 	room.meta.mode = mode;
+	delete room.meta.mediaRoute;
 	room.meta.meetingId = nonce();
 }
 
@@ -308,10 +317,12 @@ export class MeetingDirectory {
 		authorize = () => false,
 		available = () => false,
 		issue = () => undefined,
+		release,
 	}) {
 		this.rooms = new Map();
 		this.send = send;
 		this.backend = { publicHosts, metered, authorize, available, issue };
+		this.release = release;
 	}
 
 	// Store bounded public metadata and this socket's own seat only. No room
@@ -333,6 +344,7 @@ export class MeetingDirectory {
 		const room = this.rooms.get(channel) || { meta, members: new Map() };
 		if (room.meta.revision < meta.revision) room.meta = meta;
 		room.members.set(id, member);
+		room.release = this.release;
 		this.rooms.set(channel, room);
 	}
 
@@ -347,6 +359,7 @@ export class MeetingDirectory {
 			members: new Map(),
 		};
 		const first = !room.members.size;
+		room.release = this.release;
 		this.rooms.set(channel, room);
 		const effect = first ? {} : maintain(room, Date.now());
 		room.members.set(id, { order: room.meta.revision + 1, status: 'pending', lease: null });
@@ -380,13 +393,37 @@ export class MeetingDirectory {
 
 	// Only the server's metering path may change the room transport guard.
 	// A direct meeting is never restarted or switched behind a user's back.
+	retireRoute(channel, meetingId) {
+		const room = this.rooms.get(channel);
+		if (
+			!room ||
+			!meetingId ||
+			room.meta.meetingId !== meetingId ||
+			room.meta.mode.endsWith('direct')
+		)
+			return;
+		stop(room);
+		this.notify(room, { changed: true, event: 'route-ended' });
+	}
+
+	unavailable(channel, ticket) {
+		const room = this.rooms.get(channel);
+		if (!room || room.meta.meetingId !== ticket.meetingId || room.meta.mediaRoute) return;
+		room.meta.unavailableMode = ticket.mode;
+		this.setDirectOnly(channel, true);
+	}
+
 	setDirectOnly(channel, limited) {
 		const room = this.rooms.get(channel);
 		if (!room || Boolean(room.meta.directOnly) === limited) return;
 		room.meta.directOnly = limited;
+		if (!limited) delete room.meta.unavailableMode;
 		const ended = limited && room.meta.mode && !room.meta.mode.endsWith('direct');
 		if (ended) stop(room);
-		this.notify(room, { changed: true, event: ended ? 'budget' : undefined });
+		this.notify(room, {
+			changed: true,
+			event: ended ? (room.meta.unavailableMode ? 'route-ended' : 'budget') : undefined,
+		});
 	}
 
 	redeem(id, msg) {

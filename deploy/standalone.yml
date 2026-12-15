@@ -1,0 +1,30 @@
+services:
+  web:
+    build:
+      context: ..
+      args:
+        MEDIA_BUILD: managed
+    restart: unless-stopped
+    ports: ["127.0.0.1:8080:80"]
+    environment:
+      MEDIA_PROVIDER: self-hosted
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?set the canonical HTTPS origin}
+      CALL_HOST_ACCESS: ${CALL_HOST_ACCESS:-restricted}
+      MEDIA_NODES_FILE: /run/secrets/pool
+      MEDIA_TICKET_KEY_FILE: /run/secrets/tickets
+      CALL_USAGE_CODE_FILE: /run/secrets/operator
+      CALL_ACCESS_CODE_FILE: /run/secrets/calls
+    secrets: [pool,tickets,operator,calls]
+    logging:
+      driver: none
+    ulimits:
+      core: 0
+secrets:
+  pool:
+    file: ${POOL_FILE:?external file required}
+  tickets:
+    file: ${TICKET_KEY_FILE:?external file required}
+  operator:
+    file: ${OPERATOR_FILE:?external file required}
+  calls:
+    file: ${CALLS_FILE:?external file required}

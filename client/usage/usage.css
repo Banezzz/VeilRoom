@@ -251,3 +251,9 @@ footer div { color: var(--ink); font-weight: 500; }
 
 .brand small { font-size: 11px; font-weight: 500; letter-spacing: 0; opacity: .76; }
 @media (max-width: 450px) { .brand small { display: none; } }
+
+#node-panel article{margin-top:20px;border-top:1px solid var(--line)}
+#node-panel .node-policy{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+#node-panel label{font-size:13px;flex:1 1 130px}
+#node-panel :is(input,select){width:100%;display:block;margin-top:5px}
+#node-panel[hidden],#cloud-report[hidden]{display:none}

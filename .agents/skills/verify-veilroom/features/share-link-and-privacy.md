@@ -53,6 +53,8 @@ Preconditions:
 
 - **Safety number and client status.** Expand the shield dialog. Confirm the QR is local, mismatches clear the verified state and a code from the opposite peer matches. The privacy center must lose that marker after an identity change. Verify the build status changes only after an explicit check, and permissions do not request capture.
 
+- **Private media.** Compare all advertised and selected remote ICE candidates against the configured public gateway in the isolated lab. Reject internal hosts, unexpected related addresses and control-service names. Keep raw SDP and endpoint inventories out of evidence.
+
 ## Gotchas
 
 - Treat a room invitation as a chat credential. Redact the entire fragment. A link does not confer host rights or bypass meeting approval. The relay processes meeting metadata. TURN sees addresses and timing, and the SFU receives negotiation metadata. Never include credentials or raw SDP in screenshots or reports.
