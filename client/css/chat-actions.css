@@ -100,13 +100,15 @@
 }
 .note-bar {
 	display: flex;
-	flex: 1 0 100%;
+	flex: 0 0 100%;
 	align-items: center;
 	flex-wrap: wrap;
 	gap: 4px;
 	box-sizing: border-box;
 	min-width: 0;
-	max-width: min(100%, 938px);
+	/* Always reserve the first row, including on wide screens. Match the
+		composer below (880px field + 6px gap + 44px send button). */
+	padding-inline: max(0px, (100% - 930px) / 2);
 }
 .note-bar button,
 .chat-sheet button,
@@ -300,9 +302,6 @@
 }
 .note-list a {
 	color: var(--accent-500);
-}
-#chat-container.meeting-view .chat-input-area .note-bar {
-	max-width: 100%;
 }
 #chat-container.meeting-view #chat-area .bubble.other {
 	max-width: 100%;

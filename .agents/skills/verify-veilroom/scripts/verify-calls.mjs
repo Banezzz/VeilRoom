@@ -191,7 +191,23 @@ export async function verifyCalls(pages, timeout, screenshot) {
 		carol,
 		"document.querySelector('.call-presentation').hidden && !document.querySelector('.call-presentation video').srcObject"
 	);
+	// Return from the side pane on a wide screen with the original draft.
+	await alice.send('Emulation.setDeviceMetricsOverride', {width:1880,height:910,deviceScaleFactor:1,mobile:false});
+	await click(alice, 'chat');
+	await wait(alice,"document.querySelector('#chat-container').dataset.callSide === 'chat'");
+	await alice.eval("document.querySelector('.input-message-input').textContent = 'draft'");
 	await click(alice, 'leave');
+	await wait(alice,`(() => {
+		const box = selector => document.querySelector(selector).getBoundingClientRect();
+		const input = box('.chat-input-wrapper'), bar = box('.note-bar');
+		const outer = box('.chat-input-area'), send = box('.send-message-btn');
+		return input.width >= 850 && input.top >= bar.bottom &&
+			Math.abs(input.left + send.right - outer.left - outer.right) <= 3 &&
+			document.querySelector('.input-message-input').textContent === 'draft';
+	})()`);
+	await alice.eval("document.querySelector('.input-message-input').textContent = ''");
+	await alice.send('Emulation.clearDeviceMetricsOverride');
+	console.log('  [PASS] Full-width composer restored after closing the in-call chat');
 	await wait(bob, `document.querySelectorAll('${remote}').length === 1`);
 	// Confirm only this synthetic participant's intentional reload. A real user
  // still gets the chance to cancel an accidental navigation.
