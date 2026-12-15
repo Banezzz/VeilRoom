@@ -222,7 +222,7 @@ export function createRoomCall(room, render, available) {
 		return room.chat.sendCallSignal(id, {
 			type,
 			mode: s.mode,
-			session: s.nonce,
+			session: s.peers.get(id)?.localSession || s.nonce,
 			meetingId: s.meetingId,
 			target: s.peers.get(id)?.session,
 			data,
@@ -727,13 +727,13 @@ export function createRoomCall(room, render, available) {
 		select(s);
 		render();
 	}
-	function attach(s, id, info) {
+	function attach(s, id, info, localSession = s.peers.get(id)?.localSession || s.nonce) {
 		if (
 			session !== s ||
 			s.phase !== 'active' ||
 			s.reconnecting ||
 			info.mode !== s.mode ||
-			info.session === s.nonce ||
+			info.session === localSession ||
 			!isMember(id)
 		)
 			return;
@@ -752,6 +752,7 @@ export function createRoomCall(room, render, available) {
 		if (s.peers.size >= s.profile.limit - 1) return;
 		p = {
 			...info,
+			localSession,
 			id,
 			name: room.userMap?.[id]?.username || '',
 			stream: null,
@@ -788,7 +789,7 @@ export function createRoomCall(room, render, available) {
 				config: s.config,
 				voiceOnly: s.profile.voiceOnly,
 				offerer: s.local.id < id,
-				localSession: s.nonce,
+				localSession,
 				remoteSession: info.session,
 				remoteId: id,
 				stream: s.stream,
@@ -896,7 +897,7 @@ export function createRoomCall(room, render, available) {
 			return;
 		}
 		const peer = s.peers.get(id);
-		if (!peer || msg.target !== s.nonce || peer.session !== msg.session) return;
+		if (!peer || msg.target !== peer.localSession || peer.session !== msg.session) return;
 		if (
 			type === 'displayReceipt' &&
 			s.local?.screen &&
@@ -1391,11 +1392,24 @@ export function createRoomCall(room, render, available) {
 			audio.setMuted(s.local.muted);
 			s.stream.addTrack(audio.track);
 			await fanout(s, 'setAudio', audio.track);
+			if (session !== s || s.audio !== audio) return;
+			if (unmute && s.profile.connection === 'direct') {
+				// A listener may have exhausted the ICE timeout before granting
+				// capture. Closed connections cannot restart. Give only those
+				// pairs fresh signaling identities, transforms and sender keys.
+				let restored = 0;
+				for (const [id, peer] of s.peers) {
+					if (!peer.failed) continue;
+					const info = invites.get(id);
+					if (!info || info.session !== peer.session || !isMember(id)) continue;
+					restored++;
+					peer.observation?.cancel();
+					s.peers.delete(id);
+					attach(s, id, info, crypto.randomUUID());
+				}
+				if (s.peers.size > restored) networkChange();
+			}
 			broadcast(s);
-			// Only a listener's explicit first mic grant can change the set of
-			// available direct ICE candidates. Do not restart on device changes.
-			if (unmute && s.profile.connection === 'direct' && session === s && s.audio === audio)
-				networkChange();
 		} catch {
 			if (committed) fail(s, networkError());
 			else if (!signal.aborted) {

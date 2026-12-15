@@ -16,7 +16,8 @@ const synthetic =
 	'(function syntheticDevices' +
 	source.split('function syntheticDevices')[1].split('const click = (page, id)')[0] +
 	')()';
-const upgrade = process.argv[2] === '--upgrade';
+const late = process.argv[2] === '--late-upgrade';
+const upgrade = late || process.argv[2] === '--upgrade';
 const mixed = upgrade || process.argv[2] === '--mixed';
 const scenarios = mixed
 	? [
@@ -291,6 +292,14 @@ try {
 						(pc) => pc.localDescription && pc.remoteDescription && pc.signalingState === 'stable'
 					)
 				);
+				if (late) {
+					phase = 'wait for unavailable listener route to time out';
+					await listener.waitForFunction(
+						() => window.checkMedia.peers.some((pc) => pc.connectionState === 'closed'),
+						null,
+						{ timeout: 45000 }
+					);
+				}
 				assert.equal(await listener.evaluate(() => window.checkMedia.captured.length), 0);
 				phase = 'enable microphone and camera after listen-only negotiation';
 				await listener.click('#call-mute');
@@ -374,7 +383,13 @@ try {
 				'PASS',
 				device,
 				versions.join(' / '),
-				upgrade ? 'listen-only upgrade' : mobile ? 'emulation' : 'desktop engine'
+				late
+					? 'expired listener upgrade'
+					: upgrade
+						? 'listen-only upgrade'
+						: mobile
+							? 'emulation'
+							: 'desktop engine'
 			);
 		} catch (error) {
 			failed = true;

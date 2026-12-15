@@ -341,6 +341,9 @@ export function createCallView(actions) {
 							? tr('directOnly')
 							: tr(current.mode + 'Info')
 		);
+		if (ready && available && direct && get('listen').checked && !mt?.directOnly) {
+			setText(get('info'), get('info').textContent + ' ' + tr('listenerRoute'));
+		}
 		get('code').hidden = !ready || !needCode;
 		code.disabled = get('code').hidden;
 		if (code.disabled) code.value = '';
