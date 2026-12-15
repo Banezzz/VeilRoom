@@ -193,8 +193,19 @@ export async function verifyCalls(pages, timeout, screenshot) {
 	);
 	await click(alice, 'leave');
 	await wait(bob, `document.querySelectorAll('${remote}').length === 1`);
-	await carol.send('Page.reload');
+	// Confirm only this synthetic participant's intentional reload. A real user
+ // still gets the chance to cancel an accidental navigation.
+ let reloading = true;
+ carol.cdp.onEvent(msg=>{
+ if(reloading && msg.sessionId===carol.sessionId && msg.method==='Page.javascriptDialogOpening' && msg.params?.type==='beforeunload'){
+ reloading=false;
+ console.log('  [PASS] Active call requested confirmation before reload');
+ void carol.send('Page.handleJavaScriptDialog',{accept:true});
+ }
+ });
+ await carol.send('Page.reload');
 	await wait(bob, `document.querySelectorAll('${remote}').length === 0`);
+ reloading=false;
 	await click(bob, 'leave');
 	for (const page of [alice, bob]) {
 		assert.equal(
