@@ -1,0 +1,210 @@
+import { control, edgeSDP } from '../shared/media-gateway.js';
+import { budgetSnapshot } from './traffic.js';
+const secret = /^[a-f0-9]{64}$/;
+const denied = { mode: 'direct', nodes: [] };
+export function providers(env) {
+	const mode = env.MEDIA_PROVIDER ?? 'cloudflare';
+	if (mode === 'cloudflare') return { mode, nodes: [] };
+	if (!['self-hosted', 'hybrid'].includes(mode)) return denied;
+	try {
+		const nodes = JSON.parse(env.MEDIA_NODES);
+		if (
+			!Array.isArray(nodes) ||
+			!nodes.length ||
+			nodes.length > 5 ||
+			env.MEDIA_TICKET_KEY === env.CALL_USAGE_CODE ||
+			env.MEDIA_TICKET_KEY === env.CALL_ACCESS_CODE ||
+			!secret.test(env.MEDIA_TICKET_KEY)
+		)
+			return denied;
+		const ids = new Set(),
+			keys = new Set([env.MEDIA_TICKET_KEY, env.CALL_ACCESS_CODE, env.CALL_USAGE_CODE]);
+		for (const n of nodes) {
+			const url = new URL(n.control);
+			if (
+				typeof n.id !== 'string' ||
+				!/^n[1-9][0-9]{0,3}$/.test(n.id) ||
+				ids.has(n.id) ||
+				!secret.test(n.key) ||
+				keys.has(n.key) ||
+				url.origin !== n.control ||
+				!(
+					url.protocol === 'https:' ||
+					(url.protocol === 'http:' &&
+						env.PUBLIC_ORIGIN === 'http://localhost' &&
+						['media-edge-1', 'media-edge-2'].includes(url.hostname))
+				) ||
+				!/^([0-9]{1,3}\.){3}[0-9]{1,3}$/.test(n.ingress) ||
+				n.ingress.split('.').some((s) => String(Number(s)) !== s || Number(s) > 255) ||
+				(!n.turn && !n.sfu) ||
+				typeof n.turn !== 'boolean' ||
+				typeof n.sfu !== 'boolean'
+			)
+				return denied;
+			ids.add(n.id);
+			keys.add(n.key);
+		}
+		return { mode, nodes };
+	} catch {
+		return denied;
+	}
+}
+const finite = (v) => Number.isFinite(v) && v >= 0;
+export async function inspectNode(node, edit) {
+	const start = Date.now();
+	try {
+		const r = await control(node, edit ? { op: 'policy', ...edit } : { op: 'health' }, 2500);
+		const keys = [
+			'load',
+			'mbps',
+			'capacity',
+			'usedGB',
+			'limitGB',
+			'rooms',
+			'sessions',
+			'maxSessions',
+			'weight',
+			'uptime',
+			'loss',
+			'jitter',
+		];
+		if (
+			!keys.every((k) => finite(r[k])) ||
+			r.capacity <= 0 ||
+			r.maxSessions < 1 ||
+			r.weight <= 0 ||
+			!['active', 'drain', 'off'].includes(r.state) ||
+			r.ingress !== node.ingress
+		)
+			throw Error();
+		// No address, URL, raw errors, secrets or node-supplied labels in the operator UI.
+		return {
+			id: node.id,
+			ok: true,
+			ms: Date.now() - start,
+			state: r.state,
+			exhausted: r.exhausted === true,
+			turn: node.turn && r.turn === true,
+			sfu: node.sfu && r.sfu === true,
+			...Object.fromEntries(keys.map((k) => [k, r[k]])),
+		};
+	} catch {
+		return { id: node.id, ok: false };
+	}
+}
+export function score(n) {
+	return (
+		(35 * Math.min(1, n.ms / 500) +
+			25 * Math.min(1, n.loss / 10) +
+			15 * Math.min(1, n.jitter / 100) +
+			10 * Math.min(1, n.mbps / n.capacity) +
+			5 * Math.min(1, n.load) +
+			10 * (n.limitGB ? Math.min(1, n.usedGB / n.limitGB) : 0)) /
+		n.weight
+	);
+}
+export function eligible(n, kind, current = false) {
+	return (
+		n.ok &&
+		!n.exhausted &&
+		n[kind] &&
+		n.state !== 'off' &&
+		(!n.limitGB || n.usedGB < n.limitGB) &&
+		(current ||
+			(n.state === 'active' && n.mbps < n.capacity && n.sessions < n.maxSessions && n.load < 1))
+	);
+}
+export async function chooseRoute(env, mode, cloudReady) {
+	const config = providers(env);
+	const kind = mode.endsWith('sfu') ? 'sfu' : 'turn';
+	const reports = await Promise.all(config.nodes.filter((n) => n[kind]).map((n) => inspectNode(n)));
+	const candidates = reports.filter((n) => eligible(n, kind)).sort((a, b) => score(a) - score(b));
+	const best = candidates[0];
+	if (
+		config.mode === 'hybrid' &&
+		cloudReady &&
+		env.CALL_ANALYTICS_TOKEN &&
+		env.CALL_ACCOUNT_ID &&
+		env.CALL_USAGE_CODE
+	) {
+		try {
+			const report = await budgetSnapshot(env);
+			const gb = (report.account.turnBytes + report.account.sfuBytes) / 1e9;
+			const threshold = gb < 600 ? 45 : gb < 750 ? 70 : gb < 800 ? 90 : Infinity;
+			if (
+				!report.blocked &&
+				(!report.videoBlocked || mode.startsWith('voice-')) &&
+				gb < 900 &&
+				(!best || score(best) > threshold)
+			)
+				return 'cloud';
+		} catch {
+			/* No unmetered fallback on a failed read. */
+		}
+	}
+	return best?.id || null;
+}
+
+// Pin once in the authoritative room. Never read a provider or route from a browser.
+export async function selectRoute(env, room, ticket, cloudReady) {
+	const cfg = providers(env);
+	if (!cfg.nodes.length) return cfg.mode === 'cloudflare' ? 'cloud' : null;
+	const meta = room.mediaMeta(ticket);
+	if (!meta || meta.meetingId !== ticket.meetingId) return null;
+	if (meta.mediaRoute) return meta.mediaRoute;
+	const route = await chooseRoute(env, ticket.mode, cloudReady);
+	if (meta.meetingId !== ticket.meetingId || !room.activePermit(ticket)) return null;
+	if (!meta.mediaRoute && !route) room.noRoute?.(ticket);
+	if (!meta.mediaRoute && route) {
+		meta.mediaRoute = route;
+		meta.revision++;
+		room.persistMedia(ticket);
+	}
+	return meta.mediaRoute || null;
+}
+export async function nodeRequest(node, ticket, action, sessionId, body) {
+	const r = await control(node, {
+		op: action,
+		sessionId,
+		body,
+		scope: ticket.meetingId,
+		owner: ticket.epoch,
+		expires: ticket.expires,
+	});
+	if (action === 'turn') {
+		if (!/^[0-9]+:[0-9a-f]{32}$/.test(r.username) || !r.credential) throw Error();
+		return {
+			iceServers: [
+				{
+					urls: ['udp', 'tcp'].map((proto) => 'turn:' + node.ingress + ':3478?transport=' + proto),
+					username: r.username,
+					credential: r.credential,
+				},
+			],
+			ttl: r.ttl,
+		};
+	}
+	if (action === 'session') return { sessionId: r.sessionId };
+	const payload = {};
+	if (r.sessionDescription)
+		payload.sessionDescription = edgeSDP(r.sessionDescription, node.ingress, 51000, 51126);
+	if (r.tracks)
+		payload.tracks = r.tracks.map(({ mid, trackName, sessionId, errorCode }) => ({
+			mid,
+			trackName,
+			sessionId,
+			errorCode,
+		}));
+	if (r.requiresImmediateRenegotiation) payload.requiresImmediateRenegotiation = true;
+	return payload;
+}
+
+export function releaseSeat(env, meta, lease) {
+	const node = providers(env).nodes.find((n) => n.id === meta.mediaRoute);
+	if (!node || !meta.mode?.endsWith('sfu')) return;
+	return control(
+		node,
+		{ op: 'release', scope: meta.meetingId, owner: lease.epoch, expires: lease.until },
+		3000
+	).catch(() => {});
+}

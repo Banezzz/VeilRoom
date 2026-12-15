@@ -30,3 +30,7 @@ new_sqlite_classes = ["ChatRoom"]
 
 # Optional /stats operator panel and spending controls are described in README.
 # Keep credentials in Worker Secrets and deployment-specific values out of forks.
+
+# Optional independent media gateways: docs/private-media.en.md
+# Set MEDIA_PROVIDER per deployment. MEDIA_NODES and MEDIA_TICKET_KEY are secrets.
+# Never commit real inventories or host addresses here.

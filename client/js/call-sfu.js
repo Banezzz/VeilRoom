@@ -94,7 +94,7 @@ async function connect(accessCode, signal, fail) {
 		throw new Error('Invalid SFU session');
 	const pc = new RTCPeerConnection({
 		bundlePolicy: 'max-bundle',
-		iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }],
+		iceServers: session.selfHosted ? [] : [{ urls: 'stun:stun.cloudflare.com:3478' }],
 	});
 	let offline;
 	const close = () => {
@@ -113,6 +113,7 @@ async function connect(accessCode, signal, fail) {
 		pc,
 		close,
 		sessionId: session.sessionId,
+		selfHosted: session.selfHosted===true,
 		ready: () =>
 			waitFor(pc, 'connectionstatechange', () => pc.connectionState === 'connected', signal, 15000),
 		api: (op, body) => request(accessCode, signal, session, op, body),
@@ -122,7 +123,12 @@ async function connect(accessCode, signal, fail) {
 async function closeTracks(connection, entries, signal) {
 	const { pc, api } = connection;
 	const tracks = entries.map(({ transceiver }) => ({ mid: transceiver.mid }));
-	for (const { transceiver } of entries) transceiver.stop();
+	// Private SFU receivers keep an inactive BUNDLE section. Recycling a
+	// rejected leading m-line may break RTCP mux when the focus changes.
+	for (const { transceiver } of entries) {
+		if (connection.selfHosted && !transceiver.sender.track) transceiver.direction = 'inactive';
+		else transceiver.stop();
+	}
 	const sessionDescription = await localSDP(pc, await pc.createOffer(), signal);
 	const result = await api('tracks/close', { tracks, sessionDescription, force: false });
 	await pc.setRemoteDescription(result.sessionDescription);

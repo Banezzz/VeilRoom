@@ -1,3 +1,4 @@
+import { providers, inspectNode, eligible, releaseSeat, chooseRoute } from './providers.js';
 import { isMeter, createMeter, recordTraffic, budgetSnapshot } from './traffic.js';
 import { Buffer } from 'node:buffer';
 import { handleCallRequest, meetingAccess } from './calls.js';
@@ -109,7 +110,7 @@ const STATS_ASSET = /^\/assets\/(?:usage-[\w-]+\.(?:js|css)|modulepreload-polyfi
 
 async function statsResponse(request, env, url) {
 	let response;
-	if (['/stats/api/usage','/stats/api/policy'].includes(url.pathname)) {
+	if (['/stats/api/usage','/stats/api/policy','/stats/api/nodes'].includes(url.pathname)) {
 		response = await handleCallRequest(request, env, url);
 	} else if (
 		(request.method === 'GET' || request.method === 'HEAD') &&
@@ -213,7 +214,11 @@ export class ChatRoom {
 		}
 		this.meetings = new MeetingDirectory({
 			...meetingAccess(env, this.objectId),
-			send: (id, frame) => this._sendEncryptedToClient(id, frame)
+			release: (meta, lease) => {
+				const task = releaseSeat(env, meta, lease);
+				if (task) this.state.waitUntil(task);
+			},
+			send: (id, frame) => this._sendEncryptedToClient(id, frame),
 		});
 
 		this.clients = Object.create(null);
@@ -454,21 +459,85 @@ export class ChatRoom {
 	}
 
 	// The bearer ticket locates a socket but cannot outlive its active seat.
-	enforceLimit(id,blocked) {
-		const channel=this.clients[id]?.channel;
-		if(channel)this.meetings.setDirectOnly(channel,blocked);
+	noRoute(ticket) {
+		this.meetings.unavailable(this.clients[ticket.memberId]?.channel, ticket);
+	}
+
+	mediaMeta(ticket) {
+		const channel = this.clients[ticket.memberId]?.channel;
+		return this.meetings.rooms.get(channel)?.meta;
+	}
+
+	persistMedia(ticket) {
+		const channel = this.clients[ticket.memberId]?.channel;
+		for (const id of this.meetings.rooms.get(channel)?.members.keys() || [])
+			this._persistAttachment(id);
+	}
+
+	enforceLimit(id, blocked) {
+		const channel = this.clients[id]?.channel;
+		if (channel && providers(this.env).nodes.length) {
+			const meta = this.meetings.rooms.get(channel)?.meta;
+			if (blocked && meta?.mediaRoute === 'cloud')
+				this.meetings.retireRoute(channel, meta.meetingId);
+		} else if (channel) this.meetings.setDirectOnly(channel, blocked);
 	}
 
 	async checkLimit(channel) {
-		const room=this.meetings.rooms.get(channel);
-		if(!room || !this.meetings.backend.metered || room.checkedAt>Date.now()-20000)return;
-		room.checkedAt=Date.now();
-		let blocked=true;
-		try { blocked=(await budgetSnapshot(this.env)).blocked; } catch {
+		const room = this.meetings.rooms.get(channel);
+		if (!room || !this.meetings.backend.metered || room.checkedAt > Date.now() - 20000) return;
+		room.checkedAt = Date.now();
+		const pool = providers(this.env);
+		if (pool.nodes.length) {
+			const { mediaRoute, meetingId, mode } = room.meta;
+			if (!meetingId && room.meta.unavailableMode) {
+				const missing = room.meta.unavailableMode;
+				const cloud = missing.endsWith('sfu')
+					? this.env.SFU_APP_SECRET
+					: this.env.TURN_KEY_API_TOKEN;
+				const candidate = await chooseRoute(this.env, missing, !!cloud);
+				if (
+					candidate &&
+					room === this.meetings.rooms.get(channel) &&
+					room.meta.unavailableMode === missing &&
+					!room.meta.meetingId
+				)
+					this.meetings.setDirectOnly(channel, false);
+				return;
+			}
+			if (!mediaRoute || !meetingId) return;
+			if (mediaRoute === 'cloud') {
+				try {
+					const r = await budgetSnapshot(this.env);
+					if (r.blocked || r.account.turnBytes + r.account.sfuBytes >= 900e9)
+						this.meetings.retireRoute(channel, meetingId);
+				} catch {
+					/* Missing analytics never enables issuance. */
+				}
+			} else {
+				const node = pool.nodes.find((n) => n.id === mediaRoute);
+				const health = node && (await inspectNode(node));
+				if (this.meetings.rooms.get(channel)?.meta.meetingId !== meetingId) return;
+				if (health && eligible(health, mode.endsWith('sfu') ? 'sfu' : 'turn', true))
+					room.failures = 0;
+				else if (
+					!node ||
+					health?.state === 'off' ||
+					health?.exhausted ||
+					(room.failures = (room.failures || 0) + 1) >= 2
+				)
+					this.meetings.retireRoute(channel, meetingId);
+			}
+			return;
+		}
+		let blocked = true;
+		try {
+			blocked = (await budgetSnapshot(this.env)).blocked;
+		} catch {
 			// A failed analytics request blocks issuance but cannot signal exhaustion.
 			return;
 		}
-		if(this.meetings.rooms.get(channel)===room)this.meetings.setDirectOnly(channel,blocked);
+		if (this.meetings.rooms.get(channel) === room) this.meetings.setDirectOnly(channel, blocked);
 	}
 
 	activePermit(ticket) {
