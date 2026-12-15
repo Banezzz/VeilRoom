@@ -116,6 +116,40 @@ const labels = new Map(
 		preview: ['本地预览', 'Preview'],
 		testMic: ['测试麦克风', 'Test microphone'],
 		stopTest: ['停止测试', 'Stop test'],
+		retryMic: ['重试检测', 'Retry mic'],
+		micRetryUnfiltered: ['关闭降噪并重试', 'Turn off AI noise reduction and retry'],
+		micFilterError: [
+			'本地 AI 降噪无法启动，检测已停止。',
+			'Local AI noise reduction could not start. The check stopped.',
+		],
+		micStarting: ['正在申请麦克风权限…', 'Requesting microphone access…'],
+		micPreparing: ['正在准备麦克风…', 'Preparing microphone…'],
+		micListen: [
+			'请说几句话。仅检测音量，不录音、不回放。',
+			'Speak now. The meter checks volume without recording or playback.',
+		],
+		micHeard: ['已检测到声音。', 'Sound detected.'],
+		micQuiet: [
+			'暂未检测到声音，请靠近麦克风说话。',
+			'No sound yet. Try speaking closer to the microphone.',
+		],
+		micSilent: [
+			'未检测到声音。请检查耳机和所选麦克风，靠近麦克风重试。',
+			'No sound detected. Check mute, Bluetooth audio or your selected microphone.',
+		],
+		micRecovering: ['音频暂停，正在恢复…', 'Audio paused. Resuming…'],
+		micInterrupted: [
+			'麦克风输入中断。请结束其他占用麦克风的通话后重试。',
+			'Microphone interrupted. End other calls using the microphone and retry.',
+		],
+		micDenied: [
+			'请在浏览器的网站设置中允许使用麦克风，然后重试。',
+			'Allow microphone access in the browser’s site settings and retry.',
+		],
+		micUnavailable: [
+			'麦克风不可用。请检查设备或切换麦克风后重试。',
+			'Microphone unavailable. Check or switch your microphone and retry.',
+		],
 		output: ['扬声器', 'Speakers'],
 		testSpeaker: ['测试扬声器', 'Test speakers'],
 		system: ['系统默认', 'System default'],

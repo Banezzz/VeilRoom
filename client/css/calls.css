@@ -1260,12 +1260,14 @@
 	width: 100%;
 	height: 20px;
 }
+.call-mic-result,
 #call-test-result {
 	color: var(--text-secondary);
 	display: block;
 	padding-top: 5px;
 	font-size: 12px;
 }
+.call-mic-result:empty,
 #call-test-result:empty {
 	display: none;
 }

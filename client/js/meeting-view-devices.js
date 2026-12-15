@@ -1,5 +1,5 @@
 import { liveSummary } from './call-insights.js';
-import { button, tr, setText } from './meeting-view-ui.js';
+import { button, label, tr, setText } from './meeting-view-ui.js';
 
 import { getCurrentLanguage } from './util.i18n.js';
 import { blurredCamera, validBackground } from './local-effects.js';
@@ -80,6 +80,7 @@ export const deviceSettings = `
 		${button('switch-camera', 'camera', 'facing', true)}
 		${button('test-net', 'wifi', 'network', true)}
 	</div>
+	<output class="call-mic-result" id="call-mic-result" role="status"></output>
 	${effects}
 	<div id="call-device-message" role="status"></div>`;
 
@@ -127,7 +128,7 @@ export function createDevices(get, actions, setOutput, notify) {
 	const sinkSupported = typeof HTMLMediaElement.prototype.setSinkId === 'function';
 	const tones = new Set();
 	let state;
-	let test;
+	let test, micResult;
 	let videoRequest;
 	let cameraFacing = '';
 	// iOS may expose one device even though both lens directions are available.
@@ -329,75 +330,164 @@ export function createDevices(get, actions, setOutput, notify) {
 		}
 	}
 
-	function stopTest() {
-		if (test) {
-			test.abort.abort();
-			if (!test.device) stop(test.stream);
-			test.context?.close().catch(() => {});
-			clearInterval(test.timer);
-			clearTimeout(test.end);
-			test = null;
+	function micStatus(key) {
+		if (micResult === key) return;
+		micResult = key;
+		for (const node of [get('quick-mic-result'), get('mic-result')]) {
+			if (key) node.dataset.callLabel = key;
+			else delete node.dataset.callLabel;
+			setText(node, key ? tr(key) : '');
+		}
+	}
+	function micButton(action) {
+		for (const [id, initial] of [
+			['quick-mic', 'quickMic'],
+			['test-mic', 'testMic'],
+		]) {
+			const key = action || initial;
+			const button = get(id);
+			const span = button.querySelector('span');
+			button.dataset.tip = span.dataset.callLabel = key;
+			label(button, tr(key));
+			setText(span, tr(key));
+		}
+	}
+	function stopTest(result) {
+		const probe = test;
+		test = null;
+		if (probe) {
+			clearInterval(probe.timer);
+			clearTimeout(probe.end);
+			probe.abort.abort();
+			probe.source?.disconnect();
+			stop(probe.stream);
+			if (probe.context?.state !== 'closed') probe.context?.close().catch(() => {});
 		}
 		quickVolume.hidden = volume.hidden = true;
-		setText(get('quick-mic').querySelector('span'), tr('quickMic'));
-		volume.value = 0;
-		setText(get('test-mic').querySelector('span'), tr('testMic'));
+		quickVolume.value = volume.value = 0;
+		micStatus(result);
+		micButton(
+			result === 'micFilterError'
+				? 'micRetryUnfiltered'
+				: result && result !== 'micHeard'
+					? 'retryMic'
+					: ''
+		);
 	}
-	const audioContext = () => new (window.AudioContext || window.webkitAudioContext)();
+	const audioContext = (options) => new (window.AudioContext || window.webkitAudioContext)(options);
 	async function testMic() {
-		if (test) return stopTest();
+		if (test) return stopTest(test.heard ? 'micHeard' : '');
 		if (get('listen').checked || state?.phase !== 'idle') return;
-		const probe = { abort: new AbortController() };
+		// Only this explicitly labelled retry may opt out of a failed filter.
+		if (micResult === 'micFilterError') noise.checked = false;
+		const probe = { abort: new AbortController(), heard: false };
 		test = probe;
-		showResult('');
-		setText(get('test-mic').querySelector('span'), tr('stopTest'));
-		setText(get('quick-mic').querySelector('span'), tr('stopTest'));
+		micButton('stopTest');
+		micStatus('micStarting');
+		const fail = () => {
+			if (test === probe) stopTest('micInterrupted');
+		};
 		try {
-			const ctx = audioContext();
+			// Unlock in the click, then check again after the iOS permission sheet closes.
+			const filtered = noise.checked;
+			const ctx = audioContext(filtered ? { sampleRate: 48000 } : undefined);
 			probe.context = ctx;
 			ctx.resume().catch(() => {});
 			const stream = await navigator.mediaDevices.getUserMedia({
 				audio: {
-					noiseSuppression: !noise.checked,
+					noiseSuppression: !filtered,
 					...(mic.value ? { deviceId: { exact: mic.value } } : {}),
 				},
 				video: false,
 			});
 			if (test !== probe) return stop(stream);
 			probe.stream = stream;
-			const fail = () => {
+			const raw = stream.getAudioTracks()[0];
+			if (!raw || raw.readyState !== 'live') return fail();
+			const signal = probe.abort.signal;
+			raw.addEventListener('ended', fail, { signal });
+			micStatus('micPreparing');
+			let blockedAt, started, node, samples, lastState;
+			// A pending resume() is not proof of a running graph. Bound each interruption
+			// and never reacquire the microphone without a new user gesture.
+			const measure = () => {
 				if (test !== probe) return;
-				stopTest();
-				hint(tr('deviceError'));
+				const now = performance.now();
+				if (ctx.state === 'closed' || raw.readyState !== 'live') return fail();
+				const paused = ctx.state !== 'running';
+				if (paused && lastState !== ctx.state) ctx.resume().catch(() => {});
+				lastState = ctx.state;
+				if (paused || raw.muted) {
+					probe.heard = false;
+					quickVolume.value = volume.value = 0;
+					if (blockedAt === undefined) {
+						blockedAt = now;
+						micStatus('micRecovering');
+					}
+					if (now - blockedAt >= 2500) fail();
+					return;
+				}
+				if (blockedAt !== undefined) {
+					blockedAt = undefined;
+					started = now;
+				}
+				if (!node) return;
+				node.getFloatTimeDomainData(samples);
+				let power = 0;
+				for (const sample of samples) power += sample * sample;
+				const rms = Math.sqrt(power / samples.length);
+				// Scale quiet speech logarithmically so a phone mic isn't visually flat.
+				quickVolume.value = volume.value = Math.max(
+					0,
+					Math.min(1, 1 + Math.log10(Math.max(rms, 1e-4)) / 4)
+				);
+				if (rms >= 0.0002) probe.heard = true;
+				const elapsed = now - started;
+				if (!probe.heard && elapsed >= 8000) return stopTest('micSilent');
+				micStatus(probe.heard ? 'micHeard' : elapsed >= 3000 ? 'micQuiet' : 'micListen');
 			};
-			probe.device = await createLocalAudio(stream.getAudioTracks()[0], {
-				signal: probe.abort.signal,
-				muted: false,
-				noise: noise.checked,
-				mutedDetection: false,
-				onNotice: hint,
-				onFailure: fail,
-			});
+			probe.timer = setInterval(measure, 80);
+			measure();
 			if (test !== probe) return;
-			const node = ctx.createAnalyser();
-			node.fftSize = 512;
-			ctx.createMediaStreamSource(new MediaStream([probe.device.track])).connect(node);
-			const data = new Float32Array(node.fftSize);
+			let source = stream;
+			if (filtered) {
+				let device;
+				try {
+					device = await createLocalAudio(raw, {
+						signal,
+						muted: false,
+						noise: true,
+						mutedDetection: false,
+						preflightContext: ctx,
+						onNotice: hint,
+						onFailure: fail,
+					});
+				} catch {
+					if (test === probe) stopTest('micFilterError');
+					return;
+				}
+				if (test !== probe) return;
+				source = new MediaStream([device.track]);
+			}
+			node = ctx.createAnalyser();
+			node.fftSize = 2048;
+			probe.source = ctx.createMediaStreamSource(source);
+			probe.source.connect(node);
+			samples = new Float32Array(node.fftSize);
 			quickVolume.hidden = volume.hidden = false;
-			probe.timer = setInterval(() => {
-				node.getFloatTimeDomainData(data);
-				const power = data.reduce((sum, v) => sum + v * v, 0);
-				quickVolume.value = volume.value = Math.min(1, Math.sqrt(power / data.length) * 7);
-			}, 80);
-			probe.end = setTimeout(stopTest, 15000);
-			stream.getAudioTracks()[0].onended = () => {
-				if (test === probe) stopTest();
-			};
-			enumerate();
-		} catch {
+			started = performance.now();
+			measure();
 			if (test !== probe) return;
-			stopTest();
-			showResult(tr('deviceError'));
+			probe.end = setTimeout(() => {
+				if (test === probe)
+					stopTest(
+						blockedAt !== undefined ? 'micInterrupted' : probe.heard ? 'micHeard' : 'micSilent'
+					);
+			}, 15000);
+			enumerate();
+		} catch (error) {
+			if (test !== probe) return;
+			stopTest(error?.name === 'NotAllowedError' ? 'micDenied' : 'micUnavailable');
 		}
 	}
 
@@ -507,7 +597,7 @@ export function createDevices(get, actions, setOutput, notify) {
 		show('speaker-id', sinkSupported);
 		show('switch-camera', canSwitch && (active ? next.video : video.checked));
 		show('preview', !voiceOnly);
-		if (listener && test) stopTest();
+		if (listener && (test || micResult)) stopTest();
 		if (voiceOnly && videoRequest) stopPreview();
 	}
 	mic.onchange = () => {
