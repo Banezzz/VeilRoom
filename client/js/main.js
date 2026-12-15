@@ -77,6 +77,7 @@ import {
 // Import room-related variables and functions from room.js
 import {
 	setupRoomCalls,
+	appendRoomSystemMsg,
 	roomsData,         // 当前所有房间的数据 / Data of all rooms
 	activeRoomIndex,   // 当前激活的房间索引 / Index of the active room
 	joinRoom,          // 加入房间的函数 / Function to join a room
@@ -279,13 +280,13 @@ function startRoom() {
 			const failedPrefix = isFile
 				? t('system.private_file_failed', 'Cannot send private file to')
 				: t('system.private_message_failed', 'Cannot send private message to');
-			addSystemMsg(`${failedPrefix} ${targetName || ''}. ${t('system.user_not_connected', 'User might not be fully connected.')}`);
+			appendRoomSystemMsg(rd, `${failedPrefix} ${targetName || ''}. ${t('system.user_not_connected', 'User might not be fully connected.')}`);
 			return false;
 		}
 
 		const sent = Boolean(rd.chat.sendPrivateMessage(targetId, msgType, data, note));
 		if (!sent && !isFile) {
-			addSystemMsg(t('system.send_failed', 'Message failed to send. It may be too large or the connection was lost.'));
+			appendRoomSystemMsg(rd, t('system.send_failed', 'Message failed to send. It may be too large or the connection was lost.'));
 		}
 		return sent;
 	}
@@ -417,12 +418,12 @@ function startRoom() {
 				: roomsData[activeRoomIndex];
 			if (!rd || !rd.chat) {
 				if (message?.type === 'file_start') {
-					addSystemMsg(t('system.not_connected', 'Not connected to room. Waiting to reconnect...'));
+					appendRoomSystemMsg(rd, t('system.not_connected', 'Not connected to room. Waiting to reconnect...'));
 				}
 				return false;
 			}
 			if (message.type !== 'file_start' && typeof rd.chat.isOpen === 'function' && !rd.chat.isOpen()) {
-				addSystemMsg(t('system.not_connected', 'Not connected to room. Waiting to reconnect...'));
+				appendRoomSystemMsg(rd, t('system.not_connected', 'Not connected to room. Waiting to reconnect...'));
 				return false;
 			}
 
