@@ -1,3 +1,4 @@
+import { tileGestures } from './meeting-view-gestures.js';
 import { createInk } from './meeting-tools-ink.js';
 import { getCurrentLanguage } from './util.i18n.js';
 import '../css/meeting-tools.css';
@@ -10,6 +11,8 @@ function makeTile() {
 		<audio autoplay></audio>
 		<video playsinline autoplay muted disablepictureinpicture></video>
 		<div class="call-tile-actions">
+			<button type="button" class="call-drag" hidden>${icon('drag')}</button>
+			<button type="button" class="call-fit-camera" hidden>${icon('fit')}</button>
 			<button type="button" class="call-pin">${icon('pin')}</button>
 			<button type="button" class="call-fullscreen">${icon('fullscreen')}</button>
 		</div>
@@ -26,6 +29,16 @@ function makeTile() {
 	const video = tile.querySelector('video');
 	const audio = tile.querySelector('audio');
 	const fullscreen = tile.querySelector('.call-fullscreen');
+	const drag = tile.querySelector('.call-drag');
+	const fit = tile.querySelector('.call-fit-camera');
+	fit.onclick = () => {
+		const fill = tile.classList.toggle('fill-camera');
+		fit.setAttribute('aria-pressed', String(fill));
+		label(fit, tr(fill ? 'contain' : 'fillCamera'));
+	};
+	video.ondblclick = (e) => {
+		if (!fit.hidden && !e.sourceCapabilities?.firesTouchEvents) fit.click();
+	};
 	video.disableRemotePlayback = audio.disableRemotePlayback = true;
 	fullscreen.onclick = () => {
 		if (video.requestFullscreen) video.requestFullscreen().catch(() => {});
@@ -36,6 +49,8 @@ function makeTile() {
 		video,
 		audio,
 		fullscreen,
+		fit,
+		drag,
 		pin: tile.querySelector('.call-pin'),
 		name: tile.querySelector('.call-name'),
 		initial: tile.querySelector('.call-initial'),
@@ -88,6 +103,13 @@ function qualityText(q) {
 // A single element per audio source keeps speech uninterrupted across layout changes.
 export function createGallery(get, actions, onNetwork) {
 	const grid = get('grid');
+	const clearGestures = tileGestures(grid, (id, step) => {
+		if (layout === 'present') return;
+		const peers = activeState?.participants.filter((p) => !p.local) || [];
+		if (peers.length < 2) return;
+		const from = peers.findIndex((p) => p.id === id);
+		actions.pin(peers.at((Math.max(0, from) + step + peers.length) % peers.length).id);
+	});
 	const mini = get('mini');
 	const thumbnail = mini.querySelector('video');
 	thumbnail.disableRemotePlayback = true;
@@ -278,6 +300,7 @@ export function createGallery(get, actions, onNetwork) {
 	function render(state, requested) {
 		const participants = state.phase === 'active' ? state.participants : [];
 		activeState = state;
+		if (!participants.length) clearGestures();
 		const sharing = participants.filter((p) => p.screen);
 		const next = sharing.find((p) => p.id === presenter) || sharing[0];
 		const showScreen = next && requested === 'present';
@@ -296,11 +319,14 @@ export function createGallery(get, actions, onNetwork) {
 						tr(next.local && state.screenPaused ? 'paused' : 'screen')
 				: ''
 		);
-		const mode = showScreen
-			? 'present'
-			: requested === 'speaker' && participants.length > 1
-				? 'speaker'
-				: 'grid';
+		const mode =
+			requested === 'duo' && participants.length === 2
+				? 'duo'
+				: showScreen
+					? 'present'
+					: requested === 'speaker' && participants.length > 1
+						? 'speaker'
+						: 'grid';
 		const previous = layout;
 		layout = mode;
 		get('stage').dataset.layout = layout;
@@ -308,6 +334,7 @@ export function createGallery(get, actions, onNetwork) {
 		const current = participants.find((p) => p.id === primary);
 		const activeSpeaker = participants.find((p) => !p.local && p.speaking && !p.muted);
 		const shown =
+			(mode === 'duo' && participants.find((p) => !p.local)) ||
 			selected ||
 			(state.focus && participants.find((p) => !p.local && p.video)) ||
 			(Date.now() - lastSwitch > 2500 && activeSpeaker) ||
@@ -360,6 +387,8 @@ export function createGallery(get, actions, onNetwork) {
 				initial,
 				status,
 				fullscreen,
+				fit,
+				drag,
 				pin,
 				hand,
 				micOff,
@@ -374,7 +403,13 @@ export function createGallery(get, actions, onNetwork) {
 			label(fullscreen, tr('fullscreen'));
 			pin.setAttribute('aria-pressed', String(p.id === state.pinned));
 			label(pin, tr(p.id === state.pinned ? 'unpin' : 'pin'));
-			pin.hidden = participants.length === 1 || showScreen;
+			const floating = mode === 'duo' && p.local;
+			drag.hidden = !floating;
+			label(drag, tr('drag'));
+			fit.hidden = !picture || floating;
+			label(fit, tr(tile.classList.contains('fill-camera') ? 'contain' : 'fillCamera'));
+			if (floating) fullscreen.hidden = true;
+			pin.hidden = participants.length === 1 || showScreen || floating;
 			pin.onclick = () => actions.pin(p.id === state.pinned ? null : p.id);
 			tile.dataset.local = String(p.local);
 			tile.dataset.peer = p.id;
