@@ -20,6 +20,15 @@ export function roomPolicy(form) {
 	return policies.get(form);
 }
 
+export function selectScenario(form, key) {
+	policies.set(form, {
+		muted:false, allowShare:true, approval:false, multiShare:false, expiry:'off',
+		...policies.get(form),
+		chatOnly:key==='chat', voiceOnly:key==='voice',
+		connection:key==='group'?'sfu':'auto'
+	});
+}
+
 export function installRoomPolicy(form, button) {
 	if (!form || !button) return;
 	const describe = () => {
@@ -112,6 +121,7 @@ export function installRoomPolicy(form, button) {
 					expiry: expiry.value,
 				});
 				describe();
+				form.onpolicychange?.();
 			}
 			dialog.remove();
 		};

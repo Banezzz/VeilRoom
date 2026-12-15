@@ -1,3 +1,4 @@
+import { installEntryForm, prepareEntry, useJoinMode } from './entry.js';
 import {enableInstall} from './install-app.js';
 import {showPrivacy} from './privacy-center.js';
 import { receiveInvitation, showInvitations } from './invitations.js';
@@ -673,7 +674,7 @@ function fillRandomNode(idPrefix = '') {
 
 // Wire input guards, password visibility toggle, and quick-create button on a login form container
 function setupLoginFormControls(container, idPrefix = '') {
-	if (!container) return;
+	if (!container || container.querySelector('.door-scenes')) return;
 	preventSpaceInput(container.querySelector('#userName' + idPrefix));
 	preventSpaceInput(container.querySelector('#roomName' + idPrefix));
 	const pwdInput = container.querySelector('#password' + idPrefix);
@@ -692,6 +693,7 @@ function setupLoginFormControls(container, idPrefix = '') {
 	if (randomBtn) {
 		randomBtn.onclick = () => fillRandomNode(idPrefix);
 	}
+	if (!idPrefix) installEntryForm(container);
 }
 
 // Login form submit handler
@@ -699,6 +701,14 @@ function setupLoginFormControls(container, idPrefix = '') {
 export function loginFormHandler(modal) {
 	return function(e) {
 		e.preventDefault();
+		if (!prepareEntry(e.currentTarget)) return;
+		const creating = !modal && e.currentTarget.dataset.mode === 'create';
+		if (creating) {
+			const room = document.getElementById('roomName');
+			const pwd = document.getElementById('password');
+			if (!room.value.trim()) room.value = generateRandomRoomName();
+			if (!pwd.value.trim()) pwd.value = generateRandomPassword(16);
+		}
 		let userName, roomName, password, btn, roomInput, warnTip;
 		if (modal) {
 			userName = document.getElementById('userName-modal').value.trim();
@@ -736,7 +746,7 @@ export function loginFormHandler(modal) {
 				roomInput.focus()
 			}			if (btn) {
 				btn.disabled = false;
-				btn.innerText = t('ui.enter', 'ENTER')
+				btn.innerText = btn.dataset.action || t('ui.enter', 'ENTER')
 			}
 			return
 		}		if (btn) {
@@ -746,9 +756,9 @@ export function loginFormHandler(modal) {
 		window.joinRoom(userName, roomName, password, modal, function(success) {
 			if (!success && btn) {
 				btn.disabled = false;
-				btn.innerText = t('ui.enter', 'ENTER');
+				btn.innerText = btn.dataset.action || t('ui.enter', 'ENTER');
 			}
-		}, roomPolicy(e.currentTarget))
+		}, e.currentTarget.dataset.mode === 'join' ? undefined : roomPolicy(e.currentTarget))
 	}
 }
 
@@ -820,9 +830,7 @@ export async function autofillRoomPwd(formPrefix = '') {
 	if (!formPrefix && hashParams.has('invite')) {
 		const value = hashParams.get('invite');
 		window.history.replaceState({}, '', location.pathname);
-		const welcome = document.getElementById('welcome-continue');
-		if (welcome) welcome.addEventListener('click', () => receiveInvitation(value), { once:true });
-		else receiveInvitation(value);
+		receiveInvitation(value);
 		return;
 	}
 	const hasHashShare = hashParams.has('r') || hashParams.has('node');
@@ -866,6 +874,7 @@ export async function autofillRoomPwd(formPrefix = '') {
 
 	// Fill in the form fields (IDs are roomName / roomName-modal, password / password-modal)
 	if (roomValue) {
+		if (!formPrefix) useJoinMode(document.getElementById('login-form'));
 		const roomInput = document.getElementById('roomName' + formPrefix);
 		if (roomInput) {
 			roomInput.value = roomValue;
@@ -997,44 +1006,11 @@ window.addEventListener('regenerateLoginForm', () => {
 	setupLoginFormControls(loginFormContainer, '');
 });
 
-// 初始化翻转卡片功能
-// Initialize flip card functionality
 export function initFlipCard() {
-	const flipCard = document.getElementById('flip-card');
-	const helpBtn = document.getElementById('help-btn');
-	const backBtn = document.getElementById('back-btn');
-
-	if (!flipCard || !helpBtn || !backBtn) return;
-
-	const flipCardInner = flipCard.querySelector('.flip-card-inner');
-	if (!flipCardInner) return;
-
-	// 翻转状态
-	let isFlipped = false;
-
-	// 简单的翻转函数
-	function toggleFlip() {
-		isFlipped = !isFlipped;
-		if (isFlipped) {
-			flipCardInner.classList.add('flipped');
-		} else {
-			flipCardInner.classList.remove('flipped');
-		}
-	}
-
-	// 帮助按钮点击事件
-	helpBtn.addEventListener('click', (e) => {
-		e.preventDefault();
-		e.stopPropagation();
-		toggleFlip();
-	});
-
-	// 返回按钮点击事件
-	backBtn.addEventListener('click', (e) => {
-		e.preventDefault();
-		e.stopPropagation();
-		toggleFlip();
-	});
+	const guide = document.getElementById('flip-card');
+	if (!guide) return;
+	document.getElementById('help-btn').onclick = () => guide.showModal();
+	document.getElementById('back-btn').onclick = () => guide.close();
 }
 
 // Show peer Safety Number verification modal

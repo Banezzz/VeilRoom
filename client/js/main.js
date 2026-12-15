@@ -61,12 +61,8 @@ import {
 	initScreenshotProtection  // 初始化截图保护 / Initialize screenshot protection
 } from './util.security.js';
 
-// 从 util.welcome.js 中导入欢迎向导功能函数
-// Import welcome wizard functions from util.welcome.js
-import {
-	initWelcome,              // 初始化欢迎向导 / Initialize welcome wizard
-	setupPreferencesButton    // 设置偏好设置按钮 / Setup preferences button
-} from './util.welcome.js';
+import { setupEntry } from './entry.js';
+
 
 // 从 util.dom.js 中导入常用 DOM 操作函数
 // Import common DOM manipulation functions from util.dom.js
@@ -155,9 +151,7 @@ window.downloadFile = downloadFile;
 // 当 DOM 内容加载完成后执行初始化逻辑
 // Run initialization logic when the DOM content is fully loaded
 window.addEventListener('DOMContentLoaded', () => {
-	// 初始化欢迎向导（首次访问时显示）
-	// Initialize welcome wizard (shown on first visit)
-	initWelcome();
+	setupEntry();
 	bindVerification(document.getElementById('verify-build'));
 
 	// 移除预加载样式类，允许过渡效果
@@ -196,7 +190,7 @@ window.addEventListener('DOMContentLoaded', () => {
 	autofillRoomPwd();	setupInputPlaceholder();
 	setupMoreBtnMenu();
 	setupSecurityInfoButton(); // 设置安全信息按钮 / Setup security info button
-	setupPreferencesButton();  // 设置偏好设置按钮 / Setup preferences button
+
 	setupImagePreview();
 	setupMessageCopy();
 	setupEmojiPicker();
