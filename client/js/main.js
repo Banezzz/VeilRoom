@@ -417,7 +417,7 @@ window.addEventListener('DOMContentLoaded', () => {
 				}
 				return false;
 			}
-			if (typeof rd.chat.isOpen === 'function' && !rd.chat.isOpen()) {
+			if (message.type !== 'file_start' && typeof rd.chat.isOpen === 'function' && !rd.chat.isOpen()) {
 				addSystemMsg(t('system.not_connected', 'Not connected to room. Waiting to reconnect...'));
 				return false;
 			}
@@ -450,15 +450,15 @@ window.addEventListener('DOMContentLoaded', () => {
 					true,
 					{ targetId: lockedPrivateId, targetName: lockedPrivateName }, note
 				);
-				if (sent && msgWithUser.type === 'file_start') {
+				if (msgWithUser.type === 'file_start') {
 					recordSentFileBubble('file_private');
 				}
 				return sent;
 			} else {
 				const sent = Boolean(rd.chat.sendChannelMessage(msgWithUser.type, msgWithUser, note));
-				if (sent && msgWithUser.type === 'file_start') {
+				if (msgWithUser.type === 'file_start') {
 					recordSentFileBubble('file');
-					if (isActiveTargetRoom) {
+					if (sent && isActiveTargetRoom) {
 						maybeNotifyEmptyRoom(rd);
 					}
 				}

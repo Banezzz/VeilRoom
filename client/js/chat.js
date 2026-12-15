@@ -24,7 +24,7 @@ import {
 	removeClass
 } from './util.dom.js';
 import {
-	formatFileSize
+	formatFileSize, updateFileProgress
 } from './util.file.js';
 import {
 	t
@@ -131,6 +131,7 @@ export function addMsg(text, isHistory = false, msgType = 'text', timestamp = nu
 	}, `<span class="bubble-content">${contentHtml}</span><span class="bubble-meta">${time}</span><button class="bubble-copy-btn" title="${copyBtnLabel}" aria-label="${copyBtnLabel}">${COPY_ICON_SVG}</button>`);
 	chatArea.appendChild(div);
 	bindBubble(record, div);
+	if (className.includes('file-bubble') && window.fileTransfers?.get(text.fileId)?.retry) updateFileProgress(text.fileId);
 	bindActions(roomsData.at(activeRoomIndex), record, div);
 	if (!isHistory) afterMessage(chatArea, true, record);
 }
