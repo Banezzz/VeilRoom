@@ -159,7 +159,7 @@ Use HTTPS (or localhost) and a current Chrome, Edge, Firefox or Safari with [Web
 
 ### Interruptions and recovery
 - During a deployment, the browser retries entry scripts or stylesheets up to three times with integrity checks intact. Use Reload if needed. The invitation fragment is preserved. Active calls are never automatically reloaded.
-- Firefox listen-only mode requests no microphone permission. Direct access can be limited on some networks without capture permission. After an explicit microphone grant, the app renegotiates the direct route and rebuilds expired connections with fresh keys. To stay listen-only, ask the host about TURN or SFU when available.
+- Firefox listen-only mode requests no microphone permission. Direct access can be limited on some networks without capture permission. After an explicit microphone or camera grant, the app renegotiates the direct route and rebuilds expired connections with fresh keys. To stay listen-only, ask the host about TURN or SFU when available.
 - While waiting for first-time mic, camera or screen permissions, click the same control again to cancel. You may still need to dismiss the system picker.
 - Changing invitation options clears the pending result. Generate a new link and revoke any previously shared revocable links separately. Zooming a message outside the mobile visual viewport does not mark it read or start its read-to-expire timer.
 - You can mute or stop live video and sharing while awaiting device permissions or reconnecting. A late grant cannot restart a stopped source. Switching sources while paused keeps screen video and audio paused until you resume.
@@ -364,7 +364,7 @@ Run `node scripts/verify-microphone.mjs` after building with `PLAYWRIGHT_MODULE`
 
 With the corresponding browsers installed, run `node scripts/verify-microphone.mjs firefox webkit chromium` for all three engines. Run `node scripts/verify-compatibility.mjs Firefox` to verify rising audio energy, decoded video frames and playback clocks at both ends. Headless Linux needs a working audio clock such as a virtual PulseAudio sink. Run `node tests/unit/local-effects-browser.js webkit` or substitute `firefox` to check denoising, mute and cleanup.
 
-Run `node scripts/verify-compatibility.mjs --mixed` and `--upgrade` for both Firefox calling directions and listener upgrades. Use `--late-upgrade` only on networks where direct ICE times out before device permission. Firefox uses built-in fake devices in a disposable profile.
+Run `node scripts/verify-compatibility.mjs --mixed` with `--upgrade` and `--camera-first` for both Firefox calling directions and listener upgrades. Use `--late-upgrade` only on networks where direct ICE times out before device permission. Firefox uses built-in fake devices in a disposable profile.
 
 Also test Safari on an actual iPhone. Alternate speech and silence in preflight, then join a call, switch lenses, mute during permission prompts and return from the background. Have the other participant verify moving video and silence during mute. Check playback recovery and device release on leave. WebKit emulation does not exercise iOS hardware or system interruptions.
 

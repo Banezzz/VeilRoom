@@ -1343,6 +1343,23 @@ export function createRoomCall(room, render, available) {
 	function cancelCapture(s, kind) {
 		if (s.busy && (!kind || s.busy.kind === kind)) s.busy.pending?.abort();
 	}
+	function refreshCaptureRoute(s) {
+		if (s.profile.connection !== 'direct') return;
+		// A listener may have exhausted the ICE timeout before granting
+		// capture. Closed connections cannot restart. Give only those
+		// pairs fresh signaling identities, transforms and sender keys.
+		let restored = 0;
+		for (const [id, peer] of s.peers) {
+			if (!peer.failed) continue;
+			const info = invites.get(id);
+			if (!info || info.session !== peer.session || !isMember(id)) continue;
+			restored++;
+			peer.observation?.cancel();
+			s.peers.delete(id);
+			attach(s, id, info, crypto.randomUUID());
+		}
+		if (s.peers.size > restored) networkChange();
+	}
 	async function replaceMic(deviceId, unmute = false, prefs = active()?.audioPrefs) {
 		const s = active();
 		if (!s || s.busy) return;
@@ -1393,22 +1410,7 @@ export function createRoomCall(room, render, available) {
 			s.stream.addTrack(audio.track);
 			await fanout(s, 'setAudio', audio.track);
 			if (session !== s || s.audio !== audio) return;
-			if (unmute && s.profile.connection === 'direct') {
-				// A listener may have exhausted the ICE timeout before granting
-				// capture. Closed connections cannot restart. Give only those
-				// pairs fresh signaling identities, transforms and sender keys.
-				let restored = 0;
-				for (const [id, peer] of s.peers) {
-					if (!peer.failed) continue;
-					const info = invites.get(id);
-					if (!info || info.session !== peer.session || !isMember(id)) continue;
-					restored++;
-					peer.observation?.cancel();
-					s.peers.delete(id);
-					attach(s, id, info, crypto.randomUUID());
-				}
-				if (s.peers.size > restored) networkChange();
-			}
+			if (unmute && !s.camera) refreshCaptureRoute(s);
 			broadcast(s);
 		} catch {
 			if (committed) fail(s, networkError());
@@ -1426,6 +1428,7 @@ export function createRoomCall(room, render, available) {
 		if (s?.phase !== 'active' || s.profile.voiceOnly) return;
 		if (!source) return cameraOff(s);
 		if (s.reconnecting || s.busy) return;
+		const firstCapture = source === 'on' && s.local.listenOnly && !s.camera;
 		const signal = beginCapture(s, 'camera');
 		if (!s.local.video) {
 			s.openingCamera = true;
@@ -1483,6 +1486,7 @@ export function createRoomCall(room, render, available) {
 			s.local.video = true;
 			s.lostCamera = 0;
 			s.openingCamera = false;
+			if (firstCapture) refreshCaptureRoute(s);
 			broadcast(s);
 		} catch {
 			if (raw !== s.camera) raw?.stop();

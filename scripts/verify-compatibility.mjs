@@ -17,7 +17,8 @@ const synthetic =
 	source.split('function syntheticDevices')[1].split('const click = (page, id)')[0] +
 	')()';
 const late = process.argv[2] === '--late-upgrade';
-const upgrade = late || process.argv[2] === '--upgrade';
+const cameraFirst = process.argv[2] === '--camera-first';
+const upgrade = late || cameraFirst || process.argv[2] === '--upgrade';
 const mixed = upgrade || process.argv[2] === '--mixed';
 const scenarios = mixed
 	? [
@@ -302,13 +303,27 @@ try {
 				}
 				assert.equal(await listener.evaluate(() => window.checkMedia.captured.length), 0);
 				phase = 'enable microphone and camera after listen-only negotiation';
+				if (cameraFirst) {
+					const other = pages[host === 'firefox' ? 1 : 0];
+					await listener.click('#call-camera');
+					await other.waitForFunction(
+						() => document.querySelector('.call-tile[data-local=false] video')?.videoWidth > 0,
+						null,
+						{ timeout: 30000 }
+					);
+					assert(
+						await listener.evaluate(() =>
+							window.checkMedia.captured.every((t) => t.kind === 'video')
+						)
+					);
+				}
 				await listener.click('#call-mute');
 				await listener.waitForFunction(() =>
 					window.checkMedia.captured.some(
 						(t) => t.kind === 'audio' && t.enabled && t.readyState === 'live'
 					)
 				);
-				await listener.click('#call-camera');
+				if (!cameraFirst) await listener.click('#call-camera');
 			}
 			if (rescue) {
 				phase = 'audio first over TCP relay';
