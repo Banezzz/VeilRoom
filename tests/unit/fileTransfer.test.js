@@ -158,6 +158,28 @@ describe('File transfer chunk sizing & multi-peer frame batching', () => {
 		vi.unstubAllGlobals();
 	});
 
+	it('rejects a changed file audience before emitting metadata, bytes or completion', () => {
+		const peer = (id) => ({
+			id, username: id, sendKey: new Uint8Array(32), recvKey: new Uint8Array(32)
+		});
+		const { sender, sentFrames } = createSenderWithPeers([peer('alice'), peer('bob')]);
+		const snapshot = sender.fileAudience();
+		expect(sender.sendChannelMessage('file_start', {}, null, snapshot)).toBe(true);
+		const sent = sentFrames.length;
+		expect(sent).toBeGreaterThan(0);
+		sender.channel.carol = { ...sender.channel.bob, username: 'carol' };
+		for (const type of ['file_start', 'file_volume', 'file_complete']) {
+			expect(sender.sendChannelMessage(type, {}, null, snapshot)).toBe(false);
+		}
+		delete sender.channel.carol;
+		sender.channel.bob.safetyNumber = 'changed';
+		expect(sender.sendChannelMessage('file_volume', {}, null, snapshot)).toBe(false);
+		delete sender.channel.bob;
+		expect(sender.sendChannelMessage('file_complete', {}, null, snapshot)).toBe(false);
+		expect(sentFrames).toHaveLength(sent);
+		expect(sender.channel.alice.sendSeq).toBe(1);
+	});
+
 	it('splits full-volume multi-recipient file messages into <= 512 KB frames that ChatRoom relays intact', async () => {
 		expect(MAX_SERVER_FRAME_BYTES).toBe(MAX_WS_MESSAGE_BYTES);
 
@@ -643,6 +665,29 @@ describe('File upload modal security, validation, and language switching', () =>
 
 	afterEach(() => {
 		document.body.innerHTML = '';
+	});
+
+	it('keeps the replacement picker and its selected files when the previous close finishes', () => {
+		vi.useFakeTimers();
+		try {
+			const old = vi.fn();
+			const next = vi.fn();
+			showFileUploadModal(old);
+			document.querySelector('.file-upload-close').click();
+			showFileUploadModal(next);
+			const file = new File(['new'], 'new.txt');
+			const event = new Event('drop', { bubbles: true, cancelable: true });
+			Object.defineProperty(event, 'dataTransfer', { value: { files: [file] } });
+			document.querySelector('#file-drop-zone').dispatchEvent(event);
+			vi.advanceTimersByTime(400);
+			expect(document.querySelector('.file-upload-modal.show')).not.toBeNull();
+			document.querySelector('.file-upload-send-btn').click();
+			expect(next).toHaveBeenCalledWith([file]);
+			expect(old).not.toHaveBeenCalled();
+			vi.advanceTimersByTime(400);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it('handles languageChange without ReferenceError and keeps browse button working', () => {

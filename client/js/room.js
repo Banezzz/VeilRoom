@@ -1,4 +1,4 @@
-import { receiveReaction, storedNote, changeScope, trackUnread } from './chat-actions.js';
+import { receiveReaction, storedNote, changeScope, trackUnread, roomUnreadCount } from './chat-actions.js';
 import {
 	trackMessage,
 	rememberExpiry,
@@ -185,7 +185,7 @@ export function getNewRoomData() {
 		messages: [],
 		prevUserList: [],
 		knownUserIds: new Set(),
-		unreadCount: 0,
+		get unreadCount() { return roomUnreadCount(this); },
 		privateChatTargetId: null,
 		privateChatTargetName: null
 	};
@@ -202,7 +202,6 @@ export function switchRoom(index) {
 	activeRoomIndex = index;
 	renderCall();
 	const rd = roomsData[index];
-	if (typeof rd.unreadCount === 'number') rd.unreadCount = 0;
 	const sidebarUsername = document.getElementById('sidebar-username');
 	if (sidebarUsername) sidebarUsername.textContent = rd.myUserName;
 	setSidebarAvatar(rd.myUserName);
@@ -518,9 +517,8 @@ export function handleClientMessage(idx, msg) {
 			: handleFileMessage;
 		fileMessageHandler(msg.data, isPrivate, newRd.roomId, isActiveRoom, record);
 
-		// Part 3: Increment unread badge for inactive rooms on file_start
+		// Part 3: Refresh unread badge for inactive rooms on file_start
 		if (!isActiveRoom && (msgType === 'file_start' || msgType === 'file_start_private')) {
-			newRd.unreadCount = (newRd.unreadCount || 0) + 1;
 			renderRooms(activeRoomIndex);
 		}
 		return; // File messages are fully handled.
@@ -559,7 +557,6 @@ export function handleClientMessage(idx, msg) {
 			window.addOtherMsg(msg.data, realUserName, realUserName, false, msgType, record.timestamp, record);
 		}
 	} else {
-		roomsData[idx].unreadCount = (roomsData[idx].unreadCount || 0) + 1;
 		renderRooms(activeRoomIndex);
 	}
 

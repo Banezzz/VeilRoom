@@ -1,3 +1,4 @@
+import { checkVisibleMessages } from './chat-actions.js';
 import { attachChatResize } from './meeting-view-gestures.js';
 import { privacyHotkey, shortcutFor, showPrivacy, updatePrivacy } from './privacy-center.js';
 import { createMeetingTools } from './meeting-tools.js';
@@ -41,7 +42,6 @@ export function createCallView(actions) {
 	let noticeTimer, lastNotice;
 	let timer;
 	let side = '';
-	let unread = 0;
 	let setupKey;
 	let layout = 'auto';
 	let quiet = false;
@@ -195,21 +195,6 @@ export function createCallView(actions) {
 	});
 	window.addEventListener('pagehide', () => clearInputs());
 
-	function updateUnread() {
-		get('unread').hidden = !unread;
-		setText(get('unread'), String(Math.min(99, unread)));
-	}
-	const messages = new MutationObserver((records) => {
-		if (!stage || side === 'chat') return;
-		for (const change of records) {
-			for (const node of change.addedNodes) {
-				if (node.matches?.('.bubble.other') || node.querySelector?.('.bubble.other')) unread++;
-			}
-		}
-		updateUnread();
-	});
-	messages.observe(chatArea, { childList: true });
-
 	function setSide(target) {
 		if (side === 'chat' && target !== 'chat') dismissKeyboard();
 		side = target;
@@ -220,9 +205,8 @@ export function createCallView(actions) {
 		control('people', side === 'people', 'people');
 		control('chat', side === 'chat', 'chat');
 		if (side === 'chat' || !stage) {
-			unread = 0;
-			updateUnread();
 			chatArea.scrollTop = chatArea.scrollHeight;
+			checkVisibleMessages();
 		}
 		if (current) members.render(current, side);
 		reportVisibility();
