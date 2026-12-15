@@ -618,7 +618,7 @@ export function createCallView(actions) {
 
 	function renderActive() {
 		const mt = current.meeting;
-		const busy = current.busy;
+		const busy = current.busy || current.reconnecting;
 		const audioOnly = current.voiceOnly;
 		const blocked =
 			!current.screen &&
@@ -630,9 +630,14 @@ export function createCallView(actions) {
 			current.muted,
 			current.listenOnly ? 'enableMic' : current.muted ? 'unmute' : 'mute',
 			// Only listen-only participants need a new capture to enable the mic.
-			busy && current.listenOnly
+			(busy && current.listenOnly) || (current.reconnecting && current.muted)
 		);
-		control('camera', current.video, current.video ? 'cameraOff' : 'camera', busy);
+		control(
+			'camera',
+			current.video,
+			current.video ? 'cameraOff' : 'camera',
+			busy && !current.video
+		);
 		control('save-data', current.qualityMode === 'low', 'saveData', busy);
 		setText(
 			get('mute').querySelector('span'),
@@ -648,12 +653,17 @@ export function createCallView(actions) {
 			'share',
 			current.screen,
 			current.screen ? 'shareOff' : blocked ? 'shareLocked' : 'share',
-			busy || blocked
+			(busy && !current.screen) || blocked
 		);
-		control('pause', current.screenPaused, current.screenPaused ? 'resume' : 'pause', busy);
+		control(
+			'pause',
+			current.screenPaused,
+			current.screenPaused ? 'resume' : 'pause',
+			busy && current.screenPaused
+		);
 		setText(get('pause').querySelector('span'), tr(current.screenPaused ? 'resume' : 'pause'));
 		get('share-options').disabled = get('share-source').disabled = !!(busy || blocked);
-		get('stop-share').disabled = get('replace').disabled = !!busy;
+		get('replace').disabled = !!busy;
 		get('share-bar').hidden = !current.screen;
 		setText(get('share-state'), tr(current.screenPaused ? 'paused' : 'screen'));
 		control('hand', current.hand, current.hand ? 'lower' : 'hand');
@@ -692,8 +702,13 @@ export function createCallView(actions) {
 			get('policy').open = false;
 			setQuiet(false);
 			setupKey = null;
-			if (live) timer = setInterval(updateClock, 1000);
-			else {
+			if (live) {
+				timer = setInterval(() => {
+					updateClock();
+					// With zero inbound RTP the quality monitor has no samples to render.
+					current?.renderHealth?.(panel);
+				}, 1000);
+			} else {
 				if (document.fullscreenElement && container.contains(document.fullscreenElement))
 					document.exitFullscreen().catch(() => {});
 				gallery.render(state, 'grid');

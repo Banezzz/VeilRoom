@@ -34,6 +34,7 @@ import {
 import { t } from './util.i18n.js';
 import {
 	handleFileMessage,
+	interruptFileReceipts,
 	cleanupRoomFileTransfers,
 	clearRoomFileTransfers
 } from './util.file.js';
@@ -141,14 +142,14 @@ function setRoomConnectionState(rd, state) {
 function appendRoomSystemMsg(rd, text) {
 	if (!rd || !rd.messages) return;
 	const ts = Date.now();
-	pushMessage(rd, {
+	const record = pushMessage(rd, {
 		type: 'system',
 		text,
 		timestamp: ts
 	});
 	const currentIdx = roomsData.indexOf(rd);
 	if (currentIdx !== -1 && activeRoomIndex === currentIdx) {
-		addSystemMsg(text, true, ts);
+		addSystemMsg(text, true, ts, record);
 	}
 }
 
@@ -278,6 +279,7 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 	let chatInst = null;
 	const callbacks = {
 		onServerClosed: (info) => {
+			interruptFileReceipts(newRd.roomId);
 			const hasCredentials = Boolean(chatInst && chatInst.credentials);
 			const isReconnecting = info && typeof info.reconnecting === 'boolean'
 				? info.reconnecting
@@ -431,11 +433,7 @@ export function handleClientSecured(idx, user) {
 		rd.knownUserIds.add(mergedUser.clientId);
 		const name = mergedUser.userName || mergedUser.username || mergedUser.name || t('ui.anonymous', 'Anonymous');
 		const msg = `${name} ${t('system.joined', 'joined the conversation')}`;
-		pushMessage(rd, {
-			type: 'system',
-			text: msg
-		});
-		if (activeRoomIndex === idx) addSystemMsg(msg, true);
+		appendRoomSystemMsg(rd, msg);
 		if (window.notifyMessage) {
 			window.notifyMessage(rd.roomName, 'system', msg);
 		}
@@ -447,6 +445,7 @@ export function handleClientSecured(idx, user) {
 export function handleClientLeft(idx, clientId) {
 	const rd = roomsData[idx];
 	if (!rd) return;
+	interruptFileReceipts(rd.roomId, clientId);
 	rd.call?.drop(clientId);
 	if (rd.privateChatTargetId === clientId) {
 		if (idx === activeRoomIndex) changeScope();
@@ -459,11 +458,7 @@ export function handleClientLeft(idx, clientId) {
 	const user = rd.userMap[clientId];
 	const name = user ? (user.userName || user.username || user.name || 'Anonymous') : 'Anonymous';
 	const msg = `${name} ${t('system.left', 'left the conversation')}`;
-	pushMessage(rd, {
-		type: 'system',
-		text: msg
-	});
-	if (activeRoomIndex === idx) addSystemMsg(msg, true);
+	appendRoomSystemMsg(rd, msg);
 	rd.userList = rd.userList.filter(u => u.clientId !== clientId);
 	delete rd.userMap[clientId];
 	if (activeRoomIndex === idx) {
@@ -515,7 +510,7 @@ export function handleClientMessage(idx, msg) {
 		const fileMessageHandler = (typeof window !== 'undefined' && typeof window.handleFileMessage === 'function')
 			? window.handleFileMessage
 			: handleFileMessage;
-		fileMessageHandler(msg.data, isPrivate, newRd.roomId, isActiveRoom, record);
+		fileMessageHandler(msg.data, isPrivate, newRd.roomId, isActiveRoom, record, msg.clientId);
 
 		// Part 3: Refresh unread badge for inactive rooms on file_start
 		if (!isActiveRoom && (msgType === 'file_start' || msgType === 'file_start_private')) {

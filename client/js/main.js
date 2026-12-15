@@ -152,6 +152,10 @@ window.downloadFile = downloadFile;
 // 当 DOM 内容加载完成后执行初始化逻辑
 // Run initialization logic when the DOM content is fully loaded
 window.addEventListener('DOMContentLoaded', () => {
+	// Keep the static retry form until the integrity-checked assets are usable.
+	// WebKit may still expose a sheet object after rejecting the stylesheet.
+	if (document.body.hasAttribute('data-starting') &&
+		!getComputedStyle(document.documentElement).getPropertyValue('--vr-ink')) return;
 	setupEntry();
 	bindVerification(document.getElementById('verify-build'));
 
@@ -164,6 +168,8 @@ window.addEventListener('DOMContentLoaded', () => {
 	// 初始化登录表单 / Initialize login form
 	initLoginForm();
 	setupRoomCalls();
+	document.getElementById('startup-retry')?.remove();
+	document.body.removeAttribute('data-starting');
 
 	const loginForm = $id('login-form');               // 登录表单 / Login form
 

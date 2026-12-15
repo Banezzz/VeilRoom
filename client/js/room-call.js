@@ -11,6 +11,9 @@ import { createLocalAudio } from './local-audio.js';
 import { supportsMedia } from './call-media.js';
 import { getCurrentLanguage } from './util.i18n.js';
 import { meshConfig, meshPeer } from './call-mesh.js';
+// A room can outlive a deployment. Load its SFU code with the checked entry
+// instead of fetching a retired chunk when someone starts the first call.
+import { createSFU } from './call-sfu.js';
 import { speakerMeter } from './call-meter.js';
 import { meetingControl, messageFor, resolveProfile } from './meeting-control.js';
 import { blurredCamera, canBlur, canCaption, startCaptions } from './local-effects.js';
@@ -316,6 +319,7 @@ export function createRoomCall(room, render, available) {
 		}
 		if (!s.suspended) {
 			s.suspended = true;
+			cancelCapture(s);
 			s.reconnecting = true;
 			s.seated = false;
 			s.savedId = s.local.id;
@@ -923,10 +927,10 @@ export function createRoomCall(room, render, available) {
 		s.deviceNotice = { message };
 		render();
 	}
-	async function prepareAudio(s, raw, prefs, muted) {
+	async function prepareAudio(s, raw, prefs, muted, signal = s.abort.signal) {
 		const device = await createLocalAudio(raw, {
 			...prefs,
-			signal: s.abort.signal,
+			signal,
 			muted,
 			onNotice: (message) => notice(s, message),
 			onFailure() {
@@ -963,10 +967,10 @@ export function createRoomCall(room, render, available) {
 	function needsEffect(s) {
 		return s.wantBlur || !!s.background || s.autoFrame;
 	}
-	function prepareVideo(s, raw) {
+	function prepareVideo(s, raw, signal = s.abort.signal) {
 		return blurredCamera(
 			raw,
-			s.abort.signal,
+			signal,
 			() => {
 				if (session !== s || raw !== s.camera) return;
 				error = effectError();
@@ -1006,7 +1010,6 @@ export function createRoomCall(room, render, available) {
 	}
 	async function startSFU(s, w) {
 		const generation = w?.id || s.meetingId;
-		const { createSFU } = await import('./call-sfu.js');
 		const current = () =>
 			session === s && !s.suspended && (s.meetingId === generation || (!!w && s.warm === w));
 		if (!current()) return;
@@ -1316,10 +1319,21 @@ export function createRoomCall(room, render, available) {
 	function active() {
 		return session?.phase === 'active' && !session.reconnecting ? session : null;
 	}
+	// The browser picker cannot be dismissed programmatically. Keep it serialized
+	// but revoke its result if the user stops the source or the call suspends.
+	// Clear pending on commit so suspension preserves the installed track.
+	function beginCapture(s, kind) {
+		const pending = new AbortController();
+		s.busy = { kind, pending };
+		return AbortSignal.any([s.abort.signal, pending.signal]);
+	}
+	function cancelCapture(s, kind) {
+		if (s.busy && (!kind || s.busy.kind === kind)) s.busy.pending?.abort();
+	}
 	async function replaceMic(deviceId, unmute = false, prefs = active()?.audioPrefs) {
 		const s = active();
 		if (!s || s.busy) return;
-		s.busy = true;
+		const signal = beginCapture(s, 'mic');
 		error = '';
 		// Consent withdrawal takes effect immediately, even if requesting the
 		// next device fails or the permission prompt remains unanswered.
@@ -1327,7 +1341,7 @@ export function createRoomCall(room, render, available) {
 			s.audio.disableDetection();
 			s.audioPrefs.mutedDetection = false;
 			if (s.audioPrefs.noise === prefs.noise && deviceId === s.micId && !unmute) {
-				s.busy = false;
+				s.busy = null;
 				render();
 				return;
 			}
@@ -1340,14 +1354,16 @@ export function createRoomCall(room, render, available) {
 				audio: constraint({ ...mic, noiseSuppression: !prefs.noise }, deviceId),
 				video: false,
 			});
-			if (session !== s) return stop(next);
+			if (signal.aborted) return stop(next);
 			const audio = await prepareAudio(
 				s,
 				next.getAudioTracks()[0],
 				prefs,
-				!unmute && s.local.muted
+				!unmute && s.local.muted,
+				signal
 			);
-			if (session !== s) return audio.close();
+			if (signal.aborted) return audio.close();
+			s.busy.pending = null;
 			stopCaption(s);
 			if (s.audio) {
 				s.stream.removeTrack(s.audio.track);
@@ -1366,20 +1382,24 @@ export function createRoomCall(room, render, available) {
 			broadcast(s);
 		} catch {
 			if (committed) fail(s, networkError());
-			else if (session === s) {
+			else if (!signal.aborted) {
 				stop(next);
 				error = prefs.noise ? noiseError() : mediaError();
 			}
 		} finally {
-			s.busy = false;
+			s.busy = null;
 			render();
 		}
 	}
 	async function changeCamera(source, deviceId, facing) {
-		const s = active();
-		if (!s || s.profile.voiceOnly || s.busy) return;
-		if (!source) return cameraOff(s);
-		s.busy = true;
+		const s = session;
+		if (s?.phase !== 'active' || s.profile.voiceOnly) return;
+		if (!source) {
+			cancelCapture(s, 'camera');
+			return cameraOff(s);
+		}
+		if (s.reconnecting || s.busy) return;
+		const signal = beginCapture(s, 'camera');
 		if (!s.local.video) {
 			s.openingCamera = true;
 			broadcast(s);
@@ -1396,7 +1416,7 @@ export function createRoomCall(room, render, available) {
 					video: cameraConstraint(deviceId, facing),
 				});
 				raw = next.getVideoTracks()[0];
-				if (session !== s) return stop(next);
+				if (signal.aborted) return stop(next);
 			} else raw = s.camera;
 			const previous = s.stream.getVideoTracks()[0];
 			// Never leave an already published raw sender running while a privacy
@@ -1409,13 +1429,9 @@ export function createRoomCall(room, render, available) {
 				broadcast(s);
 				await fanout(s, 'setVideo', null);
 			}
-			if (session !== s) return raw?.stop();
-			if (raw && needsEffect(s)) fx = await prepareVideo(s, raw);
-			if (session !== s) {
-				fx?.close();
-				raw?.stop();
-				return;
-			}
+			signal.throwIfAborted();
+			if (raw && needsEffect(s)) fx = await prepareVideo(s, raw, signal);
+			signal.throwIfAborted();
 			if (!raw || raw.readyState === 'ended') throw new Error('Camera unavailable');
 			const oldTrack = s.stream.getVideoTracks()[0];
 			const track = fx?.track || raw.clone();
@@ -1425,6 +1441,7 @@ export function createRoomCall(room, render, available) {
 			}
 			s.stream.addTrack(track);
 			watchCamera(s, raw);
+			s.busy.pending = null;
 			committed = true;
 			s.effect?.close();
 			if (s.camera !== raw) s.camera?.stop();
@@ -1435,6 +1452,7 @@ export function createRoomCall(room, render, available) {
 				s.cameraFacing = facing;
 			}
 			await fanout(s, 'setVideo', track);
+			if (session !== s || s.camera !== raw) return;
 			s.local.video = true;
 			s.lostCamera = 0;
 			s.openingCamera = false;
@@ -1442,14 +1460,17 @@ export function createRoomCall(room, render, available) {
 		} catch {
 			if (raw !== s.camera) raw?.stop();
 			fx?.close();
-			if (session !== s) return;
+			if (signal.aborted) {
+				if (session === s && s.camera === raw && !s.local.video) await cameraOff(s);
+				return;
+			}
 			if (committed) fail(s, networkError());
 			else if (needsEffect(s)) {
 				error = effectError();
 				await cameraOff(s);
 			} else error = mediaError();
 		} finally {
-			s.busy = false;
+			s.busy = null;
 			if (s.openingCamera) {
 				s.openingCamera = false;
 				broadcast(s);
@@ -1466,6 +1487,7 @@ export function createRoomCall(room, render, available) {
 		}
 	}
 	async function stopShare(s, release) {
+		cancelCapture(s, 'screen');
 		const old = s.screenStream;
 		s.screenStream = new MediaStream();
 		s.local.screenStream = null;
@@ -1488,17 +1510,18 @@ export function createRoomCall(room, render, available) {
 		}
 	}
 	async function share({ audio = false, preset = 'slides', replace = false, mask = false } = {}) {
-		const s = active(),
+		const s = session,
 			m = controller.state;
-		if (!s || s.busy || s.profile.voiceOnly) return;
+		if (s?.phase !== 'active' || s.profile.voiceOnly) return;
 		if (s.local.screen && !replace) return stopShare(s, true);
+		if (s.reconnecting || s.busy) return;
 		if (!owner() && !m.policy.allowShare) return;
 		if (!presentingNow(self()) && (m.presenters?.length || 0) >= (m.policy.multiShare ? 2 : 1)) {
 			error = messageFor('presenter');
 			render();
 			return;
 		}
-		s.busy = true;
+		const signal = beginCapture(s, 'screen');
 		error = '';
 		render();
 		let media,
@@ -1523,11 +1546,11 @@ export function createRoomCall(room, render, available) {
 				selfBrowserSurface: 'exclude',
 				surfaceSwitching: mask ? 'exclude' : 'include',
 			});
-			if (session !== s) return stop(media);
+			if (signal.aborted) return stop(media);
 			// Keep only the coarse surface category locally. Never read or signal source titles.
 			const surface = media.getVideoTracks()[0]?.getSettings?.()?.displaySurface;
 			if (mask) {
-				redacted = await maskShare(media, s.abort.signal, () => {
+				redacted = await maskShare(media, signal, () => {
 					if (session === s && redacted && s.mask === redacted) {
 						error = text(
 							'共享来源或尺寸变化，已停止共享。请重新选择遮罩。',
@@ -1536,18 +1559,29 @@ export function createRoomCall(room, render, available) {
 						stopShare(s, true);
 					}
 				});
-				if (session !== s) return redacted.close();
+				if (signal.aborted) return redacted.close();
 				media = redacted.stream;
 			}
 			const track = media.getVideoTracks()[0];
 			track.contentHint = motion ? 'motion' : 'detail';
-			await controller.command('share', { meetingId: s.meetingId });
-			granted = true;
-			if (session !== s) {
+			const discard = () => {
 				redacted?.close();
-				return stop(media);
+				stop(media);
+			};
+			signal.addEventListener('abort', discard, { once: true });
+			try {
+				await controller.command('share', { meetingId: s.meetingId });
+			} finally {
+				signal.removeEventListener('abort', discard);
+			}
+			granted = true;
+			if (signal.aborted) {
+				if (session === s && !s.local.screen && presentingNow(self()))
+					controller.command('unshare', { meetingId: s.meetingId }).catch(() => {});
+				return;
 			}
 			if (track.readyState !== 'live' || !presentingNow(self())) throw new Error('presenter');
+			s.busy.pending = null;
 			const old = s.screenStream;
 			s.mask?.close();
 			s.mask = redacted;
@@ -1558,7 +1592,7 @@ export function createRoomCall(room, render, available) {
 			s.documentMode = preset === 'text';
 			resetReceipts(s);
 			s.collab?.newScreen();
-			s.screenPaused = false;
+			if (s.screenPaused) for (const t of media.getTracks()) t.enabled = false;
 			stop(old);
 			track.onended = () => {
 				if (session === s && s.screenStream === media) stopShare(s, true);
@@ -1569,21 +1603,21 @@ export function createRoomCall(room, render, available) {
 		} catch (e) {
 			redacted?.close();
 			stop(media);
-			if (session === s && resume && s.screenStream === previous)
+			if (signal.aborted) return;
+			if (resume && !s.screenPaused && s.screenStream === previous)
 				for (const t of previous.getTracks()) t.enabled = true;
-			if (session !== s) return;
 			if (granted && s.screenStream === media) return fail(s, networkError());
 			if (granted && !s.local.screen)
 				controller.command('unshare', { meetingId: s.meetingId }).catch(() => {});
 			if (e.name !== 'AbortError') error = media ? messageFor(e.message) : mediaError();
 		} finally {
-			s.busy = false;
+			s.busy = null;
 			render();
 		}
 	}
 	function mute() {
-		const s = active();
-		if (!s) return;
+		const s = session;
+		if (s?.phase !== 'active' || (s.reconnecting && s.local.muted)) return;
 		s.muteRequested = false;
 		if (s.local.listenOnly) return replaceMic(s.micId, true);
 		s.local.muted = !s.local.muted;
@@ -1713,8 +1747,9 @@ export function createRoomCall(room, render, available) {
 			s.cameraFacing = facing;
 		},
 		sharePause() {
-			const s = active();
-			if (!s?.local.screen) return;
+			const s = session;
+			if (s?.phase !== 'active' || !s.local.screen) return;
+			if (s.screenPaused && (s.reconnecting || s.busy)) return;
 			s.screenPaused = !s.screenPaused;
 			s.collab?.newScreen();
 			for (const track of s.screenStream.getTracks()) track.enabled = !s.screenPaused;
