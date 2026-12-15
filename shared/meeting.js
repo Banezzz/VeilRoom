@@ -3,7 +3,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 const RECOVERY_MS = 20_000;
-const LEASE_MS = 55 * 60_000;
+export const LEASE_MS = 55 * 60_000;
 const DEFAULT_POLICY = Object.freeze({
 	connection: 'auto',
 	voiceOnly: false,
@@ -214,7 +214,7 @@ function admitParticipant(room, id, msg, backend) {
 		};
 	}
 	const token = managed ? backend.issue(id, meta, member.lease) : undefined;
-	return { changed, token };
+	return { changed, token, remaining: managed ? member.lease.until - Date.now() : undefined };
 }
 
 function transition(room, id, msg, backend) {
@@ -517,7 +517,19 @@ export class MeetingDirectory {
 
 	notify(
 		room,
-		{ changed, resume, expired = [], requester, requestId, error, token, event, recipient, grant }
+		{
+			changed,
+			resume,
+			expired = [],
+			requester,
+			requestId,
+			error,
+			token,
+			remaining,
+			event,
+			recipient,
+			grant,
+		}
 	) {
 		if (changed) {
 			room.meta.revision++;
@@ -537,7 +549,7 @@ export class MeetingDirectory {
 			if (!changed && !direct && !notice) continue;
 			const frame = { a: 'meeting', state };
 			if (id === state.owner && resume) frame.resume = resume;
-			if (direct) Object.assign(frame, { requestId, ok: !error, error, token, grant });
+			if (direct) Object.assign(frame, { requestId, ok: !error, error, token, remaining, grant });
 			if (notice) frame.event = { type: notice };
 			this.send(id, frame);
 		}

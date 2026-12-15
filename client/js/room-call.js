@@ -1,3 +1,4 @@
+import { manageLease } from './call-renewal.js';
 import { measurePaths } from './path-probes.js';
 import { identitySummary } from './identity-check.js';
 import { renderMediaHealth, receiptFor } from './media-health.js';
@@ -262,7 +263,7 @@ export function createRoomCall(room, render, available) {
 			if (release && (s.seated || s.requested))
 				controller.command('leave', { meetingId: s.meetingId }).catch(() => {});
 			s.abort.abort();
-			clearTimeout(s.expiry);
+
 			clearInterval(s.timer);
 			clearTimeout(s.retryTimer);
 			clearTimeout(s.captionTimer);
@@ -365,6 +366,7 @@ export function createRoomCall(room, render, available) {
 			if (!ticket.token || ticket.state.meetingId !== meetingId || ticket.state.mode !== s.mode)
 				throw Error('stale');
 			s.token = ticket.token;
+			s.renew?.(s.token, ticket.remaining ?? 55 * 60000);
 			if (s.mode.endsWith('sfu')) await startSFU(s);
 			else {
 				const cfg = await meshConfig('relay', s.token, s.abort.signal);
@@ -913,7 +915,23 @@ export function createRoomCall(room, render, available) {
 						room.chat?.sendMeeting('traffic', crypto.randomUUID(), { bytes });
 					}
 				});
-				s.expiry = setTimeout(() => fail(s, messageFor('expired')), 55 * 60000);
+				s.renew = manageLease({
+					signal: s.abort.signal,
+					current: (token) => session === s && s.token === token,
+					expire: () => fail(s, messageFor('expired')),
+					recover: () => controller.command('join', { mode: s.mode, meetingId: s.meetingId }),
+					install: async (token, valid) => {
+						const next = mode === 'relay' ? await meshConfig('relay', token, s.abort.signal) : null;
+						if (!valid()) return;
+						if (next) {
+							s.config = next;
+							await fanout(s, 'renew', next);
+						} else s.sfu?.renew(token);
+						if (valid()) s.token = token;
+					},
+					notify: () => notice(s, text('续签暂未完成，正在重试。', 'Retrying call authorization.')),
+				});
+				s.renew(s.token, ticket.remaining ?? 55 * 60000);
 			}
 			if (mode !== 'sfu') s.config = await meshConfig(mode, s.token, s.abort.signal);
 			if (aborted()) return;

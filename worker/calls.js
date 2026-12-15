@@ -1,3 +1,4 @@
+import { LEASE_MS } from '../shared/meeting.js';
 import { probeNodes, startProbes, saveMeasurements } from './probes.js';
 import { routeSnapshot } from './activity.js';
 import { providers, inspectNode, selectRoute, nodeRequest } from './providers.js';
@@ -280,6 +281,7 @@ function validBody(action, body) {
 function route(path) {
 	if (path === '/api/calls/probe') return { action: 'probe', method: 'POST' };
 	if (path === '/api/calls/probe/report') return { action: 'reportProbe', method: 'POST' };
+	if (path === '/api/calls/renew') return { action: 'renew', method: 'POST' };
 	if (path === '/api/calls/turn') return { action: 'turn', method: 'POST' };
 	if (path === '/api/calls/sfu/sessions/new') return { action: 'session', method: 'POST' };
 	const match = SESSION_PATH.exec(path);
@@ -445,10 +447,13 @@ export async function handleCallRequest(request, env, url, room) {
 	const { action, method, sessionId } = target;
 	if (request.method !== method) return fail(405);
 	const probing = action === 'probe' || action === 'reportProbe';
-	if (!probing && !(action === 'turn' ? available.relay : available.sfu)) return fail(404);
+	const renewing = action === 'renew';
+	if (!probing && !renewing && !(action === 'turn' ? available.relay : available.sfu))
+		return fail(404);
 	const ticket = readMeetingTicket(env, request.headers.get('Authorization'));
 	if (!ticket) return fail(401);
-	if (!probing && ticket.mode.endsWith('relay') !== (action === 'turn')) return fail(403);
+	if (!probing && !renewing && ticket.mode.endsWith('relay') !== (action === 'turn'))
+		return fail(403);
 	// Route through the owning DO for live revocation and per-room SFU scope.
 	// The DO repeats the validation rather than accepting a forwarded identity.
 	if (!room) {
@@ -489,7 +494,10 @@ export async function handleCallRequest(request, env, url, room) {
 			return json({ ok: true });
 		}
 		const body = await readBody(request, sessionId ? MAX_BODY_BYTES : 256);
-		if (!validBody(action, body)) return fail(400);
+		if (renewing) {
+			if (!fields(body) || room.activePermit(ticket) !== lease) return fail(403);
+			if (lease.until - Date.now() > 12 * 60000) return fail(409);
+		} else if (!validBody(action, body)) return fail(400);
 		if (!(await withinLimit(env, sessionId ? 'control' : action, lease.recoveryUntil > Date.now())))
 			return fail(429);
 		const cfg = providers(env);
@@ -507,7 +515,7 @@ export async function handleCallRequest(request, env, url, room) {
 		if (
 			!node &&
 			monitoringEnabled(env) &&
-			(action === 'turn' || action === 'session' || action === 'tracks/new')
+			(renewing || action === 'turn' || action === 'session' || action === 'tracks/new')
 		) {
 			try {
 				if (Number(env.CALL_STOP_GB) === 0) return json({ error: 'call_budget_reached' }, 429);
@@ -524,6 +532,22 @@ export async function handleCallRequest(request, env, url, room) {
 			}
 		}
 		if (room.activePermit(ticket) !== lease) return fail(403);
+		if (renewing) {
+			const until = Date.now() + LEASE_MS;
+			if (node) {
+				const ack = await nodeRequest(node, ticket, 'renew', undefined, { until });
+				if (ack.until !== until) return fail(503);
+			}
+			if (room.activePermit(ticket) !== lease) return fail(403);
+			const token = meetingAccess(env, ticket.objectId).issue(ticket.memberId, ticket, {
+				...lease,
+				until,
+			});
+			lease.until = until;
+			lease.turns = 0;
+			room.savePermit(ticket);
+			return json({ token, remaining: until - Date.now() });
+		}
 		const remaining = Math.ceil((ticket.expires - Date.now()) / 1000);
 		if (action === 'turn') {
 			if (remaining < 60 || lease.turns >= 3) return fail(429);

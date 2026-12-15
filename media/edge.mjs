@@ -222,6 +222,12 @@ serve({
 			msg.expires > Date.now() + 3600000
 		)
 			throw Error();
+		if (msg.op === 'renew') {
+			const until = msg.body?.until;
+			if (!Number.isSafeInteger(until) || until <= msg.expires || until > Date.now() + 3600000)
+				throw Error();
+			return control(origin, msg);
+		}
 		if (msg.op === 'probe') {
 			if (
 				state.state !== 'active' ||

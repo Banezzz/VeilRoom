@@ -52,7 +52,10 @@ function mediaTag(id, sessionId, { role, trackName }) {
 }
 
 async function request(accessCode, signal, session, operation, body) {
-	const headers = { Authorization: 'Bearer ' + accessCode, 'Content-Type': 'application/json' };
+	const headers = {
+		Authorization: 'Bearer ' + (typeof accessCode === 'function' ? accessCode() : accessCode),
+		'Content-Type': 'application/json',
+	};
 	if (session) headers['X-Session-Token'] = session.ownerToken;
 	const path = '/api/calls/sfu/sessions/' + (session ? session.sessionId + '/' + operation : 'new');
 	let response;
@@ -113,7 +116,7 @@ async function connect(accessCode, signal, fail) {
 		pc,
 		close,
 		sessionId: session.sessionId,
-		selfHosted: session.selfHosted===true,
+		selfHosted: session.selfHosted === true,
 		ready: () =>
 			waitFor(pc, 'connectionstatechange', () => pc.connectionState === 'connected', signal, 15000),
 		api: (op, body) => request(accessCode, signal, session, op, body),
@@ -245,7 +248,7 @@ export async function createSFU({
 	async function publish(media) {
 		if (voiceOnly && media.some(([role]) => role !== 'mic')) throw new Error('Unexpected media');
 		if (!media.length) return;
-		if (!publisher) publisher = await connect(accessCode, signal, fail);
+		if (!publisher) publisher = await connect(() => accessCode, signal, fail);
 		const { pc, api, sessionId } = publisher;
 		const added = media.map(([role, track]) => {
 			const kind = kindOf(role);
@@ -330,7 +333,7 @@ export async function createSFU({
 	}
 
 	async function subscribe(entries) {
-		if (!subscriber) subscriber = await connect(accessCode, signal, recover);
+		if (!subscriber) subscriber = await connect(() => accessCode, signal, recover);
 		const { pc, api } = subscriber;
 		const tracks = entries.map(({ sessionId, trackName }) => ({
 			location: 'remote',
@@ -533,6 +536,10 @@ export async function createSFU({
 				if (voiceOnly) return;
 				const sources = tracksByRole(null, media);
 				return enqueue(() => update(['screen', 'system'].map((role) => [role, sources.get(role)])));
+			},
+			renew(token) {
+				accessCode = token;
+				announce(true);
 			},
 			setQuality: monitor.setQuality,
 			setVisible(value) {

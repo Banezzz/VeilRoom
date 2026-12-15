@@ -137,6 +137,15 @@ export function forwarding({ ingress, bind, first = 51000, last = 51126, max = 6
 			expires > Date.now() + 3600000
 		)
 			throw Error();
+		if (op === 'renew') {
+			const until = msg.body?.until;
+			if (!Number.isSafeInteger(until) || until <= expires || until > Date.now() + 3600000)
+				throw Error();
+			for (const peer of sessions.values())
+				if (peer.scope === scope && peer.owner === owner && peer.expires >= expires)
+					peer.expires = Math.max(peer.expires, until);
+			return { until };
+		}
 		if (op === 'release') {
 			for (const peer of sessions.values())
 				if (peer.scope === scope && peer.owner === owner) drop(peer);
@@ -176,7 +185,7 @@ export function forwarding({ ingress, bind, first = 51000, last = 51126, max = 6
 			return { sessionId: id };
 		}
 		const s = sessions.get(sessionId);
-		if (!s || s.scope !== scope || s.owner !== owner || s.expires !== expires || s.busy)
+		if (!s || s.scope !== scope || s.owner !== owner || s.expires < expires || s.busy)
 			throw Error();
 		s.busy = true;
 		try {

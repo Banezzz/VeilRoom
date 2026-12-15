@@ -64,6 +64,17 @@ docker exec $prefix-web nginx
 send qa operator "$operator"
 sleep 2
 check(){ docker exec -e TEST_PROBES=1 -e HOME=/tmp -u nobody "$prefix-qa" node "$@"; }
+if [ "${1:-}" = --soak ];then
+ check policy.cjs n2 drain
+ check browser.cjs sfu 2 soak &
+ sfu_pid=$!
+ check browser.cjs relay 2 soak &
+ relay_pid=$!
+ outcome=0
+ wait "$sfu_pid" || outcome=1
+ wait "$relay_pid" || outcome=1
+ exit "$outcome"
+fi
 check stats.cjs
 check policy.cjs n2 drain
 handover(){

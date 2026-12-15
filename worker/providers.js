@@ -303,6 +303,7 @@ export async function nodeRequest(node, ticket, action, sessionId, body) {
 			ttl: r.ttl,
 		};
 	}
+	if (action === 'renew') return { until: r.until };
 	if (action === 'session') return { sessionId: r.sessionId };
 	const payload = {};
 	if (r.sessionDescription)

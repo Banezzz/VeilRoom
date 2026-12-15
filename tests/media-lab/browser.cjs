@@ -21,6 +21,7 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 		args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--disable-dev-shm-usage'],
 	});
 	let measured = 0;
+	const renewed = new Set();
 	const pages = [],
 		bad = [],
 		errors = [];
@@ -34,6 +35,7 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 			p.on('pageerror', (e) => errors.push(e.name));
 			p.on('response', async (r) => {
 				if (!r.url().includes('/api/calls')) return;
+				if (r.url().endsWith('/renew') && r.ok()) renewed.add(i);
 				const path = r.url().split('/').at(-1);
 				if (!r.ok()) console.log('response', i, path, r.status());
 				try {
@@ -131,6 +133,27 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 			'received camera and microphone in both directions, only expected ingress visible',
 			count
 		);
+		if (process.argv[4] === 'soak') {
+			const start = Date.now();
+			for (let i = 1; i <= 56; i++) {
+				await new Promise((r) => setTimeout(r, 60000));
+				for (const page of pages) {
+					assert.equal(await page.getAttribute('#call-panel', 'data-phase'), 'active');
+					await untilVerified(page, async () => {
+						const sum = async () => (await checkMedia.audio()).reduce((s, x) => s + (x || 0), 0);
+						const v = document.querySelector('.call-tile[data-local=false] video');
+						const a = await sum(),
+							t = v?.currentTime;
+						await new Promise((r) => setTimeout(r, 400));
+						return v?.currentTime > t && (await sum()) > a;
+					});
+				}
+				if (i % 5 === 0 || i === 56)
+					console.log('verified minutes', mode, i, 'renewals', renewed.size);
+			}
+			assert.equal(renewed.size, count);
+			console.log('PASS lease boundary', mode, Math.round((Date.now() - start) / 1000));
+		}
 		const [a, z] = pages;
 		await a.click('#call-share');
 		await a.check('#call-share-audio');
