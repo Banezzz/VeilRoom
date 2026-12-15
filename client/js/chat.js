@@ -1,3 +1,4 @@
+import { bindActions, afterMessage, storedNote, updateComposer } from './chat-actions.js';
 import { bindBubble, bindPreview, detachChat } from './chat-expiry.js';
 // Import necessary modules
 // 导入必要的模块
@@ -23,7 +24,7 @@ import {
 	removeClass
 } from './util.dom.js';
 import {
-	formatFileSize
+	formatFileSize, updateFileProgress
 } from './util.file.js';
 import {
 	t
@@ -51,22 +52,26 @@ export function renderChatArea() {
 		if (m.type === 'me') addMsg(m.text, true, m.msgType || 'text', m.timestamp, m);
 		else if (m.type === 'system') addSystemMsg(m.text, true, m.timestamp);
 		else addOtherMsg(m.text, m.userName, m.avatar, true, m.msgType || 'text', m.timestamp, m)
-	})
+	});
+	chatArea.scrollTop = chatArea.scrollHeight;
+	updateComposer();
 }
 
 // Add a message to the chat area
 // 添加消息到聊天区域
-export function addMsg(text, isHistory = false, msgType = 'text', timestamp = null, record = null) {
+export function addMsg(text, isHistory = false, msgType = 'text', timestamp = null, record = null, note = null, peer, name) {
 	let ts = isHistory ? timestamp : (timestamp || Date.now());
 	if (!ts) return;
 	if (!isHistory && activeRoomIndex >= 0) {
-		record = pushMessage(roomsData[activeRoomIndex], {
+		const room = roomsData.at(activeRoomIndex);
+		record = pushMessage(room, storedNote(room, {
 			type: 'me',
 			text,
 			msgType,
 			timestamp: ts
-		});
-	}	const chatArea = $id('chat-area');
+		}, note, peer === undefined ? room.privateChatTargetId : peer, name === undefined ? room.privateChatTargetName : name));
+	}
+	const chatArea = $id('chat-area');
 	if (!chatArea) return;
 	let className = 'bubble me' + (msgType.includes('_private') ? ' private-message' : '');
 	const date = new Date(ts);
@@ -126,7 +131,9 @@ export function addMsg(text, isHistory = false, msgType = 'text', timestamp = nu
 	}, `<span class="bubble-content">${contentHtml}</span><span class="bubble-meta">${time}</span><button class="bubble-copy-btn" title="${copyBtnLabel}" aria-label="${copyBtnLabel}">${COPY_ICON_SVG}</button>`);
 	chatArea.appendChild(div);
 	bindBubble(record, div);
-	chatArea.scrollTop = chatArea.scrollHeight
+	if (className.includes('file-bubble') && window.fileTransfers?.get(text.fileId)?.retry) updateFileProgress(text.fileId);
+	bindActions(roomsData.at(activeRoomIndex), record, div);
+	if (!isHistory) afterMessage(chatArea, true, record);
 }
 
 // Add a message from another user to the chat area
@@ -213,9 +220,11 @@ export function addOtherMsg(msg, userName = '', _avatar = '', isHistory = false,
 		const cleanSvg = svg.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
 		avatarEl.innerHTML = cleanSvg
 	}
+	const follow = chatArea.clientHeight > 0 && chatArea.scrollHeight - chatArea.scrollTop - chatArea.clientHeight < 76;
 	chatArea.appendChild(bubbleWrap);
 	bindBubble(record, bubbleWrap);
-	chatArea.scrollTop = chatArea.scrollHeight
+	bindActions(roomsData.at(activeRoomIndex), record, bubbleWrap);
+	if (!isHistory) afterMessage(chatArea, follow, record);
 }
 
 // Add a system message to the chat area
@@ -242,6 +251,7 @@ export function addSystemMsg(text, isHistory = false, timestamp = null) {
 // Update the style of the chat input area
 // 更新聊天输入区域的样式
 export function updateChatInputStyle() {
+	updateComposer();
 	const rd = roomsData[activeRoomIndex];
 	const chatInputArea = $('.chat-input-area');
 	const placeholder = $('.input-field-placeholder');
@@ -590,6 +600,26 @@ function handlePasteAsPlainText(element) {
 // 设置输入框占位符功能
 export function setupInputPlaceholder() {
 	const input = $('.input-message-input');
+	if (input) {
+		input.setAttribute('role', 'textbox');
+		input.setAttribute('aria-multiline', 'true');
+		input.setAttribute('aria-label', t('ui.message', 'Message'));
+		input.tabIndex = 0;
+		input.spellcheck = false;
+		const viewport = window.visualViewport;
+		if (viewport) {
+			const sync = () => {
+				const container = $id('chat-container');
+				if (!container) return;
+				if (document.activeElement === input && window.innerWidth <= 768 && viewport.scale === 1)
+					container.style.setProperty('--chat-viewport', viewport.height + 'px');
+				else container.style.removeProperty('--chat-viewport');
+			};
+			viewport.addEventListener('resize', sync);
+			on(input, 'focus', sync);
+			on(input, 'blur', sync);
+		}
+	}
 	const placeholder = $('.input-field-placeholder');
 	if (!input || !placeholder) return;
 

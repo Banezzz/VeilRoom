@@ -120,6 +120,7 @@ export function setupImagePaste(inputSelector) {
 	const input = $(inputSelector);
 	if (!input) return;
 
+	let generation = 0;
 	let currentImageDatas = []; // 支持多张图片
 	const imagePreviewContainer = createElement('div', { class: 'image-preview-container' });
 	input.parentNode.insertBefore(imagePreviewContainer, input);
@@ -166,7 +167,9 @@ export function setupImagePaste(inputSelector) {
 					continue;
 				}
 
+				const draft = generation;
 				processImage(file, (dataUrl) => {
+					if (generation !== draft) return;
 					const { preview, removeBtn } = createImagePreview(dataUrl);
 					imagePreviewContainer.appendChild(preview);
 					currentImageDatas.push({ dataUrl, previewElement: preview });
@@ -188,6 +191,7 @@ export function setupImagePaste(inputSelector) {
 	return {
 		getCurrentImages: () => currentImageDatas.map(img => img.dataUrl), // 返回所有图片数据
 		clearImages: () => {
+			generation++;
 			imagePreviewContainer.innerHTML = ''; // 清空预览容器
 			currentImageDatas = [];
 			updatePlaceholderVisibility();

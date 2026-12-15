@@ -1,3 +1,4 @@
+import { forgetActions } from './chat-actions.js';
 import { roomsData, activeRoomIndex, renderRooms, exitRoom } from './room.js';
 import { clearRoomFileTransfers, forgetFileTransfer } from './util.file.js';
 import { getCurrentLanguage } from './util.i18n.js';
@@ -50,6 +51,7 @@ export function trackMessage(room, msg, sentAt) {
 	const policy = msg.type === 'system' ? 'off' : activePolicy(room);
 	const meta = { room, msg, policy, unread: msg.type === 'other' && !current(room) };
 	records.set(msg, meta);
+	if (policy === 'read10' || policy === 'read60') msg.waitForRead = true;
 	if (policy === 'sent300' || policy === 'sent1800') {
 		const now = Date.now();
 		const start = Number.isSafeInteger(sentAt) && sentAt > 0 ? Math.min(now, sentAt) : now;
@@ -91,6 +93,7 @@ function update(meta, now) {
 			'阅后 ' + durations.get(policy) + ' 秒',
 			'After reading · ' + durations.get(policy) + 's'
 		);
+	badge.classList.toggle('expiry-soon', !!meta.deadline && meta.deadline - now <= 5000);
 	if (badge.textContent !== text) badge.textContent = text;
 }
 
@@ -107,6 +110,7 @@ function tick() {
 	let refresh = false;
 	for (const meta of due) {
 		if (!meta.deadline && readable(meta)) meta.deadline = now + durations.get(meta.policy) * 1000;
+		if (meta.deadline) delete meta.msg.waitForRead;
 		if (!meta.deadline || meta.deadline > now) {
 			update(meta, now);
 			continue;
@@ -173,6 +177,7 @@ export function forgetMessage(msg) {
 	const meta = records.get(msg);
 	if (!meta) return false;
 	const { room, unread } = meta;
+	forgetActions(room, msg);
 	if (isFile(msg)) forgetFileTransfer(msg.text?.fileId, room.roomId);
 	if (unread) room.unreadCount = Math.max(0, (room.unreadCount || 0) - 1);
 	detach(meta);
