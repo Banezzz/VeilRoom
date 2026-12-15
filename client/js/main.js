@@ -236,8 +236,9 @@ function startRoom() {
 	// Setup image paste functionality
 	const imagePasteHandler = setupImagePaste('.input-message-input');
 	window.addEventListener('nodecrypt:discard-draft', () => {
-		imagePasteHandler?.clearImages();
 		input?.replaceChildren();
+		imagePasteHandler?.clearImages();
+		autoGrowInput();
 	});
 	
 	if (input) {

@@ -54,6 +54,11 @@ try {
 			switchRoom(0);
 			togglePrivateChat('peer-id', 'PrivateRecipient');
 		});
+		const input = page.locator('.input-message-input').first();
+		const initialHeight = await input.evaluate((el) => el.offsetHeight);
+		await input.fill('multiline private draft\n'.repeat(10));
+		const tallHeight = await input.evaluate((el) => el.offsetHeight);
+		assert(tallHeight > initialHeight);
 		await page.click('.chat-attach-btn');
 		await page.setInputFiles('#file-upload-input', {
 			name: 'local.txt',
@@ -82,6 +87,9 @@ try {
 		assert.equal(result.visible, '');
 		assert.equal(result.source.length, 1);
 		if (failure === 'private') assert.match(result.source[0], /PrivateRecipient/);
+		assert.equal(await input.innerText(), '');
+		assert.equal(await input.evaluate((el) => el.offsetHeight), initialHeight);
+		assert(await input.evaluate((el) => el.classList.contains('is-empty')));
 		await page.close();
 		console.log('PASS', failure, 'background file error stays with the sender room');
 	}
