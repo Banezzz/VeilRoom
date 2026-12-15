@@ -4,10 +4,10 @@ First-time and returning users can configure language/appearance preferences, jo
 
 ## Sub-features
 
-- `room-policy` lets the first meeting-capable arrival set room type, transport, default mute, sharing, dual presentations, approval and message lifetime. Other entrants follow those settings.
+- `room-policy` lets the first meeting-capable arrival set call permissions, transport, default mute, sharing, dual presentations, approval and message lifetime. Other entrants follow those settings.
 - `call-invitations` offer an explicit meeting preflight after redemption. Joining chat never starts capture. Admitted participants can initiate a permitted meeting, while the host owns policy and moderation.
 - `message-lifetime` applies the active policy to each new message, with no read receipts or persistent timer state.
-- The lobby offers four presets and independent create and join paths, with language and theme controls always available.
+- The lobby offers one room model with independent create and join paths, with language and theme controls always available.
 - `login-join`: Submitting username, room name, and optional room password connects to the per-room sharded Durable Object (`?r=<32-hex>`), completes the PQ v3 relay signaling handshake (`ML-DSA-65` + `X25519 + ML-KEM-768` + `HKDF-SHA256` + `AES-256-GCM` via `shared/relay-crypto.js`), and opens the chat workspace.
 - `random-room-and-password-toggle`: Clicking `#randomNodeBtn` (`.random-node-btn`, `Generate`) generates a `room-xxxxxx` name and 16-character strong password and automatically switches `#password` to `type="text"` so the generated password is immediately visible; clicking `.password-toggle-btn` (`#togglePasswordBtn`, placed after `<label>`) manually toggles `#password` between `password` and `text` with `aria-pressed` and `Show password` / `Hide password` labels.
 - The help dialog explains encrypted chat and meeting controls.
