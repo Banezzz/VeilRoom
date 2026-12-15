@@ -19,11 +19,13 @@ try {
 			for (const type of ['js', 'css']) {
 				const page = await browser.newPage();
 				page.setDefaultTimeout(12000);
-				let attempts = 0;
+				const attempts = new Set();
 				await page.route(
 					(url) => url.pathname.startsWith('/assets/index-') && url.pathname.endsWith('.' + type),
 					(route) => {
-						if (++attempts > 2) return route.continue();
+						const query = new URL(route.request().url()).search;
+						attempts.add(query);
+						if (query === '?retry=2') return route.continue();
 						return route.fulfill({
 							contentType: type === 'js' ? 'text/javascript' : 'text/css',
 							body: type === 'js' ? 'window.wrongRelease=true' : ':root{--vr-ink:red}',
@@ -34,7 +36,7 @@ try {
 				const login = page.locator('#login-form .login-btn');
 				assert(await login.isHidden());
 				await login.waitFor();
-				assert.equal(attempts, 3);
+				assert.deepEqual([...attempts], ['', '?retry=1', '?retry=2']);
 				assert.equal(await page.evaluate(() => window.wrongRelease), undefined);
 				assert.equal(new URL(page.url()).hash, url.hash);
 				assert(await page.isHidden('#startup-retry'));
@@ -43,10 +45,13 @@ try {
 			}
 			const page = await browser.newPage();
 			let blocked = true;
-			let requests = 0;
+			// WebKit may speculatively fetch the initial script twice. Count
+			// explicit application retries by their distinct attempt URLs.
+			const requests = [];
 			await page.route('**/assets/index-*.js*', (route) => {
 				if (!blocked) return route.continue();
-				requests++;
+				const query = new URL(route.request().url()).search;
+				if (query) requests.push(query);
 				return route.fulfill({
 					contentType: 'text/html',
 					body: '<!doctype html><title>Retired</title>',
@@ -54,7 +59,7 @@ try {
 			});
 			await page.goto(url.href);
 			await page.waitForTimeout(6500);
-			assert.equal(requests, 4);
+			assert.deepEqual(requests, ['?retry=1', '?retry=2', '?retry=3']);
 			assert(await page.isHidden('#login-form .login-btn'));
 			blocked = false;
 			await page.click('#startup-retry button');
