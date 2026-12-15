@@ -1,4 +1,4 @@
-# VeilRoom 3.0.4
+# VeilRoom 3.0.5
 
 [English](README_EN.md) · [打开 VeilRoom](https://privacy.curvlabs.xyz/) · [作者 Banezzz](https://github.com/Banezzz)
 
@@ -29,7 +29,7 @@ VeilRoom 是可自托管的端到端加密聊天室和会议应用。打开浏�
 - **实时连接状态与清空聊天与缓存**：房间顶栏实时展示连接状态（已连接 / 连接中 / 重连中 / 已断开），菜单提供一键「清空聊天与缓存」，立即清除当前房间内存消息与本地文件传输缓存。
 - **严格 CSP 与安全响应头**：Cloudflare Worker 统一注入严格 `Content-Security-Policy`（`script-src` 禁止 `'unsafe-inline'` 与 `blob:`，`worker-src 'self' blob:` 支持 `fflate` 异步压缩和同源媒体加密 Worker）、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Permissions-Policy`、`Strict-Transport-Security`，并强制校验 WebSocket `Origin` 及 `DOMPurify` HTML 净化。
 
-## 安全架构（v3.0.4）
+## 安全架构（v3.0.5）
 
 VeilRoom 将端到端内容加密与客户端到中继的信令加密分开。两层混合密钥协商都使用 `@noble/*`。
 
@@ -158,7 +158,10 @@ VeilRoom 不录制通话，不持久化媒体、通话密钥、字幕、白板�
 请使用 HTTPS（本机 localhost 除外）和新版 Chrome、Edge、Firefox 或 Safari。通话需要 [WebRTC 编码帧变换](https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransform)及相应编解码器（音频 Opus、视频 VP8）。缺少必要能力时仍可聊天，通话不会降级加密。共享屏幕还需浏览器支持 `getDisplayMedia`。
 
 ### 中断与恢复
-- 如果入口脚本或样式未能正常加载，页面会提供“重新加载”。使用邀请链接时保留链接片段。已打开的房间会随主脚本加载 SFU 功能，减少版本切换对首次通话的影响。
+- 部署切换时，浏览器会在完整性校验下自动重试入口脚本或样式，最多 3 次。若仍未就绪，点“重新加载”，邀请片段会保留。不会自动刷新通话中的页面。
+- Firefox 仅收听入会不会申请麦克风，也不会修改网络设置。部分网络下无采集权限时可能无法直连。主动开麦并授权后，应用会重新协商直连，已超时的连接重新建立并使用新密钥。要保持仅收听，请房主在可用时选择 TURN 或 SFU。
+- 首次开麦、开启镜头或共享等待授权时，再次点击相应按钮可撤销。系统选择器可能仍需手动关闭。
+- 修改邀请选项会清除当前生成结果，请重新生成。已发出的链接需单独撤销。手机放大后，视口外的消息不会提前触发已读或阅后销毁。
 - 等待设备权限或网络恢复期间仍可关闭正在发送的镜头、静音或停止共享。停止后迟到的授权不会重新发布。暂停时更换共享来源会保留暂停，需手动恢复图像和共享声音。
 - 如果直连持续收不到声音，请先核对对方是否静音。若重试无效，房主可在可用时选择 TURN 或 SFU 重新开会。应用不会擅自切换网络模式。
 - 发送者离开、接收连接断开或连续 120 秒未收到新分卷时，未完成的附件会标记为不完整，释放已收分卷。请重新发送。系统消息也遵循 500 条历史上限，阅读旧消息时不会强制滚到底部。
@@ -321,7 +324,9 @@ npm run build
 node scripts/verify-deployment.mjs https://privacy.curvlabs.xyz
 ```
 
-核验包括聊天和会议页面、脚本、样式、媒体处理组件、模型及清单所列的其他静态文件。入口脚本、预加载和样式表还使用浏览器 SRI 校验。核验依赖可信的仓库、构建环境和 GitHub 记录。它无法证明之前已在内存中运行的所有代码、第三方脚本、对特定访客的差异响应、站长面板、服务器运行逻辑或日志留存行为。会前仍应通过独立渠道与对方核对身份验证码。
+核验包括聊天和会议页面、脚本、样式、媒体处理组件、模型及清单所列的其他静态文件。入口脚本和样式表还使用浏览器 SRI 校验。核验依赖可信的仓库、构建环境和 GitHub 记录。它无法证明之前已在内存中运行的所有代码、第三方脚本、对特定访客的差异响应、站长面板、服务器运行逻辑或日志留存行为。会前仍应通过独立渠道与对方核对身份验证码。
+
+房间脚本内包含二维码、SFU 与音视频帧加密 Worker。降噪和虚化资源按内容分组在 `/bundles/<hash>/effects/`。部署请保留构建生成的 `_headers`。版本头只用于识别切换与有限重试，不能替代 GitHub 摘要和文件校验。若提示版本切换，稍后重试，持续不一致时暂停敏感分享并独立复核。
 
 **自托管。** [主线工作流](.github/workflows/main.yml) 复用 [CI](.github/workflows/ci.yml)，通过后单独以 `statuses: write` 发布 `VeilRoom / browser SHA-256` 状态。公开仓库需启用 Actions 和相应权限。Workers Builds 的生产和预览构建变量 `VEILROOM_REPOSITORY` 应设为自己的 `owner/repo`，保持和 GitHub 一致。构建时使用 `WORKERS_CI_COMMIT_SHA`。不要改写构建产物或注入脚本。预览分支、无来源的构建和独立 Docker 镜像可能没有可核验的主线记录。
 
@@ -356,6 +361,8 @@ npm test
 构建后可运行 `node scripts/verify-microphone.mjs` 验证麦克风检测。将 `PLAYWRIGHT_MODULE` 指向安装了 WebKit 和 Chromium 的 Playwright 目录，也可通过 `CHROME_BIN` 指定已安装的 Chrome。合成音频测试覆盖延迟授权、中断、静音、重试和释放设备。实体麦克风仍需在 iPhone Safari 上实测。
 
 安装对应浏览器后，可用 `node scripts/verify-microphone.mjs firefox webkit chromium` 覆盖三种引擎。执行 `node scripts/verify-compatibility.mjs Firefox` 验证双端音频能量、视频解码帧和播放时间都在增长。Linux 无界面测试需要可用的音频输出时钟，可使用 PulseAudio 虚拟输出。运行 `node tests/unit/local-effects-browser.js webkit` 或将参数替换为 `firefox` 可单测降噪、静音与释放。
+
+使用 `node scripts/verify-compatibility.mjs --mixed` 和 `--upgrade` 验证 Firefox 双向互拨与仅收听转发言。`--late-upgrade` 仅用于未授权时直连会超时的网络。Firefox 在独立临时配置里使用浏览器内建模拟设备。
 
 WebKit 手机仿真不能替代 iOS Safari 真机。真机验收时让另一端同时观察，先在预检中反复说话、停顿，再通话，切换前后摄像头，等待授权时静音，切后台再返回。确认对端收到动态图像，静音时听不到声音，恢复播放后音画继续，挂断后采集结束。
 
