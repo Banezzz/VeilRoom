@@ -1,0 +1,130 @@
+/* Keep the preview in its own row, clear of messages, the keyboard and call controls. */
+#call-chat-dock,
+#call-chat-dock * {
+	box-sizing: border-box;
+}
+#call-chat-dock {
+	--preview-width: clamp(100px, 22vw, 154px);
+	grid-column: 2;
+	grid-row: 2;
+	flex: none;
+	min-width: 0;
+	z-index: 3;
+	padding: 8px 12px;
+	background: var(--bg-secondary);
+	border-block: 1px solid var(--border-primary);
+}
+#call-chat-dock[hidden],
+#call-chat-dock [hidden] {
+	display: none !important;
+}
+#call-chat-preview {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	max-width: 580px;
+	margin: 0 auto;
+}
+#call-chat-dock #call-mini {
+	min-width: 0;
+	flex: 1;
+	justify-content: flex-start;
+	gap: 12px;
+	padding: 0;
+	background: transparent;
+	text-align: left;
+}
+#call-chat-dock .preview-frame {
+	display: grid;
+	flex: none;
+	width: var(--preview-width);
+	aspect-ratio: 16 / 9;
+	border-radius: 10px;
+	overflow: hidden;
+	background: #172024;
+	color: white;
+	font-size: 20px;
+	place-items: center;
+}
+#call-chat-dock video {
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+	min-height: 0;
+	min-width: 0;
+}
+#call-chat-dock .preview-info {
+	display: grid;
+	min-width: 0;
+	gap: 3px;
+}
+#call-chat-dock bdi,
+#call-chat-dock .preview-status {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+#call-chat-dock bdi {
+	font-size: 14px;
+}
+#call-chat-dock .preview-status {
+	font-size: 12px;
+	color: var(--text-secondary);
+	font-weight: 500;
+}
+#call-chat-dock .preview-status svg {
+	display: none;
+	width: 15px;
+	height: 15px;
+	margin-right: 5px;
+	vertical-align: middle;
+}
+#call-chat-preview.is-speaking .preview-frame {
+	box-shadow: 0 0 0 2px #18ad71;
+}
+#call-chat-preview.is-speaking .preview-status svg {
+	display: inline-block;
+	color: #18ad71;
+}
+#call-chat-hide svg {
+	transform: rotate(180deg);
+}
+#call-chat-dock :is(#call-chat-hide, #call-chat-source) {
+	padding: 7px;
+	color: var(--text-secondary);
+	background: transparent;
+}
+#call-chat-dock #call-chat-show {
+	margin: auto;
+	display: flex;
+	padding: 4px 12px;
+	color: var(--call-accent);
+	background: transparent;
+}
+#call-chat-dock #call-chat-show svg {
+	width: 16px;
+}
+#call-chat-dock:has(#call-chat-preview[hidden]) {
+	padding-block: 0;
+}
+#chat-container[data-composing] #call-chat-dock {
+	--preview-width: 76px;
+	padding-block: 4px;
+}
+@media (max-width: 768px) {
+	#call-chat-dock {
+		--preview-width: clamp(104px, 36vw, 152px);
+	}
+	#chat-container.meeting-view[data-composing] #call-chat-dock:not([hidden]) {
+		grid-row: 1;
+		padding-right: 52px;
+	}
+	#chat-container.meeting-view[data-composing]:has(#call-chat-dock:not([hidden])) #main-header {
+		display: none;
+	}
+}
+@media print {
+	#call-chat-dock {
+		display: none !important;
+	}
+}

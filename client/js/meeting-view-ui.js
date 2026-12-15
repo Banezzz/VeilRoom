@@ -248,6 +248,10 @@ const labels = new Map(
 		voiceMeeting: ['仅允许语音', 'Audio only'],
 		videoMeeting: ['允许语音和视频', 'Audio and video allowed'],
 		fullscreenMeeting: ['切换全屏', 'Toggle full screen'],
+		hideSpeaker: ['隐藏发言人小窗', 'Hide speaker preview'],
+		showPresentation: ['小窗显示共享画面', 'Preview shared screen'],
+		showSpeaker: ['显示发言人小窗', 'Show speaker preview'],
+		participant: ['参会成员', 'Participant'],
 		inMeeting: ['会议中', 'In meeting'],
 	})
 );

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-VeilRoom (`v3.0.6`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
+VeilRoom (`v3.1.0`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
 
 ## Project identity and compatibility
 
@@ -68,7 +68,7 @@ SERVER (two deployment options)
   └── server/server.js  # Node.js 22 ESM WebSocket server (ws@^8, imports ../shared/relay-crypto-core.js)
 ```
 
-### Security Model (Full-Stack Post-Quantum v3.0.6)
+### Security Model (Full-Stack Post-Quantum v3.1.0)
 
 VeilRoom strictly separates peer-to-peer content encryption from relay signaling, using audited `@noble/*` pure-JS cryptography on both layers:
 
@@ -90,7 +90,7 @@ VeilRoom strictly separates peer-to-peer content encryption from relay signaling
 - **Media.** Keep the four source roles `mic`, `camera`, `screen` and `system` distinct. Assign the extra camera preview its own key, tag and replay window. Install authenticated transforms before sending. Voice-only meetings exclude camera and presentations. Confirm every new or replacement share, request system audio only by opt-in and apply any mask locally before publication. The presenter limit is one by default, two with `multiShare`. Degrade encoding on poor samples without removing visible camera tracks or subscriptions. Respect hidden views, focus selection and presenter authorization. Negotiate quality within the selected transport, prioritize speech and stop capture on teardown, loss of signaling, room change or offline.
 - **Local processing.** Previews and tests must not publish. Muted detection is opt-in and disables the outgoing track even while the private signal is measured. Keep RNNoise, segmentation, image decoding and framing local. Fail closed if an effect stops. Enable captions only with `processLocally` and a ready speech pack. Never route transcripts to a cloud recognizer.
 - **Collaboration.** Scope whiteboard, live captions, ink and laser messages to current participants via encrypted peer envelopes. Do not replay them through chat. Scope annotations to the active presentation. Polls use a fixed roster of 3–16 participants including the host and 2–6 options. Cancel on roster or host changes, or after three minutes. Avoid claiming protection against collusion.
-- **Invitations.** Emit `#invite=` with a locally generated QR. For host links, derive the key from fragment material and a relay-held share. Keep one grant per room for 600 or 3,600 seconds. Redeem only after explicit submission. Replacing or revoking a grant cannot revoke a disclosed password. Guest links carry only the room name. Keep legacy links readable.
+- **Invitations.** Keep v2 six-part decoding and v3 authenticated compact encoding in `invite-codec.js`. Never put room or user data in rich clipboard labels. Emit `#invite=` with a locally generated QR. For host links, derive the key from fragment material and a relay-held share. Keep one grant per room for 600 or 3,600 seconds. Redeem only after explicit submission. Replacing or revoking a grant cannot revoke a disclosed password. Guest links carry only the room name. Keep legacy links readable.
 
 ### Key Design Principles
 

@@ -1,5 +1,6 @@
 import { getCurrentLanguage, setLanguage } from './util.i18n.js';
 import { toggleColorMode, resetColorModeToSystem } from './util.colorMode.js';
+import { inviteKind } from './invite-codec.js';
 import { receiveInvitation } from './invitations.js';
 import { roomPolicy } from './meeting-policy.js';
 
@@ -189,12 +190,7 @@ export function installEntryForm(form) {
 		try {
 			const url = new URL(input.value.trim());
 			const value = new URLSearchParams(url.hash.slice(1)).get('invite');
-			if (
-				url.origin !== location.origin ||
-				url.pathname !== '/' ||
-				!value ||
-				value.split('.').length !== 6
-			)
+			if (url.origin !== location.origin || url.pathname !== '/' || !value || !inviteKind(value))
 				throw Error();
 			input.value = '';
 			form.removeAttribute('data-invite-pasted');

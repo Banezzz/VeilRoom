@@ -113,9 +113,6 @@ export function createGallery(get, actions, onNetwork) {
 		const from = peers.findIndex((p) => p.id === id);
 		actions.pin(peers.at((Math.max(0, from) + step + peers.length) % peers.length).id);
 	});
-	const mini = get('mini');
-	const thumbnail = mini.querySelector('video');
-	thumbnail.disableRemotePlayback = true;
 	const resume = get('play');
 	resume.hidden = true;
 	const tiles = new Map();
@@ -357,21 +354,6 @@ export function createGallery(get, actions, onNetwork) {
 			primary = shown?.id;
 			lastSwitch = Date.now();
 		}
-		const compact = get('panel').classList.contains('is-compact');
-		const preview = compact ? (showScreen && next.screenStream ? next : shown) : null;
-		const picture =
-			preview &&
-			(preview.screen && preview.screenStream
-				? preview.screenStream
-				: preview.video && preview.stream);
-		const videoTrack = picture ? picture.getVideoTracks()[0] : undefined;
-		attach(thumbnail, videoTrack);
-		thumbnail.hidden = !videoTrack;
-		const fallback = mini.querySelector('span');
-		fallback.hidden = !!videoTrack;
-		const title = preview?.local ? tr('me') : preview?.name || '';
-		setText(fallback, Array.from(title)[0] || '');
-		setText(mini.querySelector('bdi'), title);
 		for (const [id, entry] of tiles) {
 			if (participants.some((p) => p.id === id)) continue;
 			if (inspected === id) network.close();
