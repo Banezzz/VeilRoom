@@ -1,3 +1,4 @@
+import { MEDIA_DIGEST } from '../shared/media-release.js';
 import { bridgeTracks } from './topology.js';
 import { LEASE_MS } from '../shared/meeting.js';
 import { probeNodes, startProbes, saveMeasurements } from './probes.js';
@@ -11,6 +12,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 const REALTIME = 'https://rtc.live.cloudflare.com/v1';
 const MAX_SFU_SESSIONS = 6;
 const issuing = new WeakMap();
+const proofs = new WeakMap();
 const MAX_BODY_BYTES = 256 * 1024;
 const SESSION_PATH =
 	/^\/api\/calls\/sfu\/sessions\/([a-fA-F0-9]{32}(?:[a-fA-F0-9]{32})?)\/(tracks\/new|renegotiate|tracks\/close)$/;
@@ -446,6 +448,22 @@ export async function handleCallRequest(request, env, url, room) {
 	}
 	if (['/stats/api/usage', '/stats/api/policy'].includes(url.pathname)) {
 		return handleUsage(request, env, url.pathname.endsWith('/policy'));
+	}
+	if (url.pathname === '/api/calls/release') {
+		if (request.method !== 'GET') return fail(405);
+		const prev = proofs.get(env);
+		if (prev && Date.now() - prev.at < 30000) return json(prev);
+		if (!(await withinLimit(env, 'reportProof'))) return fail(429);
+		const nodes = providers(env).nodes;
+		const states = await Promise.all(nodes.map((n) => inspectNode(n)));
+		const result = {
+			digest: MEDIA_DIGEST,
+			total: nodes.length,
+			matching: states.filter((n) => n.verified && n.ok).length,
+			at: Date.now(),
+		};
+		proofs.set(env, result);
+		return json(result);
 	}
 	const available = features(env);
 	if (url.pathname === '/api/calls') {

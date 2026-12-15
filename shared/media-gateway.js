@@ -24,6 +24,14 @@ export async function control(node, payload, timeout = 8000) {
 		signal: AbortSignal.timeout(timeout),
 	});
 	if (!response.ok) throw new Error('Media service unavailable');
+	if (payload.op === 'health') {
+		const raw = await response.text();
+		const parsed = JSON.parse(raw);
+		const nonce = JSON.parse(body).nonce;
+		parsed.signatureValid =
+			response.headers.get('x-veil-response') === mac(node.key, 'reply:' + nonce + ':' + raw);
+		return parsed;
+	}
 	return response.json();
 }
 

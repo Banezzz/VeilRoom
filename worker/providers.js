@@ -1,3 +1,4 @@
+import { MEDIA_DIGEST } from '../shared/media-release.js';
 import { control, edgeSDP } from '../shared/media-gateway.js';
 import { budgetSnapshot } from './traffic.js';
 const secret = /^[a-f0-9]{64}$/;
@@ -71,6 +72,7 @@ function history(input, size, count) {
 				'tx',
 				'turn',
 				'sfu',
+				'bridge',
 				'originTx',
 				'originRx',
 				'checks',
@@ -122,6 +124,11 @@ export async function inspectNode(node, edit, details = false, scope) {
 			id: node.id,
 			ok: true,
 			combined: r.combined === true,
+			maintenance: r.maintenance === true,
+			verified:
+				r.signatureValid === true &&
+				r.artifact === MEDIA_DIGEST &&
+				r.originArtifact === MEDIA_DIGEST,
 			bridgeReady: !!r.bridge,
 			bridgeFailure: r.bridge?.failed === true,
 			bridges: numbers(r.bridge, ['incoming', 'outgoing', 'bytes']),
@@ -314,6 +321,12 @@ export async function nodeRequest(node, ticket, action, sessionId, body) {
 	const payload = {};
 	if (r.sessionDescription)
 		payload.sessionDescription = edgeSDP(r.sessionDescription, node.ingress, 51000, 51126);
+	// The private SFU is ICE Lite. In an SFU offer the browser must take
+	// the controlling role, including on Firefox. Preserve a single session flag.
+	if (payload.sessionDescription?.type === 'offer') {
+		const d = payload.sessionDescription;
+		d.sdp = d.sdp.replace(/^a=ice-lite\r?\n/gm, '').replace(/^m=/m, 'a=ice-lite\r\nm=');
+	}
 	if (r.tracks)
 		payload.tracks = r.tracks.map(({ mid, trackName, sessionId, errorCode }) => ({
 			mid,

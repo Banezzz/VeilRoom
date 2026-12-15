@@ -81,14 +81,16 @@ export function samples(state) {
 		at = now;
 		return tx;
 	}
-	function probe(now, origin, ok, turn) {
+	function probe(now, origin, ok, turn, bridgeBytes) {
 		const values = {
+			bridge: Number.isSafeInteger(bridgeBytes) ? delta(bridgeBytes, current.bridgeCounter) : 0,
 			checks: 1,
 			up: Number(ok),
 			turnUp: Number(turn),
 			faults: Number(current.online === true && !ok),
 			turnFaults: Number(current.turnOnline === true && !turn),
 		};
+		if (Number.isSafeInteger(bridgeBytes)) current.bridgeCounter = bridgeBytes;
 		current.online = ok;
 		current.turnOnline = turn;
 		if (origin) {

@@ -1,3 +1,4 @@
+import { incidents } from './forecast.js';
 import { operations } from './operations.js';
 import { nodePanel } from './nodes.js';
 import { estimate, groupSizes, scenarios } from './capacity.js';
@@ -20,6 +21,7 @@ let accessCode = '';
 let request;
 let timer;
 let failure;
+let priorIncidents = '';
 let selectedDay;
 let notify = false,
 	previousAlert = '',
@@ -667,7 +669,29 @@ function render() {
 		nodePanel($('node-panel'), snapshot, t, (edit) => load(undefined, edit));
 	const localOnly = snapshot?.mode === 'self-hosted' || snapshot?.cloudUnavailable === true;
 	$('cloud-report').hidden = localOnly;
-	$('notify').hidden = localOnly;
+	$('notify').hidden = !('Notification' in window);
+	if (!request && snapshot) {
+		const alerts = failure
+			? [t('用量监测中断', 'Usage monitoring unavailable')]
+			: incidents(snapshot.nodes, t);
+		if (snapshot.cloudUnavailable) alerts.push(t('云端用量无法核验', 'Cloud usage unavailable'));
+		const key = alerts.join('|');
+		if (notify && key && key !== priorIncidents && Notification.permission === 'granted') {
+			try {
+				new Notification('VeilRoom', {
+					body: t(
+						'媒体线路或用量需要检查，请打开站长面板。',
+						'Check media health and usage in the operator dashboard.'
+					),
+					tag: 'vr-media',
+				});
+			} catch {
+				notify = false;
+				denied = true;
+			}
+		}
+		priorIncidents = notify ? key : '';
+	}
 	if (localOnly)
 		set(
 			'period',
@@ -710,6 +734,7 @@ function signOut() {
 	$('capacity-table').tBodies[0].replaceChildren();
 	notify = false;
 	previousAlert = '';
+	priorIncidents = '';
 	request?.abort();
 	request = null;
 	snapshot = null;

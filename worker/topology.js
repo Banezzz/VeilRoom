@@ -119,3 +119,24 @@ export function routeSet(room) {
 		...Array.from(room.members.values(), (m) => m.lease?.route).filter(Boolean),
 	]);
 }
+
+export function maintenanceTarget(room, reports) {
+	const paths = routeSet(room);
+	const seats = [...room.members.values()].filter((m) => m.lease);
+	if (
+		!room.meta.mode?.endsWith('sfu') ||
+		!seats.length ||
+		!seats.every((m) => m.lease.warm && m.lease.until > Date.now() + 120000)
+	)
+		return;
+	if ((room.meta.moves || 0) >= 4 || room.meta.lastMove > Date.now() - 30000) return;
+	if (!reports.some((n) => paths.has(n.id) && n.maintenance)) return;
+	const choices = reports.filter(
+		(n) =>
+			!n.maintenance &&
+			eligible(n, 'sfu') &&
+			n.sessions + 2 * seats.length <= n.maxSessions &&
+			n.capacity - n.mbps >= seats.length * 3
+	);
+	return choices.sort((a, b) => score(a) - score(b))[0]?.id;
+}

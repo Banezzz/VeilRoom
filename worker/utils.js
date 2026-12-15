@@ -15,30 +15,10 @@ export const generateClientId = () => {
 	}
 };
 
-export const logEvent = (source, message, level, debugEnabled = false) => {
-	if (level !== 'debug' || debugEnabled === true) {
-		const date = new Date();
-		const dateString =
-			date.getFullYear() +
-			'-' +
-			('0' + (date.getMonth() + 1)).slice(-2) +
-			'-' +
-			('0' + date.getDate()).slice(-2) +
-			' ' +
-			('0' + date.getHours()).slice(-2) +
-			':' +
-			('0' + date.getMinutes()).slice(-2) +
-			':' +
-			('0' + date.getSeconds()).slice(-2);
-
-		console.log(
-			'[' + dateString + ']',
-			level ? level.toUpperCase() : 'INFO',
-			source + (message ? ':' : ''),
-			message ? message : ''
-		);
-	}
-};
+// Never retain or forward message arguments, client identifiers or raw errors.
+export function logEvent(_source, _message, level) {
+	if (level === 'error') console.log('VeilRoom relay error');
+}
 
 export const getTime = () => {
 	return new Date().getTime();

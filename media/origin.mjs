@@ -1,3 +1,4 @@
+import { runningDigest } from './release.mjs';
 import { echoProbe } from './probe.mjs';
 import { networkInterfaces } from 'node:os';
 import { machine } from './metrics.mjs';
@@ -46,6 +47,7 @@ serve({
 				ingress,
 				host: machine(),
 				people: sfu.people(),
+				artifact: runningDigest,
 				bridge: sfu.bridge(msg.scope),
 				sessions: sfu.count(),
 				rooms: sfu.rooms(),

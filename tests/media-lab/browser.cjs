@@ -98,7 +98,8 @@ const synthetic = fs.readFileSync('/qa/devices', 'utf8');
 							!candidates.length ||
 							candidates.some(
 								(l) =>
-									!gateways.includes(l.split(' ')[4]) || (!cascade && l.split(' ')[4] !== ingress)
+									!gateways.includes(l.split(' ')[4]) ||
+									(!cascade && process.argv[4] !== 'handover' && l.split(' ')[4] !== ingress)
 							)
 						)
 							bad.push('not ingress');

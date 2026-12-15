@@ -1,4 +1,4 @@
-import { findSource, topology, routeSet } from '../worker/topology.js';
+import { findSource, topology, routeSet, maintenanceTarget } from '../worker/topology.js';
 import { groupScores, reconsider } from '../worker/probes.js';
 import { activity, observeRoutes } from '../worker/activity.js';
 // The standalone process owns its live seats. No network request can define an actor.
@@ -86,6 +86,11 @@ export function managedBackend(clients, send) {
 					? await Promise.all(pool.map((n) => inspectNode(n, undefined, false, before)))
 					: common;
 			if (meetings.rooms.get(channel) !== r || r.meta.meetingId !== before) continue;
+			const maintenance = maintenanceTarget(r, list);
+			if (maintenance) {
+				meetings.migrate(channel, before, r.meta.mediaRoute, maintenance, 'maintenance', new Map());
+				continue;
+			}
 			const report = list.find((n) => n.id === r.meta.mediaRoute);
 			if (
 				split.size > 1 &&

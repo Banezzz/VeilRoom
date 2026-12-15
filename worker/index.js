@@ -1,5 +1,5 @@
 import {deflateSync,inflateSync} from 'fflate';
-import {findSource,topology,routeSet} from './topology.js';
+import {findSource,topology,routeSet,maintenanceTarget} from './topology.js';
 import { groupScores, reconsider } from './probes.js';
 import { observeRoutes } from './activity.js';
 import { groupUpgrade, providers, inspectNode, eligible, releaseSeat, chooseRoute } from './providers.js';
@@ -324,7 +324,7 @@ export class ChatRoom {
 				}
 			}
 		} catch (error) {
-			console.error('Error initializing ML-DSA-65 identity:', error);
+			logEvent('identity', null, 'error');
 			throw error;
 		}
 	}
@@ -561,7 +561,12 @@ export class ChatRoom {
  const all=split.size>1?await Promise.all(pool.nodes.map(n=>inspectNode(n,undefined,false,meetingId))):null;
  const health = all?all.find(r=>r.id===mediaRoute):node && (await inspectNode(node));
 				if (this.meetings.rooms.get(channel)?.meta.meetingId !== meetingId) return;
-				if(all&&all.some(n=>split.has(n.id)&&(!eligible(n,'sfu',true)||n.bridgeFailure))){
+				if(health?.maintenance||all?.some(n=>n.maintenance)){
+ const reports=all||await Promise.all(pool.nodes.map(n=>inspectNode(n)));
+ const destination=maintenanceTarget(room,reports);
+ if(destination){this.meetings.migrate(channel,meetingId,mediaRoute,destination,'maintenance',new Map());return;}
+ }
+ if(all&&all.some(n=>split.has(n.id)&&(!eligible(n,'sfu',true)||n.bridgeFailure))){
  if((room.failures=(room.failures||0)+1)<2)return;
  const healthy=all.filter(n=>eligible(n,'sfu')&&n.sessions+room.members.size*2<=n.maxSessions);
  if(healthy.length)this.meetings.migrate(channel,meetingId,mediaRoute,healthy[0].id,'bridge',new Map());

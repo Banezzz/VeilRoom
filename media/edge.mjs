@@ -1,3 +1,4 @@
+import { runningDigest } from './release.mjs';
 import { forwardPipe } from './bridge.mjs';
 import { machine, counters, samples } from './metrics.mjs';
 import { createHmac, randomBytes } from 'node:crypto';
@@ -144,7 +145,13 @@ async function health(check = false, details = false, scope) {
 	loss = 0.9 * loss + (delta === null ? 10 : 0);
 	const sfu = delta !== null && !!r && r.ingress === ingress;
 	if (check)
-		state.originBytes += metrics.probe(Date.now(), !combined && r?.host ? r.host : null, sfu, turn);
+		state.originBytes += metrics.probe(
+			Date.now(),
+			!combined && r?.host ? r.host : null,
+			sfu,
+			turn,
+			r?.bridge?.bytes
+		);
 	const { history, ...policy } = state;
 
 	return {
@@ -163,6 +170,9 @@ async function health(check = false, details = false, scope) {
 		combined,
 		people: r?.people ?? 0,
 		bridge: r?.bridge ?? null,
+		artifact: runningDigest,
+		originArtifact: r?.signatureValid ? r.artifact : null,
+		maintenance: state.maintenance === true,
 		turnLeases: leases.size,
 		current: metrics.current(),
 		originUsedGB: state.originBytes / 1e9,
@@ -191,6 +201,7 @@ serve({
 	processRequest: async (msg) => {
 		if (msg.op === 'health') return health(false, msg.details === true, msg.scope);
 		if (msg.op === 'originPolicy') {
+			if (state.maintenance) throw Error('Draining');
 			if (
 				!['active', 'drain', 'off'].includes(msg.state) ||
 				!Number.isSafeInteger(msg.limitGB) ||
@@ -204,7 +215,23 @@ serve({
 			store();
 			return health();
 		}
+		if (msg.op === 'maintenance') {
+			if (typeof msg.enabled !== 'boolean') throw Error('Invalid transition');
+			if (msg.enabled) {
+				if (state.state === 'off') throw Error('Stopped');
+				state.previous = state.previous || state.state;
+				state.maintenance = true;
+				state.state = 'drain';
+			} else {
+				state.state = state.previous || state.state;
+				delete state.previous;
+				delete state.maintenance;
+			}
+			store();
+			return health();
+		}
 		if (msg.op === 'policy') {
+			if (state.maintenance) throw Error('Maintenance underway');
 			if (!valid(msg)) throw Error();
 			const { state: mode, capacity, limitGB, maxSessions, weight } = msg;
 			Object.assign(state, { state: mode, capacity, limitGB, maxSessions, weight });
@@ -226,6 +253,7 @@ serve({
 		)
 			throw Error();
 		if (msg.op === 'pipe') return forwardPipe(origin, msg);
+		if (msg.op === 'renew' && state.maintenance) throw Error('Draining');
 		if (msg.op === 'renew') {
 			const until = msg.body?.until;
 			if (!Number.isSafeInteger(until) || until <= msg.expires || until > Date.now() + 3600000)

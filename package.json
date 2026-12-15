@@ -17,7 +17,7 @@
     "lint:fix": "eslint client/js worker --ext .js --fix",
     "format": "prettier --write \"client/**/*.{js,css,html}\" \"worker/**/*.js\" \"*.json\"",
     "format:check": "prettier --check \"client/**/*.{js,css,html}\" \"worker/**/*.js\" \"*.json\"",
-    "verify:contract": "node scripts/check-worker-contract.mjs && node scripts/check-media-runtime.mjs",
+    "verify:contract": "node scripts/check-media-release.mjs && node scripts/audit-privacy.mjs && node scripts/check-worker-contract.mjs && node scripts/check-media-runtime.mjs",
     "verify:e2e": "node .agents/skills/verify-veilroom/scripts/verify-e2e.mjs"
   },
   "repository": {

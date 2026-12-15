@@ -116,6 +116,20 @@ if [ "${1:-}" = --soak ];then
 fi
 check stats.cjs
 check policy.cjs n2 drain
+if [ "${1:-}" = --maintenance ];then
+ check browser.cjs sfu 2 handover &
+ pid=$!
+ for i in $(seq 1 50);do
+  if docker exec "$prefix-qa" test -f /tmp/ready-sfu2;then break;fi
+  kill -0 "$pid" || { wait "$pid";exit 1; }
+  sleep 1
+ done
+ check policy.cjs n2 active
+ docker exec "$prefix-edge1" node --input-type=module -e 'import {control} from "./shared/media-gateway.js";import fs from "node:fs";const result=await control({control:"http://127.0.0.1:8090",key:fs.readFileSync("/run/secrets/edge","utf8")},{op:"maintenance",enabled:true});if(!result.maintenance)throw Error("drain failed");'
+ wait "$pid"
+ docker exec "$prefix-qa" node -e 'fetch("http://localhost/api/calls/release").then(r=>r.json()).then(r=>{if(r.total!==2||r.matching!==2)throw Error("release mismatch");console.log("PASS signed media reports")});'
+ exit 0
+fi
 handover(){
  local size=${2:-2}
  check browser.cjs "$1" "$size" handover &

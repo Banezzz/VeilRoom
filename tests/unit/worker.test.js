@@ -200,7 +200,8 @@ describe('worker/utils.js', () => {
 		logEvent('message-decrypted', { secret: 'channel-alpha' }, 'debug');
 		expect(spy).not.toHaveBeenCalled();
 
-		logEvent('worker-error', 'boom', 'error');
+		logEvent('worker-error', ['private-id',new Error('private chat')], 'error');
+  expect(spy).toHaveBeenCalledWith('VeilRoom relay error');
 		expect(spy).toHaveBeenCalledTimes(1);
 	});
 
