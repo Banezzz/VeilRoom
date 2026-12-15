@@ -252,9 +252,11 @@ function setupModalEvents() {
 // Handle file input change
 // 处理文件输入变化
 function handleFileInputChange(e) {
+	// A native picker may return after a room or recipient change replaced this dialog.
 	const files = Array.from(e.target.files);
+	e.target.value = '';
+	if (!onSendCallback || !uploadModal?.contains(e.target)) return;
 	addFiles(files);
-	e.target.value = ''; // Clear input
 }
 
 // Handle drag over

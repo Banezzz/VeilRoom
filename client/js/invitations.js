@@ -114,6 +114,12 @@ function modal(html) {
 	el.showModal();
 	return el;
 }
+const openInvites = new WeakMap();
+
+export function refreshInvitation(room) {
+	openInvites.get(room)?.();
+}
+
 export function showInvitations(rd) {
 	const call = rd.call;
 	const { isOwner, meeting } = call.state();
@@ -148,8 +154,11 @@ export function showInvitations(rd) {
 		revoke = el.querySelector('#revoke-invite'),
 		submit = el.querySelector('#create-invite');
 	let revision = 0;
+	let deadline, timer;
 	const clear = () => {
 		revision++;
+		clearTimeout(timer);
+		deadline = null;
 		output.hidden = true;
 		link.value = '';
 		el.querySelector('canvas').width = 0;
@@ -162,6 +171,29 @@ export function showInvitations(rd) {
 		muted.parentElement.hidden = kind.value === 'chat';
 		revoke.hidden = !canLimit || !(call.state().meeting?.inviteUntil > Date.now());
 	};
+	// Redeeming a one-use link changes the authoritative meeting state even
+	// while this dialog is open. Never leave its QR or copy action available.
+	const refresh = () => {
+		if (!el.open || !canLimit) return;
+		const current = call.state().meeting?.inviteUntil || 0;
+		revoke.hidden = current <= Date.now();
+		if (deadline && (deadline !== current || deadline <= Date.now())) {
+			clear();
+			status.textContent = t(
+				'此邀请已失效，请重新生成。',
+				'This link is no longer valid. Create a new one.'
+			);
+		}
+	};
+	openInvites.set(rd, refresh);
+	el.addEventListener(
+		'close',
+		() => {
+			clearTimeout(timer);
+			if (openInvites.get(rd) === refresh) openInvites.delete(rd);
+		},
+		{ once: true }
+	);
 	include.checked = canLimit && !!rd.password;
 	form.onchange = update;
 	update();
@@ -203,6 +235,12 @@ export function showInvitations(rd) {
 			if (canLimit && !grant) throw new Error('Invitation unavailable');
 			const value = location.origin + '/#invite=' + (await sealInvite(payload, grant));
 			if (!el.open || requested !== revision) return;
+			if (grant?.e) {
+				deadline = grant.e;
+				refresh();
+				if (!deadline) return;
+				timer = setTimeout(refresh, Math.max(0, deadline - Date.now()));
+			}
 			link.value = value;
 			output.hidden = false;
 			revoke.hidden = !grant;
@@ -234,6 +272,8 @@ export function showInvitations(rd) {
 		}
 	};
 	el.querySelector('#copy-invite').onclick = async () => {
+		refresh();
+		if (output.hidden || !link.value) return;
 		const requested = revision;
 		try {
 			await navigator.clipboard.writeText(link.value);
@@ -262,14 +302,23 @@ export function receiveInvitation(fragment, nickname = '') {
 		<p>${t('确认后兑换邀请。入会前仍可选择设备，摄像头和麦克风不会自动开启。', 'Confirm to redeem. Choose devices before joining. No capture starts automatically.')}</p>
 		<form><label>${t('昵称', 'Name')}<input name="nickname" required maxlength="32" autocomplete="off"></label>
 		<button class="primary">${title}</button></form><p role="status"></p>`);
-	el.querySelector('.dismiss').onclick = () => el.close();
 	const form = el.querySelector('form');
 	form.elements.nickname.value = nickname;
 	const submit = form.querySelector('button');
-	let invite, secretInput;
+	let invite, secretInput, cancelPending;
+	const cancelJoin = () => {
+		cancelPending?.();
+		cancelPending = null;
+	};
+	el.querySelector('.dismiss').onclick = () => {
+		cancelJoin();
+		el.close();
+	};
+	el.addEventListener('cancel', cancelJoin);
 	el.addEventListener(
 		'close',
 		() => {
+			cancelJoin();
 			invite = null;
 			fragment = '';
 			if (secretInput) secretInput.value = '';
@@ -328,11 +377,28 @@ export function receiveInvitation(fragment, nickname = '') {
 				secretInput.focus();
 				return;
 			}
-			window.joinRoom(name, invite.room, password, null, null, undefined, {
+			// Keep the redeemed invitation in this dialog only. Retrying a failed
+			// room connection must not spend the invitation a second time.
+			cancelJoin();
+			const status = el.querySelector('[role=status]');
+			status.textContent = t('正在连接房间…', 'Connecting to room…');
+			const joined = (success) => {
+				if (!el.open) return;
+				if (success) {
+					cancelPending = null;
+					el.close();
+					return;
+				}
+				status.textContent = t(
+					'房间连接中断，可重试，无需再次兑换邀请。',
+					'Room connection interrupted. Retry without redeeming again.'
+				);
+				submit.disabled = false;
+			};
+			cancelPending = window.joinRoom(name, invite.room, password, null, joined, undefined, {
 				kind: invite.kind,
 				muted: invite.muted,
 			});
-			el.close();
 		} catch {
 			if (!el.open) return;
 			el.querySelector('[role=status]').textContent = t(

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { it, expect, vi } from 'vitest';
-import { topology, bridgeTracks } from '../../worker/topology.js';
+import { topology, bridgeTracks, recoveryTarget } from '../../worker/topology.js';
 import { MeetingDirectory, mediaSeat } from '../../shared/meeting.js';
 import { mac } from '../../shared/media-gateway.js';
 const nodes = ['n1', 'n2', 'n3'].map((id, i) => ({
@@ -150,4 +150,21 @@ it('keeps the current placement when its baseline is unknown, including a draini
 	expect(topology(nodes, reports, r)).toBeUndefined();
 	first.sampledAt = Date.now();
 	expect(topology(nodes, reports, r)?.primary).toBe('n2');
+});
+
+it('selects a recovery gateway that can accommodate every live seat and respects measured cost', () => {
+	const { r } = fixture();
+	const crowded = reports.map((n, i) => ({
+		...n,
+		maxSessions: 32,
+		sessions: i === 0 ? 21 : 20,
+		ms: i === 2 ? 15 : 300,
+	}));
+	// Six seats need twelve SFU sessions. The first gateway has only eleven.
+	expect(recoveryTarget(r, crowded)).toBe('n3');
+	expect(recoveryTarget(r, crowded, 'n3')).toBe('n2');
+	expect(recoveryTarget(r, crowded.slice(0, 1))).toBeNull();
+	r.meta.mode = 'voice-relay';
+	expect(recoveryTarget(r, [{ ...crowded[0], turn: true, sessions: 26 }])).toBe('n1');
+	expect(recoveryTarget(r, [{ ...crowded[0], turn: true, sessions: 27 }])).toBeNull();
 });

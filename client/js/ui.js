@@ -27,7 +27,7 @@ import {
 	closeSettingsPanel
 } from './util.settings.js';
 import {
-	t
+	t, getCurrentLanguage
 } from './util.i18n.js';
 import {
 	updateChatInputStyle
@@ -702,8 +702,13 @@ function setupLoginFormControls(container, idPrefix = '') {
 // Login form submit handler
 // 登录表单提交处理函数
 export function loginFormHandler(modal) {
+	let cancelPending;
+	if (modal) modal.querySelector('.login-modal-close')?.addEventListener('click', () => cancelPending?.());
 	return function(e) {
 		e.preventDefault();
+		if (e.currentTarget.querySelector('.login-btn')?.disabled) return;
+		cancelPending?.();
+		cancelPending = null;
 		if (!prepareEntry(e.currentTarget)) return;
 		const creating = !modal && e.currentTarget.dataset.mode === 'create';
 		if (creating) {
@@ -757,7 +762,8 @@ export function loginFormHandler(modal) {
 			btn.innerText = t('ui.connecting', 'Connecting...')
 		}
 		const policy=e.currentTarget.dataset.mode === 'join' ? undefined : roomPolicy(e.currentTarget);
-		window.joinRoom(userName, roomName, password, modal, function(success) {
+		cancelPending = window.joinRoom(userName, roomName, password, modal, function(success) {
+			if (success) cancelPending = null;
 			if(success && !modal) {
 				const input=document.getElementById('password');
 				input.value='';
@@ -765,7 +771,7 @@ export function loginFormHandler(modal) {
 			}
 			if (!success && btn) {
 				btn.disabled = false;
-				btn.innerText = btn.dataset.action || t('ui.enter', 'ENTER');
+				btn.innerText = getCurrentLanguage() === 'zh' ? '连接中断，点击重试' : 'Connection lost · Retry';
 			}
 		}, policy, null)
 	}

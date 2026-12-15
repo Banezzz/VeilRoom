@@ -69,11 +69,19 @@ export function saveMeasurements(lease, values) {
 	}
 	return true;
 }
+// Use the same freshness window for first placement, migration and bridging.
+export function freshProbe(lease, now = Date.now()) {
+	return (
+		Number.isFinite(lease.sampledAt) && lease.sampledAt <= now && now - lease.sampledAt <= 180000
+	);
+}
+
 export function groupScores(room) {
+	const now = Date.now();
 	const samples = [];
 	let last = 0;
 	for (const member of room?.members.values() || [])
-		if (member.lease?.scores) {
+		if (member.lease?.scores && freshProbe(member.lease, now)) {
 			samples.push(member.lease.scores);
 			last = Math.max(last, member.lease.sampledAt || 0);
 		}

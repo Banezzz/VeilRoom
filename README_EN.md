@@ -1,4 +1,4 @@
-# VeilRoom 3.0.5
+# VeilRoom 3.0.6
 
 [简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author Banezzz](https://github.com/Banezzz)
 
@@ -29,7 +29,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 - **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
 - **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` supports `fflate` workers and same-origin media encryption workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
-## Security Architecture (v3.0.5)
+## Security Architecture (v3.0.6)
 
 VeilRoom separates end-to-end content protection from the encrypted client-to-relay channel. Both use `@noble/*` for hybrid key agreement.
 
@@ -162,6 +162,9 @@ Use HTTPS (or localhost) and a current Chrome, Edge, Firefox or Safari with [Web
 - Firefox listen-only mode requests no microphone permission. Direct access can be limited on some networks without capture permission. After an explicit microphone or camera grant, the app renegotiates the direct route and rebuilds expired connections with fresh keys. To stay listen-only, ask the host about TURN or SFU when available.
 - While waiting for first-time mic, camera or screen permissions, click the same control again to cancel. You may still need to dismiss the system picker.
 - Changing invitation options clears the pending result. Generate a new link and revoke any previously shared revocable links separately. Zooming a message outside the mobile visual viewport does not mark it read or start its read-to-expire timer.
+- Retry a failed first connection from the same screen. An already redeemed one-use invitation can finish joining while its dialog remains open. Closing or refreshing before joining requires a new invitation. The host view clears expired, used or revoked links and QR codes.
+- A file picker returning after a room switch cannot populate the new attachment dialog. Delayed transfer errors stay in the original room.
+- After a failed lens switch, reopening the mobile preview retries the last usable camera. During a call, failed microphone and camera changes leave the active device selected.
 - You can mute or stop live video and sharing while awaiting device permissions or reconnecting. A late grant cannot restart a stopped source. Switching sources while paused keeps screen video and audio paused until you resume.
 - If direct audio is missing, check the other participant’s mute state. If retrying fails, the host can start another meeting with TURN or SFU when available. Connection policy never changes automatically in response to this warning.
 - Incomplete attachments release received volumes when the sender leaves, the receiving connection closes, or no new volume arrives for 120 seconds. Resend the file. System notices follow the 500-message history limit and keep the scroll position while you read older messages.

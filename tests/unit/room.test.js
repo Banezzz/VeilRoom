@@ -298,6 +298,34 @@ describe('multi-room file reception, roomId cleanup, and connection lifecycle', 
 		expect(window.fileTransfers.size).toBe(0);
 	});
 
+	it('settles a failed first connection on automatic recovery without discarding the room', () => {
+		const result = vi.fn();
+		const cancel = roomModule.joinRoom('alice', 'room-a', 'pw', null, result);
+		const client = createdClients[0];
+		client.callbacks.onServerClosed({ reconnecting: true });
+		expect(result).toHaveBeenLastCalledWith(false);
+		client.callbacks.onServerSecured();
+		expect(result).toHaveBeenLastCalledWith(true);
+		cancel();
+		client.callbacks.onServerClosed({ reconnecting: true });
+		client.callbacks.onServerSecured();
+		expect(result).toHaveBeenCalledTimes(2);
+		expect(client.destruct).not.toHaveBeenCalled();
+		expect(roomModule.roomsData).toHaveLength(1);
+	});
+
+	it('only discards the pending join when the user retries from another room', () => {
+		roomModule.joinRoom('alice', 'original', 'pw');
+		createdClients[0].callbacks.onServerSecured();
+		const cancel = roomModule.joinRoom('alice', 'another', 'pw');
+		createdClients[1].callbacks.onServerClosed({ reconnecting: true });
+		cancel();
+		cancel();
+		expect(createdClients[0].destruct).not.toHaveBeenCalled();
+		expect(createdClients[1].destruct).toHaveBeenCalledOnce();
+		expect(roomModule.roomsData.map((r) => r.roomName)).toEqual(['original']);
+	});
+
 	it('updates connectionState and emits connectionStateChange on lifecycle events without throwing', () => {
 		const events = [];
 		const onState = (e) => events.push(e.detail);

@@ -1,4 +1,4 @@
-import { findSource, topology, routeSet, maintenanceTarget } from '../worker/topology.js';
+import { findSource, topology, routeSet, maintenanceTarget, recoveryTarget } from '../worker/topology.js';
 import { groupScores, reconsider } from '../worker/probes.js';
 import { activity, observeRoutes } from '../worker/activity.js';
 // The standalone process owns its live seats. No network request can define an actor.
@@ -10,7 +10,6 @@ import {
 	providers,
 	inspectNode,
 	eligible,
-	bestRoute,
 	releaseSeat,
 } from '../worker/providers.js';
 import { MeetingDirectory, mediaSeat } from '../shared/meeting.js';
@@ -97,8 +96,8 @@ export function managedBackend(clients, send) {
 				list.some((n) => split.has(n.id) && (!eligible(n, 'sfu', true) || n.bridgeFailure))
 			) {
 				if ((r.failures = (r.failures || 0) + 1) >= 2) {
-					const next = list.find((n) => eligible(n, 'sfu'));
-					meetings.migrate(channel, before, r.meta.mediaRoute, next?.id, 'bridge', new Map());
+					const next = recoveryTarget(r, list);
+					meetings.migrate(channel, before, r.meta.mediaRoute, next, 'bridge', new Map());
 				}
 				continue;
 			}
@@ -137,14 +136,8 @@ export function managedBackend(clients, send) {
 				report.exhausted ||
 				(r.failures = (r.failures || 0) + 1) >= 2
 			) {
-				const { mediaRoute, mode, meetingId } = r.meta;
-				const next = bestRoute(
-					list,
-					mode.endsWith('sfu') ? 'sfu' : 'turn',
-					0,
-					mediaRoute,
-					groupScores(r)
-				);
+				const { mediaRoute, meetingId } = r.meta;
+				const next = recoveryTarget(r, list, mediaRoute);
 				meetings.migrate(
 					channel,
 					meetingId,

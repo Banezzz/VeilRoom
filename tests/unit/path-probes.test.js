@@ -164,6 +164,7 @@ it('rechecks a growing roster after cooldown and moves every seat in the same re
 		expect(active()).toHaveLength(4);
 		r.meta.mediaRoute = 'n1';
 		for (const { lease } of active()) {
+			lease.sampledAt = Date.now();
 			lease.scores = { n1: 40, n2: 28 };
 			lease.sessions = ['one'];
 		}
@@ -175,6 +176,7 @@ it('rechecks a growing roster after cooldown and moves every seat in the same re
 			expect(command('sfu', i, 'join', { mode: 'voice-sfu', meetingId: original }).ok).toBe(true);
 		expect(active()).toHaveLength(6);
 		for (const { lease } of active().slice(4)) {
+			lease.sampledAt = Date.now();
 			lease.scores = { n1: 100, n2: 0 };
 			lease.sessions = ['two'];
 		}
@@ -237,8 +239,8 @@ it('reserves admission for rotated seats without raising the normal session burs
 });
 
 it('never uses the first-placement missing-probe penalty as evidence for a live upgrade', () => {
-	const a = { scores: { n1: 90, n2: 1 } },
-		b = { scores: { n2: 1 } };
+	const a = { sampledAt: Date.now(), scores: { n1: 90, n2: 1 } },
+		b = { sampledAt: Date.now(), scores: { n2: 1 } };
 	const room = {
 		members: new Map([
 			['a', { lease: a }],
@@ -252,4 +254,32 @@ it('never uses the first-placement missing-probe penalty as evidence for a live 
 	expect(upgrade()).toBeNull();
 	b.scores.n2 = 1;
 	expect(upgrade()).toBe('n2');
+});
+
+it('does not move a live call using old path scores when refresh probes stop arriving', () => {
+	vi.useFakeTimers({ toFake: ['Date'] });
+	try {
+		const a = { probeSlots: slots, sessions: ['media'] };
+		const b = { probeSlots: slots, sessions: ['media'] };
+		const room = {
+			members: new Map([
+				['a', { lease: a }],
+				['b', { lease: b }],
+			]),
+			meta: { mediaRoute: 'n1', mode: 'sfu' },
+		};
+		const samples = [[500, 120, 3], [10, 1, 0], null];
+		for (const lease of [a, b]) expect(saveMeasurements(lease, samples)).toBe(true);
+		vi.advanceTimersByTime(20000);
+		expect(groupUpgrade(reports.slice(0, 2), room, groupScores(room))).toBe('n2');
+		vi.advanceTimersByTime(161000);
+		expect(groupUpgrade(reports.slice(0, 2), room, groupScores(room))).toBeNull();
+		expect(groupScores(room)).toBeNull();
+		a.probeSlots = slots;
+		expect(saveMeasurements(a, samples)).toBe(true);
+		expect(groupScores(room).count).toBe(1);
+		expect(reconsider(room, groupScores(room))).toBe(false);
+	} finally {
+		vi.useRealTimers();
+	}
 });
