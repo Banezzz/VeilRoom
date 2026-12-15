@@ -183,7 +183,26 @@ export function showInvitations(rd) {
 		if (output.hidden || !link.value) return;
 		const requested = revision;
 		try {
-			await navigator.clipboard.writeText(link.value);
+			const value = link.value;
+			// Rich-text destinations can show a short, recognizable invitation.
+			// Keep the complete URL for plain-text apps and the join form.
+			if (navigator.clipboard?.write && window.ClipboardItem) {
+				const anchor = document.createElement('a');
+				anchor.href = value;
+				anchor.textContent =
+					'VeilRoom · ' + kind.selectedOptions[0].textContent + ' · ' + location.host;
+				try {
+					await navigator.clipboard.write([
+						new ClipboardItem({
+							'text/html': new Blob([anchor.outerHTML], { type: 'text/html' }),
+							'text/plain': new Blob([value], { type: 'text/plain' }),
+						}),
+					]);
+				} catch {
+					if (!el.open || requested !== revision) return;
+					await navigator.clipboard.writeText(value);
+				}
+			} else await navigator.clipboard.writeText(value);
 			if (!el.open || requested !== revision) return;
 			status.textContent = t('邀请链接已复制。', 'Link copied.');
 		} catch {
