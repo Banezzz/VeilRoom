@@ -72,6 +72,49 @@ async function checkCollapsedCallBar(page) {
 	assert(Math.abs(gap) <= 1.5, 'Unexpected gap below the collapsed call bar: ' + gap + 'px');
 }
 
+// Simulate separate keyboard resize and pan events, as on mobile Safari.
+// A height-only correction places the editor above the visible bottom.
+async function checkComposer(page) {
+	await page.click('.input-message-input');
+	const layout = await page.evaluate(async () => {
+		const view = window.visualViewport;
+		const height = view.height;
+		const original = document.querySelector('.chat-input-area').getBoundingClientRect().bottom;
+		const samples = [];
+		async function change(values, event) {
+			for (const [key, value] of Object.entries(values)) {
+				Object.defineProperty(view, key, { configurable: true, value });
+			}
+			view.dispatchEvent(new Event(event));
+			await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+			const field = document.querySelector('.input-message-input').getBoundingClientRect();
+			const bar = document.querySelector('.chat-input-area').getBoundingClientRect();
+			const bottom = view.height + view.offsetTop;
+			samples.push({
+				gap: bottom - bar.bottom,
+				visible: field.top >= view.offsetTop && field.bottom <= bottom && field.height > 0,
+			});
+		}
+		try {
+			await change({ height: height - 290, offsetTop: 0 }, 'resize');
+			await change({ offsetTop: 290 }, 'scroll');
+			await change({ height: height - 310, offsetTop: 195 }, 'resize');
+			await change({ offsetTop: 74 }, 'scroll');
+		} finally {
+			delete view.offsetTop;
+			delete view.height;
+			document.activeElement.blur();
+			view.dispatchEvent(new Event('resize'));
+		}
+		const restored = document.querySelector('.chat-input-area').getBoundingClientRect().bottom;
+		return { samples, restored: Math.abs(restored - original) < 1.5 };
+	});
+	for (const row of layout.samples) {
+		assert(row.visible && Math.abs(row.gap) < 1.5, 'Composer shifted by ' + row.gap + 'px');
+	}
+	assert(layout.restored, 'Closing the keyboard did not restore the room layout');
+}
+
 async function checkPhone(page) {
 	await page.click('#call-flip');
 	await page.click('#call-flip');
@@ -266,6 +309,10 @@ try {
 				await p.click('#login-form .login-btn');
 				await p.waitForSelector('#call-toggle');
 				if (!i) {
+					if (mobile) {
+						phase = 'chat keyboard pan';
+						await checkComposer(p);
+					}
 					phase = 'collapsed call bar';
 					await checkCollapsedCallBar(p);
 					await p.click('#call-toggle');

@@ -348,9 +348,34 @@
 		min-height: 40px;
 	}
 }
-@media (max-width: 768px) {
-	#chat-container:focus-within,
-	#chat-container:focus-within .main {
-		max-height: var(--chat-viewport, 100dvh);
-	}
+/* The meeting stage already uses this rectangle. Avoid a second keyboard
+   correction when its side chat is open. */
+#chat-container[data-composing]:not(.meeting-view) {
+	position: fixed;
+	top: var(--meeting-top);
+	left: var(--meeting-left);
+	width: var(--meeting-width);
+	height: var(--meeting-height);
+	max-height: none;
+}
+#chat-container[data-composing]:not(.meeting-view) .main {
+	height: 100%;
+	min-height: 0;
+	max-height: 100%;
+}
+#chat-container[data-composing]:not(.meeting-view) #chat-area {
+	min-height: 0;
+}
+#chat-container[data-composing] .input-message-input {
+	max-height: clamp(40px, calc(var(--meeting-height) * 0.3), 24dvh);
+}
+/* Keep the recipient visible while typing on a short landscape screen. */
+#chat-container[data-composing='short']:not(.meeting-view) #chat-area {
+	padding-block: 2px;
+}
+#chat-container[data-composing='short']:not(.meeting-view) .chat-input-area {
+	padding-block: 2px;
+}
+#chat-container[data-composing='short']:not(.meeting-view) #call-panel[data-phase='idle']:has(> #call-body[hidden]) {
+	display: none;
 }

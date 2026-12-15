@@ -135,18 +135,22 @@ export function createCallView(actions) {
 	}
 
 	const narrow = window.matchMedia('(max-width: 768px)');
-	// Keep the stage and its dialogs inside the visible rectangle when the
-	// software keyboard or browser bars move. Leave deliberate pinch zoom alone.
+	// Safari can pan the visual viewport after resizing it for the keyboard.
+	// Use its origin and size together for chat, the stage and dialogs.
+	const composer = container.querySelector('.input-message-input');
 	const viewport = window.visualViewport;
 	const touch = window.matchMedia('(pointer: coarse)');
 	function fitViewport() {
+		const composing = composer && document.activeElement === composer;
 		const fit =
 			viewport &&
 			(narrow.matches || touch.matches) &&
-			!body.hidden &&
+			(!body.hidden || composing) &&
 			Math.abs(viewport.scale - 1) < 0.01 &&
 			viewport.width > 0 &&
 			viewport.height > 0;
+		if (composing && fit) container.dataset.composing = viewport.height < 260 ? 'short' : 'normal';
+		else delete container.dataset.composing;
 		const dimension = (name, value) => {
 			if (fit) container.style.setProperty(name, Math.floor(value) + 'px');
 			else container.style.removeProperty(name);
@@ -164,6 +168,8 @@ export function createCallView(actions) {
 		)
 			el.blur();
 	}
+	composer?.addEventListener('focus', fitViewport);
+	composer?.addEventListener('blur', fitViewport);
 	viewport?.addEventListener('resize', fitViewport);
 	viewport?.addEventListener('scroll', fitViewport);
 	window.addEventListener('resize', fitViewport);
