@@ -19,20 +19,23 @@ try {
 			for (const type of ['js', 'css']) {
 				const page = await browser.newPage();
 				page.setDefaultTimeout(12000);
+				let attempts = 0;
 				await page.route(
-					'**/assets/index-*.' + type,
-					(route) =>
-						route.fulfill({
+					(url) => url.pathname.startsWith('/assets/index-') && url.pathname.endsWith('.' + type),
+					(route) => {
+						if (++attempts > 2) return route.continue();
+						return route.fulfill({
 							contentType: type === 'js' ? 'text/javascript' : 'text/css',
-							body: '/* incomplete asset */',
-						}),
-					{ times: 1 }
+							body: type === 'js' ? 'window.wrongRelease=true' : ':root{--vr-ink:red}',
+						});
+					}
 				);
 				await page.goto(url.href);
 				const login = page.locator('#login-form .login-btn');
 				assert(await login.isHidden());
-				await page.click('#startup-retry button');
 				await login.waitFor();
+				assert.equal(attempts, 3);
+				assert.equal(await page.evaluate(() => window.wrongRelease), undefined);
 				assert.equal(new URL(page.url()).hash, url.hash);
 				assert(await page.isHidden('#startup-retry'));
 				console.log('PASS', name, type, 'retry and fragment retention');

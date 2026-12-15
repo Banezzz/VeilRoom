@@ -151,11 +151,7 @@ window.downloadFile = downloadFile;
 
 // 当 DOM 内容加载完成后执行初始化逻辑
 // Run initialization logic when the DOM content is fully loaded
-window.addEventListener('DOMContentLoaded', () => {
-	// Keep the static retry form until the integrity-checked assets are usable.
-	// WebKit may still expose a sheet object after rejecting the stylesheet.
-	if (document.body.hasAttribute('data-starting') &&
-		!getComputedStyle(document.documentElement).getPropertyValue('--vr-ink')) return;
+function startRoom() {
 	setupEntry();
 	bindVerification(document.getElementById('verify-build'));
 
@@ -170,6 +166,7 @@ window.addEventListener('DOMContentLoaded', () => {
 	setupRoomCalls();
 	document.getElementById('startup-retry')?.remove();
 	document.body.removeAttribute('data-starting');
+	document.dispatchEvent(new Event('veilroom-ready'));
 
 	const loginForm = $id('login-form');               // 登录表单 / Login form
 
@@ -513,7 +510,18 @@ window.addEventListener('DOMContentLoaded', () => {
 			}
 		});
 	}
-});
+}
+
+// A replacement module or stylesheet can finish after DOMContentLoaded.
+function tryStart() {
+	if (!document.body?.hasAttribute('data-starting')) return;
+	if (!getComputedStyle(document.documentElement).getPropertyValue('--vr-ink')) return;
+	document.removeEventListener('load', tryStart, true);
+	startRoom();
+}
+document.addEventListener('load', tryStart, true);
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tryStart, { once: true });
+else tryStart();
 
 // Listen for language change events
 // 监听语言切换事件

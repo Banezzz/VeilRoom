@@ -39,6 +39,8 @@ export default defineConfig(({ mode }) => ({
 	// Build options
 	// 构建选项
 	build: {
+		// Each page ships one integrity-checked JS entry without a release-specific import graph.
+		modulePreload: false,
 		// Output directory
 		// 输出目录
 		outDir: '../dist',
@@ -67,21 +69,6 @@ export default defineConfig(({ mode }) => ({
 			input: mode === 'standalone'
 				? 'client/index.html'
 				: { index: 'client/index.html', usage: 'client/usage/index.html' },
-			// Output options
-			// 输出选项
-			output: {
-				// Manual chunks
-				// 手动分块
-				manualChunks: (id) => {
-					if (id.includes('node_modules')) {
-						if (/@noble/.test(id)) {
-							return 'crypto-libs'
-						}
-						return 'vendor-deps'
-					}
-					return undefined
-				},
-			},
 		},
 		// Sourcemap
 		// Sourcemap

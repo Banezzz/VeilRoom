@@ -25,7 +25,10 @@ function pageMatches(html) {
 			root.querySelectorAll('script,link[rel="stylesheet"],link[rel="modulepreload"]'),
 			(node) => [
 				node.tagName,
-				node.getAttribute('src') || node.getAttribute('href'),
+				(node.getAttribute('src') || node.getAttribute('href') || '').replace(
+					/^(\.\/assets\/index-[\w-]+\.(?:js|css))\?retry=[1-3]$/,
+					'$1'
+				),
 				node.getAttribute('integrity'),
 				node.getAttribute('type'),
 				node.textContent,
