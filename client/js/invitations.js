@@ -302,14 +302,23 @@ export function receiveInvitation(fragment, nickname = '') {
 		<p>${t('确认后兑换邀请。入会前仍可选择设备，摄像头和麦克风不会自动开启。', 'Confirm to redeem. Choose devices before joining. No capture starts automatically.')}</p>
 		<form><label>${t('昵称', 'Name')}<input name="nickname" required maxlength="32" autocomplete="off"></label>
 		<button class="primary">${title}</button></form><p role="status"></p>`);
-	el.querySelector('.dismiss').onclick = () => el.close();
 	const form = el.querySelector('form');
 	form.elements.nickname.value = nickname;
 	const submit = form.querySelector('button');
-	let invite, secretInput;
+	let invite, secretInput, cancelPending;
+	const cancelJoin = () => {
+		cancelPending?.();
+		cancelPending = null;
+	};
+	el.querySelector('.dismiss').onclick = () => {
+		cancelJoin();
+		el.close();
+	};
+	el.addEventListener('cancel', cancelJoin);
 	el.addEventListener(
 		'close',
 		() => {
+			cancelJoin();
 			invite = null;
 			fragment = '';
 			if (secretInput) secretInput.value = '';
@@ -368,11 +377,28 @@ export function receiveInvitation(fragment, nickname = '') {
 				secretInput.focus();
 				return;
 			}
-			window.joinRoom(name, invite.room, password, null, null, undefined, {
+			// Keep the redeemed invitation in this dialog only. Retrying a failed
+			// room connection must not spend the invitation a second time.
+			cancelJoin();
+			const status = el.querySelector('[role=status]');
+			status.textContent = t('正在连接房间…', 'Connecting to room…');
+			const joined = (success) => {
+				if (!el.open) return;
+				if (success) {
+					cancelPending = null;
+					el.close();
+					return;
+				}
+				status.textContent = t(
+					'房间连接中断，可重试，无需再次兑换邀请。',
+					'Room connection interrupted. Retry without redeeming again.'
+				);
+				submit.disabled = false;
+			};
+			cancelPending = window.joinRoom(name, invite.room, password, null, joined, undefined, {
 				kind: invite.kind,
 				muted: invite.muted,
 			});
-			el.close();
 		} catch {
 			if (!el.open) return;
 			el.querySelector('[role=status]').textContent = t(

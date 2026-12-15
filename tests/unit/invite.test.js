@@ -157,3 +157,33 @@ it.each(['used', 'expired'])(
 		}
 	}
 );
+
+it('retries a failed join without spending a one-use grant again', async () => {
+	const grant = { i: 'a'.repeat(32), k: 'b'.repeat(64) };
+	const fragment = await sealInvite({ room: 'Lab', kind: 'voice', password: 'test' }, grant);
+	const redeem = vi.fn(async () => grant.k);
+	const cancel = vi.fn();
+	const joinRoom = vi.fn(() => cancel);
+	vi.stubGlobal('NodeCrypt', { redeem });
+	vi.stubGlobal('joinRoom', joinRoom);
+	try {
+		receiveInvitation(fragment, 'Guest');
+		const dialog = document.querySelector('.invite-sheet[open]');
+		const form = dialog.querySelector('form');
+		const submit = () => form.onsubmit({ preventDefault() {} });
+		await submit();
+		expect(dialog.open).toBe(true);
+		joinRoom.mock.calls[0][4](false);
+		expect(form.querySelector('button').disabled).toBe(false);
+		expect(dialog.open).toBe(true);
+		await submit();
+		expect(cancel).toHaveBeenCalledTimes(1);
+		expect(redeem).toHaveBeenCalledTimes(1);
+		expect(joinRoom).toHaveBeenCalledTimes(2);
+		joinRoom.mock.calls[1][4](true);
+		expect(dialog.open).toBe(false);
+	} finally {
+		document.querySelectorAll('.invite-sheet').forEach((el) => el.remove());
+		vi.unstubAllGlobals();
+	}
+});
