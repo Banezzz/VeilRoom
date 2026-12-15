@@ -629,7 +629,8 @@ export function createCallView(actions) {
 			'mute',
 			current.muted,
 			current.listenOnly ? 'enableMic' : current.muted ? 'unmute' : 'mute',
-			busy
+			// Only listen-only participants need a new capture to enable the mic.
+			busy && current.listenOnly
 		);
 		control('camera', current.video, current.video ? 'cameraOff' : 'camera', busy);
 		control('save-data', current.qualityMode === 'low', 'saveData', busy);
