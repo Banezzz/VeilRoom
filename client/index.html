@@ -33,9 +33,40 @@
 			-o-transition: none !important;
 			transition: none !important;
 		}
+		body[data-starting] > :not(#startup-retry) { display: none !important; }
+		#startup-retry {
+			position: fixed;
+			inset: 0;
+			display: grid;
+			place-content: center;
+			text-align: center;
+			padding: 24px;
+			background: #151719;
+			color: #f4f4f5;
+			font: 16px/1.6 system-ui, sans-serif;
+		}
+		#startup-retry p, #startup-retry button {
+			animation: show-retry 0s 3s backwards;
+		}
+		@keyframes show-retry { from { visibility: hidden; } }
+		#startup-retry button {
+			justify-self: center;
+			padding: 10px 20px;
+			border: none;
+			border-radius: 12px;
+			font: inherit;
+			background: #ff864d;
+			color: #151719;
+			cursor: pointer;
+		}
 	</style>
 </head>
-<body class="preload">
+<body class="preload" data-starting>
+	<form id="startup-retry" method="get">
+		<strong>VeilRoom</strong>
+		<p>如果页面未能加载，请刷新后重试。<br><span lang="en">If the page hasn’t loaded, try refreshing.</span></p>
+		<button type="submit">重新加载 · Reload</button>
+	</form>
 	<div class="login-container" id="login-container">
 	<div class="door-shell">
 		<div class="veil-art" aria-hidden="true"></div>
