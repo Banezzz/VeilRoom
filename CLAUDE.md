@@ -125,7 +125,14 @@ VeilRoom strictly separates peer-to-peer content encryption from relay signaling
 
 ### Managed media setup
 
-Direct calls work on Worker and standalone relays. TURN and SFU require Worker-side `TURN_KEY_ID` + `TURN_KEY_API_TOKEN` or `SFU_APP_ID` + `SFU_APP_SECRET`. Hosting is restricted by default and requires `CALL_ACCESS_CODE` for managed calls. Setting `CALL_HOST_ACCESS=public` grants site-wide host access without that code. Keep all service credentials server-side. `GET /api/calls` advertises configuration. Test actual media separately. Managed admissions last up to 55 minutes. Validate active membership, SFU session ownership and subscription scope on every media API request. TURN credentials may outlive a revoked ticket until provider expiry. See [configuration](README_EN.md#optional-cloudflare-realtime-setup) and [cost and usage](README_EN.md#cost-and-usage).
+Direct calls work on Worker and standalone relays. Cloudflare TURN and SFU require Worker-side `TURN_KEY_ID` + `TURN_KEY_API_TOKEN` or `SFU_APP_ID` + `SFU_APP_SECRET`. Hosting is restricted by default and requires `CALL_ACCESS_CODE` for managed calls. Setting `CALL_HOST_ACCESS=public` grants site-wide host access without that code. Keep all service credentials server-side. `GET /api/calls` advertises configuration. Test actual media separately. Managed admissions last up to 55 minutes. Validate active membership, SFU session ownership and subscription scope on every media API request. TURN credentials may outlive a revoked ticket until provider expiry. See [configuration](README_EN.md#optional-cloudflare-realtime-setup) and [cost and usage](README_EN.md#cost-and-usage).
+
+### Private media pool
+
+- See [private deployments](docs/private-media.en.md). Only the control service sees the inventory. `worker/providers.js` selects a route for the first authenticated media request, pins an opaque ID to the authoritative meeting and excludes it from the public snapshot. Never accept a route or URL in a participant request.
+- The independent gateway terminates TURN and proxies SFU UDP across a private overlay. The SFU uses ICE Lite, strips remote candidates and exports only configured ingress candidates. Never publish origin coordinates or include operator inventory, environment files, SDP or real deployment details in examples and diagnostics.
+- Keep cloud egress and per-gateway counters separate. No silent provider changes or direct fallback. Retire affected meetings for coordinated rejoin. Keep the default standalone build free of managed requirements.
+- Run `bash scripts/verify-private-media.sh` for isolated Chromium calls and access controls. Verify traffic separation from an external network before any public rollout.
 
 ### Operator usage dashboard
 
