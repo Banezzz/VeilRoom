@@ -202,3 +202,36 @@ it('rechecks a growing roster after cooldown and moves every seat in the same re
 		vi.useRealTimers();
 	}
 });
+
+it('reserves admission for rotated seats without raising the normal session burst or bypassing the operator limiter', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] });
+	try {
+		vi.setSystemTime(new Date('2026-01-10T00:00:01Z'));
+		const e = env(),
+			{ room, command, tickets } = managedFixture(e);
+		const r = room.meetings.rooms.get('room-sfu');
+		r.meta.mediaRoute = 'n1';
+		r.release = vi.fn();
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => Response.json({ sessionId: 'a'.repeat(64) }))
+		);
+		const open = (token) =>
+			worker.fetch(
+				new Request('https://room.example.com/api/calls/sfu/sessions/new', {
+					method: 'POST',
+					headers: { Origin: 'https://room.example.com', Authorization: 'Bearer ' + token },
+				}),
+				e
+			);
+		for (let i = 0; i < 40; i++) expect((await open(tickets.sfu[i % 16])).status).toBe(200);
+		expect((await open(tickets.sfu[0])).status).toBe(429);
+		expect(room.meetings.migrate('room-sfu', r.meta.meetingId, 'n1', 'n2', 'off')).toBe(true);
+		const seat = command('sfu', 0, 'join', { mode: r.meta.mode, meetingId: r.meta.meetingId });
+		expect((await open(seat.token)).status).toBe(200);
+		e.CALL_LIMITER = { limit: async () => ({ success: false }) };
+		expect((await open(seat.token)).status).toBe(429);
+	} finally {
+		vi.useRealTimers();
+	}
+});

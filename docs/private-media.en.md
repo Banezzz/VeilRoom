@@ -149,6 +149,8 @@ Only co-locate when the host address may be public. Use separate namespaces or b
 
 ## 5. Isolated verification and rollback
 
+The roster test verifies four callers, two late arrivals and all six moving together during a presentation. Rotated seats use a separate 30-second recovery burst while retaining operator limits, cloud guards, original expiry and session caps.
+
 ```bash
 npm ci
 npm test

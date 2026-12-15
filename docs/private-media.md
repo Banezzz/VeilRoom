@@ -149,6 +149,8 @@ docker compose --env-file /etc/veilroom/web.env -f deploy/standalone.yml up -d -
 
 ## 5. 隔离验收与回退
 
+人数测试覆盖先验证 4 人已互通、再加入 2 人、关闭原路径、检查 6 人共同迁移并继续共享。迁移后的旧席位有 30 秒独立恢复窗口，仍受站长限流、云端保护线、席位有效期和会话数约束。
+
 ```bash
 npm ci
 npm test

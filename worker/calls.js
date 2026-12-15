@@ -75,10 +75,11 @@ const fail = (status) => json({ error: 'call_request_failed' }, status);
 // No user, IP or room identifier is retained. Isolate limits reset on eviction
 // and are a burst guard, not a global usage budget.
 const bursts = new Map();
-async function withinLimit(env, bucket) {
+async function withinLimit(env, bucket, recovering = false) {
+	const scope = recovering && ['session', 'turn'].includes(bucket) ? 'recovery-' + bucket : bucket;
 	const minute = Math.floor(Date.now() / 60000);
-	if (bursts.get(bucket)?.minute !== minute) bursts.set(bucket, { minute, count: 0 });
-	const current = bursts.get(bucket);
+	if (bursts.get(scope)?.minute !== minute) bursts.set(scope, { minute, count: 0 });
+	const current = bursts.get(scope);
 	// Each SFU member creates a publisher and a subscriber.
 	const limit = bucket === 'control' ? 600 : bucket === 'session' ? 40 : 20;
 	if (++current.count > limit) return false;
@@ -489,7 +490,8 @@ export async function handleCallRequest(request, env, url, room) {
 		}
 		const body = await readBody(request, sessionId ? MAX_BODY_BYTES : 256);
 		if (!validBody(action, body)) return fail(400);
-		if (!(await withinLimit(env, sessionId ? 'control' : action))) return fail(429);
+		if (!(await withinLimit(env, sessionId ? 'control' : action, lease.recoveryUntil > Date.now())))
+			return fail(429);
 		const cfg = providers(env);
 		const cloud = cloudFeatures(env);
 		const routeId = await selectRoute(

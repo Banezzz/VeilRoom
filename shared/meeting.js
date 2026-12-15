@@ -427,7 +427,16 @@ export class MeetingDirectory {
 			if (!active(member)) continue;
 			const { until, scores, sampledAt, probed } = member.lease;
 			release(r, member);
-			member.lease = { epoch: nonce(), until, sessions: [], turns: 0, scores, sampledAt, probed };
+			member.lease = {
+				epoch: nonce(),
+				until,
+				sessions: [],
+				turns: 0,
+				scores,
+				sampledAt,
+				probed,
+				recoveryUntil: Date.now() + 30000,
+			};
 		}
 		m.meetingId = nonce();
 		m.mediaRoute = to;
