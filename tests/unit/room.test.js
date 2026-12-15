@@ -222,6 +222,31 @@ describe('multi-room file reception, roomId cleanup, and connection lifecycle', 
 		expect(transfer.volumeData).toEqual(['chunk0==', 'chunk1==']);
 	});
 
+	it('ends only the disconnected room’s unfinished downloads and ignores unrelated sender departures', () => {
+		roomModule.joinRoom('alice', 'a', 'pw');
+		roomModule.joinRoom('alice', 'b', 'pw');
+		for (const [idx, fileId] of [[0, 'a'], [0, 'done'], [1, 'b']]) {
+			const { callbacks } = createdClients[idx];
+			const send = (type, data = {}) => callbacks.onClientMessage({
+				type, clientId: 'bob', username: 'bob', data: { type, fileId, ...data }
+			});
+			send('file_start', { totalVolumes: 1, fileName: 'data.bin' });
+			send('file_volume', { volumeIndex: 0, volumeData: 'AQ==' });
+			if (fileId === 'done') send('file_complete');
+		}
+		const transfer = (id) => window.fileTransfers.get(id);
+		createdClients[0].callbacks.onClientLeft('carol');
+		expect(transfer('a').status).toBe('receiving');
+		createdClients[0].callbacks.onServerClosed();
+		expect(transfer('a').status).toBe('incomplete');
+		expect(transfer('a').volumeData).toEqual([]);
+		expect(transfer('done').status).toBe('completed');
+		expect(transfer('done').volumeData).toEqual(['AQ==']);
+		expect(transfer('b').status).toBe('receiving');
+		roomModule.exitRoom(true);
+		roomModule.exitRoom(true);
+	});
+
 	it('exitRoom frees only the exited room fileTransfers by stable roomId even after index shifts', () => {
 		roomModule.joinRoom('alice', 'room-0', 'pw');
 		roomModule.joinRoom('alice', 'room-1', 'pw');

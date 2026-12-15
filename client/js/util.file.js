@@ -18,6 +18,7 @@ export const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50MB
 // WebSocket 背压阈值（超过时暂停发送批次）
 const BACKPRESSURE_LIMIT_BYTES = 1024 * 1024; // 1MB
 const SEND_BATCH_DELAY_MS = 100;
+const RECEIVE_IDLE_MS = 120000;
 
 // File transfer state management
 // 文件传输状态管理
@@ -723,6 +724,8 @@ export function cancelFileTransfer(fileId) {
 		clearTimeout(transfer._sendTimer);
 		transfer._sendTimer = null;
 	}
+	clearTimeout(transfer._receiveTimer);
+	if (transfer.volumeData) transfer.volumeData.length = 0;
 	transfer.status = 'cancelled';
 	updateFileProgress(fileId);
 	if (typeof transfer._resolveSend === 'function') {
@@ -738,6 +741,7 @@ export function forgetFileTransfer(fileId, roomId) {
 	if (!transfer || roomId === null || roomId === undefined) return false;
 	const owner = typeof roomId === 'string' ? transfer.roomId : transfer.roomIndex;
 	if (owner !== roomId) return false;
+	clearTimeout(transfer._receiveTimer);
 	if (transfer._sendTimer) clearTimeout(transfer._sendTimer);
 	if (transfer.status === 'sending' || transfer.status === 'receiving') {
 		transfer.status = 'cancelled';
@@ -1069,28 +1073,34 @@ export function updateFileProgress(fileId) {
 
 // Handle incoming file messages
 // 处理接收到的文件消息
-export function handleFileMessage(message, isPrivate = false, roomId = null, isActiveRoom = true, record = null) {
+export function handleFileMessage(message, isPrivate = false, roomId = null, isActiveRoom = true, record = null, senderId = null) {
 	if (!message || !message.type) return;
 	const { type, fileId } = message;
 	const existing = getFileTransfers()?.get(fileId);
-	if (existing && (type === 'file_start' || (roomId !== null && existing.roomId !== roomId))) return;
+	if (existing) {
+		if (type === 'file_start' || existing.status !== 'receiving' ||
+			(roomId !== null && existing.roomId !== roomId) ||
+			existing.senderId !== senderId || existing.isPrivate !== isPrivate) return;
+		// Background timers may not have run before a late packet arrived.
+		if (Date.now() >= existing.receiveUntil) return finishReceipt(existing, false);
+	}
 
 	switch (type) {
 		case 'file_start':
-			handleFileStart(message, isPrivate, roomId, isActiveRoom, record);
+			handleFileStart(message, isPrivate, roomId, isActiveRoom, record, senderId);
 			break;
 		case 'file_volume':
 			handleFileVolume(message);
 			break;
 		case 'file_complete':
-			handleFileComplete(message);
+			if (existing) finishReceipt(existing, true);
 			break;
 	}
 }
 
 // Handle file start message
 // 处理文件开始消息
-function handleFileStart(message, isPrivate, roomId = null, isActiveRoom = true, record = null) {
+function handleFileStart(message, isPrivate, roomId, isActiveRoom, record, senderId) {
 	const transfers = getFileTransfers();
 	if (!transfers) return;
 
@@ -1120,6 +1130,8 @@ function handleFileStart(message, isPrivate, roomId = null, isActiveRoom = true,
 		receivedVolumes: new Set(),
 		volumeData: new Array(safeTotalVolumes),
 		status: 'receiving',
+		senderId,
+		isPrivate,
 		originalHash,
 		archiveHash,
 		fileCount,
@@ -1130,6 +1142,7 @@ function handleFileStart(message, isPrivate, roomId = null, isActiveRoom = true,
 	};
 
 	transfers.set(fileId, fileTransfer);
+	extendReceipt(fileTransfer);
 
 	// Only render immediately in chat when this is the active room;
 	// inactive rooms already stored metadata in room.messages and render on switchRoom.
@@ -1176,29 +1189,42 @@ function handleFileVolume(message) {
 		return;
 	}
 
+	if (transfer.receivedVolumes.has(volumeIndex)) return;
+	extendReceipt(transfer);
 	transfer.receivedVolumes.add(volumeIndex);
 	transfer.volumeData[volumeIndex] = volumeData;
 
 	updateFileProgress(fileId);
 }
 
-// Handle file complete message
-// 处理文件完成消息
-function handleFileComplete(message) {
-	const transfers = getFileTransfers();
-	if (!transfers) return;
-	const { fileId } = message;
-	const transfer = transfers.get(fileId);
+// A cancelled or failed upload may never send its terminal frame. Only
+// progress extends the deadline, so slow large transfers can keep going.
+function extendReceipt(transfer) {
+	clearTimeout(transfer._receiveTimer);
+	transfer.receiveUntil = Date.now() + RECEIVE_IDLE_MS;
+	transfer._receiveTimer = setTimeout(() => {
+		if (getFileTransfers()?.get(transfer.fileId) === transfer) finishReceipt(transfer, false);
+	}, RECEIVE_IDLE_MS);
+}
 
-	if (!transfer || transfer.status !== 'receiving') return;
-
-	// 检查是否所有分卷都已接收
-	if (transfer.totalVolumes > 0 && transfer.receivedVolumes.size === transfer.totalVolumes) {
+function finishReceipt(transfer, complete) {
+	if (transfer.status !== 'receiving') return;
+	clearTimeout(transfer._receiveTimer);
+	transfer._receiveTimer = null;
+	if (complete && transfer.totalVolumes > 0 && transfer.receivedVolumes.size === transfer.totalVolumes) {
 		transfer.status = 'completed';
 	} else {
 		transfer.status = 'incomplete';
+		transfer.volumeData.length = 0;
 	}
-	updateFileProgress(fileId);
+	updateFileProgress(transfer.fileId);
+}
+
+export function interruptFileReceipts(roomId, senderId = null) {
+	for (const transfer of getFileTransfers()?.values() || []) {
+		if (transfer.roomId !== roomId || (senderId !== null && senderId !== transfer.senderId)) continue;
+		finishReceipt(transfer, false);
+	}
 }
 
 // Download file from volumes

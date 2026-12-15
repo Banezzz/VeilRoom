@@ -34,6 +34,7 @@ import {
 import { t } from './util.i18n.js';
 import {
 	handleFileMessage,
+	interruptFileReceipts,
 	cleanupRoomFileTransfers,
 	clearRoomFileTransfers
 } from './util.file.js';
@@ -278,6 +279,7 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 	let chatInst = null;
 	const callbacks = {
 		onServerClosed: (info) => {
+			interruptFileReceipts(newRd.roomId);
 			const hasCredentials = Boolean(chatInst && chatInst.credentials);
 			const isReconnecting = info && typeof info.reconnecting === 'boolean'
 				? info.reconnecting
@@ -447,6 +449,7 @@ export function handleClientSecured(idx, user) {
 export function handleClientLeft(idx, clientId) {
 	const rd = roomsData[idx];
 	if (!rd) return;
+	interruptFileReceipts(rd.roomId, clientId);
 	rd.call?.drop(clientId);
 	if (rd.privateChatTargetId === clientId) {
 		if (idx === activeRoomIndex) changeScope();
@@ -515,7 +518,7 @@ export function handleClientMessage(idx, msg) {
 		const fileMessageHandler = (typeof window !== 'undefined' && typeof window.handleFileMessage === 'function')
 			? window.handleFileMessage
 			: handleFileMessage;
-		fileMessageHandler(msg.data, isPrivate, newRd.roomId, isActiveRoom, record);
+		fileMessageHandler(msg.data, isPrivate, newRd.roomId, isActiveRoom, record, msg.clientId);
 
 		// Part 3: Refresh unread badge for inactive rooms on file_start
 		if (!isActiveRoom && (msgType === 'file_start' || msgType === 'file_start_private')) {
