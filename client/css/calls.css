@@ -1701,7 +1701,9 @@
 		width: 100%;
 		max-width: 100%;
 	}
-	#call-panel:not([data-phase='active']) {
+	/* Reserve scrollable preflight space only while its controls are visible. */
+	#call-panel[data-phase='joining'],
+	#call-panel[data-phase='idle']:has(> #call-body:not([hidden])) {
 		flex-shrink: 1;
 		min-height: min(96px, 24dvh);
 		max-height: min(81dvh, calc(var(--meeting-height, 100dvh) - 60px));
