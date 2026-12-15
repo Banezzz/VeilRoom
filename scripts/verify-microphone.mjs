@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
+import { browserOptions } from './browser-test-options.mjs';
 
 const pw = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright');
 function syntheticMic() {
@@ -73,13 +74,11 @@ function syntheticMic() {
 async function verify(name, origin) {
 	const browser = await pw[name].launch({
 		headless: true,
-		...(name === 'chromium' && process.env.CHROME_BIN
-			? { executablePath: process.env.CHROME_BIN }
-			: {}),
+		...browserOptions(name, dir),
 	});
 	try {
 		const page = await browser.newPage({
-			...(name === 'webkit' ? pw.devices['iPhone 15'] : pw.devices['Pixel 7']),
+			...pw.devices[{ webkit: 'iPhone 15', chromium: 'Pixel 7', firefox: 'Desktop Firefox' }[name]],
 			locale: 'en-US',
 		});
 		const errors = [];
@@ -271,7 +270,11 @@ try {
 		logLevel: 'error',
 		experimental: { disableExperimentalWarning: true, disableDevRegistry: true },
 	});
-	for (const name of ['webkit', 'chromium']) await verify(name, 'http://127.0.0.1:' + local.port);
+	const engines = process.argv.slice(2);
+	for (const name of engines.length ? engines : ['webkit', 'chromium']) {
+		assert(['webkit', 'chromium', 'firefox'].includes(name), 'Unknown engine: ' + name);
+		await verify(name, 'http://127.0.0.1:' + local.port);
+	}
 } finally {
 	await local?.stop();
 	rmSync(dir, { recursive: true, force: true });
