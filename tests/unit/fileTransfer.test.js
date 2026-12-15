@@ -158,6 +158,28 @@ describe('File transfer chunk sizing & multi-peer frame batching', () => {
 		vi.unstubAllGlobals();
 	});
 
+	it('rejects a changed file audience before emitting metadata, bytes or completion', () => {
+		const peer = (id) => ({
+			id, username: id, sendKey: new Uint8Array(32), recvKey: new Uint8Array(32)
+		});
+		const { sender, sentFrames } = createSenderWithPeers([peer('alice'), peer('bob')]);
+		const snapshot = sender.fileAudience();
+		expect(sender.sendChannelMessage('file_start', {}, null, snapshot)).toBe(true);
+		const sent = sentFrames.length;
+		expect(sent).toBeGreaterThan(0);
+		sender.channel.carol = { ...sender.channel.bob, username: 'carol' };
+		for (const type of ['file_start', 'file_volume', 'file_complete']) {
+			expect(sender.sendChannelMessage(type, {}, null, snapshot)).toBe(false);
+		}
+		delete sender.channel.carol;
+		sender.channel.bob.safetyNumber = 'changed';
+		expect(sender.sendChannelMessage('file_volume', {}, null, snapshot)).toBe(false);
+		delete sender.channel.bob;
+		expect(sender.sendChannelMessage('file_complete', {}, null, snapshot)).toBe(false);
+		expect(sentFrames).toHaveLength(sent);
+		expect(sender.channel.alice.sendSeq).toBe(1);
+	});
+
 	it('splits full-volume multi-recipient file messages into <= 512 KB frames that ChatRoom relays intact', async () => {
 		expect(MAX_SERVER_FRAME_BYTES).toBe(MAX_WS_MESSAGE_BYTES);
 
