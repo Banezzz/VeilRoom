@@ -50,6 +50,18 @@ async function negotiate(req) {
 		return {};
 	}
 	if (sessionDescription) {
+		if (operation === 'tracks/close') {
+			// Mirror the private SFU. Retired senders must not be offered again.
+			for (const { mid } of tracks) {
+				const tx = pc.getTransceivers().find((t) => t.mid === mid);
+				if (tx.direction === 'sendonly') {
+					tx.sender.stop({ keepTrack: true });
+					tx.setDirection('inactive');
+				} else {
+					for (const [key, t] of publications) if (t === tx) publications.delete(key);
+				}
+			}
+		}
 		await pc.setRemoteDescription(sessionDescription);
 		if (operation === 'tracks/new') {
 			for (const { mid, trackName } of tracks) {
@@ -123,7 +135,7 @@ try {
 		args: ['--autoplay-policy=no-user-gesture-required'],
 	});
 	const page = await browser.newPage();
-	setTimeout(() => browser.close(), 60000).unref();
+	setTimeout(() => browser.close(), 90000).unref();
 	page.on('console', (msg) => console.log(msg.text()));
 	const pageErrors = [];
 	page.on('pageerror', (error) => pageErrors.push(error));
@@ -357,7 +369,10 @@ try {
 		calls[1].remove(2);
 		calls[2].remove(1);
 		await wait(
-			() => connections.filter((pc) => pc.connectionState === 'closed').length === 4,
+			() =>
+				connections.every((pc) =>
+					pc.getReceivers().every((rx) => rx.track.readyState === 'ended' || rx.track.muted)
+				),
 			'last listener left'
 		);
 		calls[1].close();
@@ -457,6 +472,46 @@ try {
 		await calls[5].setAudio(null);
 		await wait(() => !incoming.get('4:5').srcObject.getTracks().length, 'back to listen only');
 		console.log('Background suspension, revocation and listener microphone changes passed');
+		// The listener's last track is removed on every cycle. More than six
+		// cycles must still use the same two sessions without retaining media keys.
+		const size = connections.length;
+		const used = new Set();
+		for (let i = 0; i < 8; i++) {
+			await calls[5].setVideo(stream.getVideoTracks()[0]);
+			await wait(
+				() =>
+					incoming.get('4:5')?.videoWidth === 320 &&
+					incoming.get('4:5').getVideoPlaybackQuality().totalVideoFrames >= 2,
+				'camera-only listener playback'
+			);
+			if (i === 0) {
+				const visible = incoming.get('4:5');
+				calls[4].setVisible(false);
+				await wait(() => !incoming.get('4:5').srcObject.getTracks().length, 'no visible media');
+				calls[4].setVisible(true);
+				await wait(
+					() =>
+						incoming.get('4:5') !== visible &&
+						incoming.get('4:5').getVideoPlaybackQuality().totalVideoFrames >= 2,
+					'restore the only camera without a new session'
+				);
+			}
+			const ad = deliveries.findLast(
+				(item) => item.selfId === 5 && item.data.tracks.some((track) => track.role === 'camera')
+			);
+			const secret = ad.data.tracks.find((track) => track.role === 'camera').secret;
+			if (used.has(secret)) throw Error('Reused camera key');
+			used.add(secret);
+			await calls[5].setVideo(null);
+			await wait(
+				() => !incoming.get('4:5').srcObject.getTracks().length,
+				'listener withdrew camera'
+			);
+		}
+		if (connections.length !== size) throw Error('Idle SFU sessions were recreated');
+		console.log(
+			'Eight camera-only publishing and receiving cycles retained sessions and rotated keys'
+		);
 		calls[4].close();
 		calls[5].close();
 		if (errors.length || connections.some((pc) => pc.connectionState !== 'closed'))
