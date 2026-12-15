@@ -30,6 +30,13 @@ function severity({ rtt, jitter, loss }) {
 	return 0;
 }
 
+// Distinguish a stream that continues receiving data without decoding from a static slide.
+function decodingStall(prior, stat, delta, now) {
+	const frames = stat.framesDecoded;
+	if (!Number.isFinite(frames) || !delta || prior?.frames !== frames) return null;
+	return prior.waitingSince ?? now;
+}
+
 const empty = () => ({
 	rtt: 0,
 	jitter: 0,
@@ -107,16 +114,20 @@ export function trafficMeter() {
 			if (delta > 0) report.jitter = Math.max(report.jitter, Math.round(1000 * (stat.jitter || 0)));
 			// A presentation may be a high-resolution, low-frame-rate document.
 			// Never label it with the camera's dimensions or frame rate.
+			const waitingSince = decodingStall(prior, stat, delta, at);
+			const stalled = waitingSince !== null && at - waitingSince >= 5000;
 			if (role === 'camera') {
+				report.cameraStalled = stalled;
 				report.fps = stat.framesPerSecond || 0;
 				report.width = stat.frameWidth || 0;
 				report.height = stat.frameHeight || 0;
 			} else if (role === 'screen') {
+				report.screenStalled = stalled;
 				report.screenFps = stat.framesPerSecond || 0;
 				report.screenWidth = stat.frameWidth || 0;
 				report.screenHeight = stat.frameHeight || 0;
 			}
-			samples.set(stat.id, { bytes, received, lost, at });
+			samples.set(stat.id, { bytes, received, lost, at, frames: stat.framesDecoded, waitingSince });
 		}
 		const results = new Map();
 		let level = severity({ rtt, loss: uplinkLoss, jitter: 0 });
@@ -140,24 +151,28 @@ export function trafficMeter() {
 }
 
 const ceilings = new Map([
+	['eco', [110000, 280000]],
 	['low', [250000, 450000]],
 	['standard', [650000, 1200000]],
 	['high', [1600000, 2600000]],
 ]);
 export function encoding(role, quality = 'auto', level = 0, mesh = false) {
 	const profile = quality === 'auto' ? 'standard' : quality;
-	const limits = level === 0 && ceilings.has(profile) ? ceilings.get(profile) : ceilings.get('low');
+	const eco = profile === 'eco';
+	const limits =
+		(eco || level === 0) && ceilings.has(profile) ? ceilings.get(profile) : ceilings.get('low');
 	if (kindOf(role) === 'audio')
 		return {
-			maxBitrate: level === 2 || profile === 'low' ? 24000 : role === 'mic' ? 40000 : 64000,
+			maxBitrate: eco || level === 2 || profile === 'low' ? 24000 : role === 'mic' ? 40000 : 64000,
 		};
 	const screen = role === 'screen';
 	const max = screen ? limits[1] : limits[0];
 	const bounded = mesh ? Math.min(max, screen ? 1500000 : 900000) : max;
 	return {
 		maxBitrate: level === 2 ? Math.round(bounded * 0.6) : bounded,
-		maxFramerate: level === 2 ? 5 : level || profile === 'low' ? 12 : profile === 'high' ? 30 : 24,
-		scaleResolutionDownBy: !screen && (level || profile === 'low') ? 2 : 1,
+		maxFramerate:
+			eco || level === 2 ? 5 : level || profile === 'low' ? 12 : profile === 'high' ? 30 : 24,
+		scaleResolutionDownBy: !screen && (eco || level || profile === 'low') ? 2 : 1,
 	};
 }
 
@@ -167,12 +182,12 @@ function currentStats(stats, outgoing) {
 	const active = new Set();
 	for (const { transceiver } of outgoing) {
 		const track = transceiver.sender.track;
-		if (track && track.readyState !== 'ended' && !transceiver.stopped)
-			active.add(transceiver.mid);
+		if (track && track.readyState !== 'ended' && !transceiver.stopped) active.add(transceiver.mid);
 	}
 	const current = new Map(stats);
 	for (const stat of stats.values()) {
-		if (stat.type !== 'outbound-rtp' || typeof stat.mid !== 'string' || active.has(stat.mid)) continue;
+		if (stat.type !== 'outbound-rtp' || typeof stat.mid !== 'string' || active.has(stat.mid))
+			continue;
 		current.delete(stat.id);
 		if (stat.remoteId) current.delete(stat.remoteId);
 	}
@@ -231,9 +246,10 @@ function capVideo(settings, role, available, outgoing) {
 
 // One sample per peer connection, not per participant or track. Adapt quickly
 // under congestion, but require three good samples before raising video quality.
-export function networkMonitor({ links, onQuality, mesh = false }) {
+export function networkMonitor({ links, onQuality, onPublishing, mesh = false }) {
 	const meter = trafficMeter();
 	let quality = 'auto';
+	let documentMode = false;
 	let level = 0;
 	let improving = 0;
 	let closed = false;
@@ -255,11 +271,17 @@ export function networkMonitor({ links, onQuality, mesh = false }) {
 						const params = sender.getParameters();
 						if (!params.encodings?.length) return;
 						const settings = encoding(role, quality, level, mesh);
+						if (documentMode && role === 'screen')
+							settings.maxFramerate = Math.min(8, settings.maxFramerate);
+						if (documentMode && role === 'camera') {
+							settings.maxFramerate = Math.min(8, settings.maxFramerate);
+							settings.maxBitrate = Math.min(150000, settings.maxBitrate);
+						}
 						capVideo(settings, role, budget, outgoing);
 						Object.assign(params.encodings[0], settings);
 						if (role === 'screen') {
 							params.degradationPreference =
-								sender.track.contentHint === 'motion'
+								!documentMode && sender.track.contentHint === 'motion'
 									? 'maintain-framerate'
 									: 'maintain-resolution';
 						}
@@ -297,6 +319,18 @@ export function networkMonitor({ links, onQuality, mesh = false }) {
 				worst = Math.max(worst, score);
 				if (outgoing.length) {
 					if (!incoming.length) sendLevel = Math.max(sendLevel, score);
+					const screen = outgoing.find((e) => e.role === 'screen')?.transceiver;
+					if (onPublishing && screen?.sender.track && typeof screen.mid === 'string') {
+						const report = [...stats.values()].find(
+							(v) => v.type === 'outbound-rtp' && v.mid === screen.mid
+						);
+						if (report?.frameWidth && report.frameHeight)
+							onPublishing({
+								width: report.frameWidth,
+								height: report.frameHeight,
+								fps: report.framesPerSecond ?? null,
+							});
+					}
 					const measured = measureSend(stats, sent.get(pc));
 					sent.set(pc, measured.current);
 					uplink += measured.uplink;
@@ -337,9 +371,10 @@ export function networkMonitor({ links, onQuality, mesh = false }) {
 	const interval = setInterval(poll, 2500);
 	return {
 		apply,
-		setQuality(value) {
+		setQuality(value, documentPriority = false) {
 			if (value !== 'auto' && !ceilings.has(value)) return;
 			quality = value;
+			documentMode = documentPriority;
 			return apply();
 		},
 		initial: (role) => encoding(role, quality, level, mesh),

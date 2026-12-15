@@ -1,0 +1,96 @@
+#call-panel .media-health {
+	position: absolute;
+	z-index: 3;
+	top: 10px;
+	left: 10px;
+	max-width: calc(100% - 98px);
+	color: #fafafa;
+	background: #121417d9;
+	padding: 5px 9px;
+	border-radius: 8px;
+	font: 500 12px/1.35 var(--font-sans);
+	pointer-events: none;
+	text-overflow: ellipsis;
+	overflow: hidden;
+	white-space: nowrap;
+}
+#call-panel .media-health[data-warn='true'] {
+	color: #ffc397;
+}
+#call-panel .media-health[hidden],
+#call-panel #call-delivery[hidden] {
+	display: none !important;
+}
+#call-panel #call-presentation {
+	position: relative;
+}
+#call-panel #call-presentation > .media-health {
+	top: auto;
+	bottom: 55px;
+	max-width: calc(100% - 26px);
+}
+#call-panel #call-share-bar {
+	flex-wrap: wrap;
+}
+#call-panel #call-delivery {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-wrap: wrap;
+	min-width: 0;
+	gap: 4px 12px;
+	color: #ededf0;
+	font: 500 12px/1.45 var(--font-sans);
+}
+#call-panel #call-delivery .delivery-receipt {
+	color: #ffd099;
+}
+#call-panel #call-delivery .delivery-receipt[data-complete='true'] {
+	color: #83eac6;
+}
+#call-panel #call-delivery button {
+	background: #ffffff12;
+	border: 1px solid #ffffff30;
+	border-radius: 9px;
+	font-size: 12px;
+	color: inherit;
+	padding: 3px 9px;
+	width: auto;
+	height: auto;
+	min-height: 30px;
+}
+#call-panel #call-delivery button[aria-pressed='true'] {
+	background: #ff6b3526;
+	color: #ffb38e;
+	border-color: #ff996a70;
+}
+#call-panel #call-delivery button:focus-visible {
+	outline: 2px solid #ff6b35;
+	outline-offset: 3px;
+}
+#call-panel .sharing-check {
+	padding: 12px 14px;
+	border-radius: 10px;
+	background: #ff6b351a;
+	font-size: 13px;
+	line-height: 1.55;
+}
+@media (max-width: 950px) {
+	#call-panel #call-delivery {
+		flex-basis: 100%;
+		gap: 3px 8px;
+		font-size: 11px;
+	}
+	#call-panel #call-delivery button {
+		min-height: 35px;
+	}
+}
+@container (max-width:225px) {
+	#call-panel .call-tile .media-health {
+		font-size: 10px;
+		left: 5px;
+		top: 5px;
+		padding: 3px 5px;
+		max-width: calc(100% - 48px);
+	}
+}

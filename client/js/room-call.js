@@ -1,3 +1,4 @@
+import { renderMediaHealth, receiptFor } from './media-health.js';
 import { maskShare } from './share-mask.js';
 import { createCollaboration } from './meeting-tools-session.js';
 import { clearOnMeetingLeave, dismissChatNotifications } from './chat-expiry.js';
@@ -70,7 +71,7 @@ export function createRoomCall(room, render, available) {
 							local: p === s.local,
 							name: p.name,
 							stream: p.stream,
-							screenStream: presenting ? p.screenStream : null,
+							screenStream: presenting && !p.sharePaused ? p.screenStream : null,
 							muted: p.muted,
 							speaking: !!p.speaking,
 							connected: p.connected,
@@ -85,6 +86,23 @@ export function createRoomCall(room, render, available) {
 					})
 				: [];
 		return {
+			renderHealth: (panel) => {
+				if (!s || s !== session || s.phase !== 'active') return;
+				renderMediaHealth(panel, s, meeting, {
+					receipt: (peer, data) =>
+						s.peers.get(peer.id) === peer &&
+						presentingNow(peer.id) &&
+						signal(s, peer.id, 'displayReceipt', data),
+					documentMode: () => {
+						if (s !== active() || s.busy || !s.local.screen || s.screenPaused) return;
+						s.documentMode = !s.documentMode;
+						fanout(s, 'setQuality', s.qualityMode, s.documentMode).catch(() =>
+							fail(s, networkError())
+						);
+						render();
+					},
+				});
+			},
 			connected:
 				navigator.onLine !== false &&
 				room.connectionState === 'connected' &&
@@ -209,7 +227,16 @@ export function createRoomCall(room, render, available) {
 		const s = session;
 		if (s?.phase !== 'active' || s.reconnecting) return;
 		const { muted, video, screen, hand, listenOnly } = s.local;
-		signal(s, id, 'hello', { muted, video, screen, hand, listenOnly });
+		signal(s, id, 'hello', {
+			muted,
+			video,
+			screen,
+			hand,
+			listenOnly,
+			openingCamera: !!s.openingCamera,
+			shareRevision: screen ? s.shareRevision : undefined,
+			sharePaused: screen && !!s.screenPaused,
+		});
 	}
 	function broadcast(s) {
 		if (session !== s) return;
@@ -373,6 +400,7 @@ export function createRoomCall(room, render, available) {
 		const s = session;
 		const p = s?.peers.get(id);
 		if (!p) return;
+		p.observation?.cancel();
 		s.peers.delete(id);
 		if (s.pinned === id) s.pinned = null;
 		s.meter.forget(id);
@@ -403,6 +431,7 @@ export function createRoomCall(room, render, available) {
 			p = null;
 		}
 		if (p) {
+			if (p.shareRevision !== info.shareRevision) p.observation?.cancel();
 			Object.assign(p, info);
 			select(s);
 			return;
@@ -465,12 +494,15 @@ export function createRoomCall(room, render, available) {
 						render();
 					}
 				},
+				onPublishing: (report) => {
+					if (current() && s.local.screen) p.encoding = report;
+				},
 				onQuality: (report) => {
 					if (current()) qualityReport(s, id, report);
 				},
 				onFailure: failed,
 			});
-			p.link.setQuality(s.qualityMode);
+			p.link.setQuality(s.qualityMode, s.documentMode);
 			p.link.setVisible(visible(s));
 		}
 		select(s);
@@ -520,6 +552,14 @@ export function createRoomCall(room, render, available) {
 				screen: data.screen,
 				hand: data.hand === true,
 				listenOnly: data.listenOnly === true,
+				openingCamera: !s.profile.voiceOnly && data.openingCamera === true,
+				shareRevision:
+					data.screen &&
+					typeof data.shareRevision === 'string' &&
+					idPattern.test(data.shareRevision)
+						? data.shareRevision
+						: null,
+				sharePaused: !!data.screen && data.sharePaused === true,
 			};
 			invites.set(id, info);
 			try {
@@ -536,6 +576,16 @@ export function createRoomCall(room, render, available) {
 		}
 		const peer = s.peers.get(id);
 		if (!peer || msg.target !== s.nonce || peer.session !== msg.session) return;
+		if (
+			type === 'displayReceipt' &&
+			s.local?.screen &&
+			presentingNow(self()) &&
+			receiptFor(s, data) &&
+			peer.confirmedRevision !== s.shareRevision
+		) {
+			peer.confirmedRevision = s.shareRevision;
+			render();
+		}
 		if (type === 'mesh' && !peer.failed) peer.link?.receive(data);
 		if (type === 'sfu' && s.sfu)
 			Promise.resolve(s.sfu.receive(id, data)).catch(() => fail(s, networkError()));
@@ -642,6 +692,12 @@ export function createRoomCall(room, render, available) {
 					render();
 				}
 			},
+			onPublishing: (report) => {
+				if (current() && s.local.screen) {
+					s.encoding = report;
+					render();
+				}
+			},
 			onQuality: (id, report) => qualityReport(s, id, report),
 			onError: (e) => {
 				if (!current()) return;
@@ -650,9 +706,12 @@ export function createRoomCall(room, render, available) {
 					s.reconnecting = true;
 					s.sfu = null;
 					s.nonce = crypto.randomUUID();
+					resetReceipts(s);
 					s.selected = null;
 					for (const p of s.peers.values()) {
 						p.connected = false;
+						p.acknowledged = null;
+						p.observation?.cancel();
 						p.stream = p.screenStream = null;
 					}
 					render();
@@ -674,7 +733,7 @@ export function createRoomCall(room, render, available) {
 		});
 		if (!current()) return sfu.close();
 		s.sfu = sfu;
-		sfu.setQuality(s.qualityMode);
+		sfu.setQuality(s.qualityMode, s.documentMode);
 		sfu.setVisible(visible(s));
 	}
 	async function join(options) {
@@ -924,6 +983,10 @@ export function createRoomCall(room, render, available) {
 		if (!s || s.profile.voiceOnly || s.busy) return;
 		if (!source) return cameraOff(s);
 		s.busy = true;
+		if (!s.local.video) {
+			s.openingCamera = true;
+			broadcast(s);
+		}
 		error = '';
 		render();
 		let raw,
@@ -973,6 +1036,7 @@ export function createRoomCall(room, render, available) {
 			if (deviceId !== undefined) s.cameraId = deviceId;
 			await fanout(s, 'setVideo', track);
 			s.local.video = true;
+			s.openingCamera = false;
 			broadcast(s);
 		} catch {
 			if (raw !== s.camera) raw?.stop();
@@ -985,7 +1049,19 @@ export function createRoomCall(room, render, available) {
 			} else error = mediaError();
 		} finally {
 			s.busy = false;
+			if (s.openingCamera) {
+				s.openingCamera = false;
+				broadcast(s);
+			}
 			render();
+		}
+	}
+	function resetReceipts(s) {
+		s.shareRevision = s.local.screen ? crypto.randomUUID() : null;
+		s.encoding = null;
+		for (const p of s.peers.values()) {
+			p.encoding = null;
+			p.confirmedRevision = null;
 		}
 	}
 	async function stopShare(s, release) {
@@ -993,6 +1069,9 @@ export function createRoomCall(room, render, available) {
 		s.screenStream = new MediaStream();
 		s.local.screenStream = null;
 		s.local.screen = false;
+		s.documentMode = false;
+		s.surface = null;
+		resetReceipts(s);
 		s.mask?.close();
 		s.mask = null;
 		s.collab?.clearScreen();
@@ -1002,6 +1081,7 @@ export function createRoomCall(room, render, available) {
 		broadcast(s);
 		try {
 			await fanout(s, 'setScreen', s.screenStream);
+			await fanout(s, 'setQuality', s.qualityMode, false);
 		} catch {
 			fail(s, networkError());
 		}
@@ -1043,6 +1123,8 @@ export function createRoomCall(room, render, available) {
 				surfaceSwitching: mask ? 'exclude' : 'include',
 			});
 			if (session !== s) return stop(media);
+			// Keep only the coarse surface category locally. Never read or signal source titles.
+			const surface = media.getVideoTracks()[0]?.getSettings?.()?.displaySurface;
 			if (mask) {
 				redacted = await maskShare(media, s.abort.signal, () => {
 					if (session === s && redacted && s.mask === redacted) {
@@ -1071,6 +1153,9 @@ export function createRoomCall(room, render, available) {
 			s.screenStream = media;
 			s.local.screenStream = media;
 			s.local.screen = true;
+			s.surface = surface;
+			s.documentMode = preset === 'text';
+			resetReceipts(s);
 			s.collab?.newScreen();
 			s.screenPaused = false;
 			stop(old);
@@ -1078,6 +1163,7 @@ export function createRoomCall(room, render, available) {
 				if (session === s && s.screenStream === media) stopShare(s, true);
 			};
 			await fanout(s, 'setScreen', media);
+			await fanout(s, 'setQuality', s.qualityMode, s.documentMode);
 			broadcast(s);
 		} catch (e) {
 			redacted?.close();
@@ -1204,7 +1290,8 @@ export function createRoomCall(room, render, available) {
 			s.screenPaused = !s.screenPaused;
 			s.collab?.newScreen();
 			for (const track of s.screenStream.getTracks()) track.enabled = !s.screenPaused;
-			render();
+			resetReceipts(s);
+			broadcast(s);
 		},
 		focus() {
 			const s = active();
@@ -1228,9 +1315,9 @@ export function createRoomCall(room, render, available) {
 		visibilityChanged: () => syncVisibility(session),
 		quality(value) {
 			const s = active();
-			if (!s || !['auto', 'low', 'standard', 'high'].includes(value)) return;
+			if (!s || !['auto', 'eco', 'low', 'standard', 'high'].includes(value)) return;
 			s.qualityMode = value;
-			fanout(s, 'setQuality', value).catch(() => fail(s, networkError()));
+			fanout(s, 'setQuality', value, s.documentMode).catch(() => fail(s, networkError()));
 			render();
 		},
 		hand() {
