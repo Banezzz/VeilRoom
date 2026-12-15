@@ -56,6 +56,7 @@ jobs:
           set -euo pipefail
           jq -e '.schema == 1 and .repository == env.GITHUB_REPOSITORY and
             .commit == env.GITHUB_SHA and any(.files[]; .path == "index.html")' dist/build-proof.json
+          node scripts/verify-deployment.mjs --local
           fingerprint=$(sha256sum dist/build-proof.json | cut -d ' ' -f 1)
           echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
           {
