@@ -63,7 +63,7 @@ Use an up-to-date Chrome and a local build with the default direct-only configur
 
 | Check | Command | Evidence |
 | --- | --- | --- |
-| Recipient and dashboard boundaries | `node scripts/verify-ux.mjs http://127.0.0.1:8787` with Playwright and Chrome | Check blocked storage, invite hiding, opt-in alerts, drawers, draft switching, peer disconnect and dashboard refresh using synthetic data. |
+| Recipient and dashboard boundaries | `node scripts/verify-ux.mjs http://127.0.0.1:8787` with Playwright and Chrome | Check rejected and successful room switches, locale changes, blocked storage, invite hiding, opt-in alerts, drawers, draft switching, peer disconnect and dashboard refresh using synthetic data. |
 | Online invitations | `node scripts/verify-online-invites.mjs http://127.0.0.1:8787` with Playwright, Chromium and WebKit | Use only a local Worker. Check short and full formats, pre-confirmation privacy, guest passwords, one-use races, replacement, revocation and exit. Never record invitation URLs or traces. |
 | Audio-only meeting | `npm run verify:e2e -- --voice` | Ten participants, each receiving nine remote audio tracks. Verify 90 nonzero audio energy readings and no video transmission. |
 | Video-capable call | `npm run verify:e2e -- --calls` | Three participants and six incoming directions per media kind. Check mute, late camera activation, screen sharing and hangup. Wrong receive keys must yield incoming RTP with zero decoded video and zero audio energy. |

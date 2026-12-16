@@ -101,7 +101,7 @@ VeilRoom strictly separates peer-to-peer content encryption from relay signaling
 
 | Regression boundary | Check |
 | --- | --- |
-| The active call survives a cancelled room switch. Edited joins cannot resume with stale credentials. | `tests/unit/room.test.js`, `tests/unit/invite.test.js` |
+| The active call survives cancellation, a verification timeout or a mismatched destination password. Edited joins cannot resume with stale credentials. | `tests/unit/room.test.js`, `tests/unit/invite.test.js` |
 | A presenter never sees a live QR or URL in the invitation dialog, even while paused. | `tests/unit/invite.test.js` |
 | Native dialogs isolate background input. Pending photos preserve order and editing a node cannot pause alerts. | `scripts/verify-ux.mjs`, `tests/unit/node-panel.test.js` |
 
