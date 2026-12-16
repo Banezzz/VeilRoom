@@ -671,6 +671,7 @@ function setupLoginFormControls(container, idPrefix = '') {
 		randomBtn.onclick = () => fillRandomNode(idPrefix);
 	}
 	if (!idPrefix) installEntryForm(container);
+	else container.addEventListener('input', event => event.target.form?.cancelEntry?.());
 }
 
 // Login form submit handler
@@ -736,16 +737,15 @@ export function loginFormHandler(modal) {
 			btn.innerText = t('ui.connecting', 'Connecting...')
 		}
 		const policy=e.currentTarget.dataset.mode === 'join' ? undefined : roomPolicy(e.currentTarget);
-		if (!modal) {
-			// A changed destination must not complete a background connection.
-			e.currentTarget.cancelEntry = () => {
-				if (!cancelPending) return;
-				cancelPending();
-				cancelPending = null;
-				btn.disabled = false;
-				btn.textContent = btn.dataset.action || t('ui.enter', 'Enter');
-			};
-		}
+		// A changed destination must not complete a background connection.
+		const submitLabel = btn.dataset.action || t('ui.enter', 'Enter');
+		e.currentTarget.cancelEntry = () => {
+			if (!cancelPending) return;
+			cancelPending();
+			cancelPending = null;
+			btn.disabled = false;
+			btn.textContent = submitLabel;
+		};
 		cancelPending = window.joinRoom(userName, roomName, password, modal, function(success) {
 			if (success) cancelPending = null;
 			if(success && !modal) {
@@ -807,6 +807,16 @@ export function openLoginModal() {
 	modal.showModal();
 	setupLoginFormControls(modal, '-modal');
 	const form = modal.querySelector('#login-form-modal');
+	form.onpolicychange = () => form.cancelEntry?.();
+	const current = roomsData[activeRoomIndex]?.call?.state();
+	if (current?.phase === 'active') {
+		const message = document.createElement('p');
+		message.className = 'room-switch-warning';
+		message.textContent = getCurrentLanguage() === 'zh'
+			? '成功切换房间后将退出当前通话。若启用了离会清空，当前记录也会清除。'
+			: 'Switching rooms ends the current call. Leave-expiry rules apply when the switch succeeds.';
+		form.before(message);
+	}
 	form.addEventListener('submit', loginFormHandler(modal));
 	autofillRoomPwd('-modal');
 }

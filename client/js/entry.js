@@ -144,6 +144,7 @@ export function installEntryForm(form) {
 	name.placeholder = t('留空使用随机昵称', 'Random if empty');
 	name.parentElement.append(
 		btn(t('生成昵称', 'Generate nickname'), 'dice', () => {
+			form.cancelEntry?.();
 			name.value = randomName();
 		})
 	);
@@ -174,7 +175,7 @@ export function installEntryForm(form) {
 		policy.append(small);
 	}
 
-	form.onpolicychange = update;
+	form.onpolicychange = () => { form.cancelEntry?.(); update(); };
 	update();
 	const link = document.createElement('div');
 	link.className = 'door-invite';

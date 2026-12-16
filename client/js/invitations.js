@@ -390,6 +390,15 @@ export function receiveInvitation(fragment, nickname = '', short = false) {
 		cancelPending?.();
 		cancelPending = null;
 	};
+	form.addEventListener('input', () => {
+		if (!cancelPending) return;
+		cancelJoin();
+		submit.disabled = false;
+		el.querySelector('[role=status]').textContent = t(
+			'信息已变更，请重新确认加入。无需再次兑换。',
+			'Details changed. Confirm again without redeeming a second time.'
+		);
+	});
 	el.querySelector('.dismiss').onclick = () => {
 		cancelJoin();
 		closing.abort();
@@ -424,6 +433,7 @@ export function receiveInvitation(fragment, nickname = '', short = false) {
 		submit.disabled = true;
 		try {
 			if (!invite) {
+				form.elements.nickname.readOnly = true;
 				if (short) {
 					el.querySelector('[role=status]').textContent = t(
 						'正在向邀请人加密获取邀请…',
@@ -438,6 +448,7 @@ export function receiveInvitation(fragment, nickname = '', short = false) {
 					window.NodeCrypt.redeem(window.config, channel, code)
 				);
 				if (!el.open || closing.signal.aborted) return;
+				form.elements.nickname.readOnly = false;
 				invite = info;
 				fragment = '';
 			}
@@ -496,6 +507,7 @@ export function receiveInvitation(fragment, nickname = '', short = false) {
 			});
 		} catch {
 			if (!el.open) return;
+			form.elements.nickname.readOnly = false;
 			el.querySelector('[role=status]').textContent = short
 				? t(
 						'短链接已失效或邀请人不在线。请重试或索取完整链接。',
