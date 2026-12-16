@@ -63,6 +63,7 @@ export function showInvitations(rd) {
 			<p>${canLimit ? t('新建时会替换上一个邀请。撤销无法收回已经获得的房间密码。仅向可信成员发送。', 'A new link replaces the previous one. Revoking cannot recall a password already received. Share privately.') : t('访客只能分享房间名，密码请通过可信渠道另行提供。', 'Guests can share the room name only. Share the password separately.')}</p>
 			<footer><button type="button" id="revoke-invite">${t('撤销邀请', 'Revoke')}</button><button class="primary" id="create-invite">${t('生成邀请', 'Create link')}</button></footer>
 		</form>
+		<button type="button" id="invite-reveal" hidden>${t('重新显示邀请链接和二维码', 'Reveal link and QR code')}</button>
 		<div class="invite-result" hidden>
 			<label>${t('链接格式', 'Link format')}
 				<select id="invite-format">
@@ -86,7 +87,26 @@ export function showInvitations(rd) {
 	let full = '',
 		short = '',
 		publishing = false;
+	const reveal = el.querySelector('#invite-reveal');
+	const canvas = el.querySelector('canvas');
+	// A body-level overlay cannot cover a modal in the browser's top layer.
+	// Clear the actual pixels and URL, even when no private messages exist.
+	const conceal = () => {
+		if (!el.open || !full) return;
+		output.hidden = true;
+		link.value = '';
+		canvas.width = 0;
+		reveal.hidden = false;
+		status.textContent = t('已隐藏邀请内容。', 'Invitation hidden.');
+	};
+	const onVisibility = () => {
+		if (document.hidden) conceal();
+	};
+	document.addEventListener('visibilitychange', onVisibility);
+	window.addEventListener('pagehide', conceal);
+	window.addEventListener('beforeprint', conceal);
 	const displayLink = () => {
+		if (document.hidden || !reveal.hidden) return conceal();
 		const compact = !!short && format.value === 'short';
 		const value = location.origin + (compact ? '/#i=' + short : '/#invite=' + full);
 		link.value = value;
@@ -106,7 +126,6 @@ export function showInvitations(rd) {
 			'持有链接即可使用此邀请。请勿公开二维码。',
 			'The link grants access. Keep the QR code private.'
 		);
-		const canvas = el.querySelector('canvas');
 		canvas.width = 0;
 		QR.toCanvas(canvas, value, { errorCorrectionLevel: 'M', margin: 4, scale: 5 }).catch(() => {
 			if (el.open && link.value === value)
@@ -129,7 +148,8 @@ export function showInvitations(rd) {
 		deadline = null;
 		output.hidden = true;
 		link.value = '';
-		el.querySelector('canvas').width = 0;
+		canvas.width = 0;
+		reveal.hidden = true;
 	};
 	const update = () => {
 		clear();
@@ -157,12 +177,21 @@ export function showInvitations(rd) {
 			short = '';
 			format.value = 'full';
 			format.disabled = true;
+			if (!reveal.hidden) return;
 			displayLink();
 			status.textContent = t(
 				'短链接已离线，当前为完整链接。',
 				'Short link offline. Showing the full link.'
 			);
 		}
+	};
+	reveal.onclick = () => {
+		refresh();
+		if (!full || document.hidden || !el.open) return;
+		reveal.hidden = true;
+		displayLink();
+		format.focus();
+		output.scrollIntoView?.({ block: 'nearest' });
 	};
 	openInvites.set(rd, refresh);
 	el.addEventListener(
@@ -172,6 +201,10 @@ export function showInvitations(rd) {
 			if (publishing) stopSharing(rd);
 			full = short = '';
 			link.value = '';
+			canvas.width = 0;
+			document.removeEventListener('visibilitychange', onVisibility);
+			window.removeEventListener('pagehide', conceal);
+			window.removeEventListener('beforeprint', conceal);
 			if (openInvites.get(rd) === refresh) openInvites.delete(rd);
 		},
 		{ once: true }
@@ -306,6 +339,14 @@ export function showInvitations(rd) {
 export function receiveInvitation(fragment, nickname = '', short = false) {
 	history.replaceState({}, '', location.pathname);
 	const kind = short ? shortKind(fragment) : inviteKind(fragment);
+	if (!kind) {
+		const error =
+			modal(`<header><h2>${t('邀请链接不完整或格式错误', 'Invalid invitation link')}</h2></header>
+			<p role="alert">${t('请让邀请人重新复制整条链接，或重新扫描二维码。', 'Ask the sender to copy the entire link again, or scan the QR code again.')}</p>
+			<button class="primary" type="button">${t('关闭', 'Close')}</button>`);
+		error.querySelector('button').onclick = () => error.close();
+		return;
+	}
 	const title =
 		kind === 'voice'
 			? t('加入语音会议', 'Join voice meeting')
@@ -313,7 +354,7 @@ export function receiveInvitation(fragment, nickname = '', short = false) {
 				? t('加入音视频会议', 'Join video meeting')
 				: t('加入聊天', 'Join chat');
 	const el =
-		modal(`<header><h2>${title}</h2><button type="button" class="dismiss">×</button></header>
+		modal(`<header><h2>${title}</h2><button type="button" class="dismiss" aria-label="${t('关闭', 'Close')}">×</button></header>
 		<p>${t('确认后兑换邀请。入会前仍可选择设备，摄像头和麦克风不会自动开启。', 'Confirm to redeem. Choose devices before joining. No capture starts automatically.')}</p>
 		<form><label>${t('昵称', 'Name')}<input name="nickname" required maxlength="32" autocomplete="off"></label>
 		<button class="primary">${title}</button></form><p role="status"></p>`);

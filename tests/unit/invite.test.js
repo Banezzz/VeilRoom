@@ -261,3 +261,54 @@ it('retries a failed join without spending a one-use grant again', async () => {
 		vi.unstubAllGlobals();
 	}
 });
+
+it.each([true, false])(
+	'rejects a malformed invitation before asking for a nickname (short=%s)',
+	(short) => {
+		receiveInvitation('abc', '', short);
+		const dialog = document.querySelector('.invite-sheet[open]');
+		try {
+			expect(dialog.querySelector('[role=alert]')).toBeTruthy();
+			expect(dialog.querySelector('form')).toBeNull();
+		} finally {
+			dialog.close();
+			dialog.remove();
+		}
+	}
+);
+
+it('conceals the QR and URL inside the dialog until explicitly revealed, without creating a second grant', async () => {
+	const grant = { i: 'b'.repeat(32), k: 'a'.repeat(64), e: Date.now() + 60_000 };
+	const meeting = { policy: {}, inviteUntil: grant.e };
+	const invite = vi.fn(async () => ({ grant }));
+	const room = {
+		roomName: 'Lab',
+		password: '',
+		call: { state: () => ({ isOwner: true, meeting }), invite },
+	};
+	showInvitations(room);
+	const dialog = document.querySelector('.invite-sheet[open]');
+	try {
+		await dialog.querySelector('form').onsubmit({ preventDefault() {} });
+		const link = dialog.querySelector('#invite-url');
+		const original = link.value;
+		const reveal = dialog.querySelector('#invite-reveal');
+		window.dispatchEvent(new Event('beforeprint'));
+		window.dispatchEvent(new Event('afterprint'));
+		expect(dialog.querySelector('.invite-result').hidden).toBe(true);
+		expect(dialog.querySelector('canvas').width).toBe(0);
+		expect(link.value).toBe('');
+		expect(reveal.hidden).toBe(false);
+		reveal.click();
+		expect(link.value === original && !!original).toBe(true);
+		expect(invite).toHaveBeenCalledTimes(1);
+		window.dispatchEvent(new Event('beforeprint'));
+		meeting.inviteUntil = 0;
+		reveal.click();
+		expect(link.value).toBe('');
+		expect(reveal.hidden).toBe(true);
+	} finally {
+		dialog.close();
+		dialog.remove();
+	}
+});

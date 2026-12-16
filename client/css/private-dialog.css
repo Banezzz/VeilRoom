@@ -161,3 +161,14 @@
 	color: var(--accent-600);
 	border-color: currentColor;
 }
+
+#invite-reveal {
+	width: 100%;
+	margin-block: 14px;
+	min-height: 44px;
+}
+@media print {
+	.invite-sheet {
+		display: none !important;
+	}
+}
