@@ -17,7 +17,7 @@ import { t } from './util.i18n.js';
 let uploadModal = null;
 let selectedFiles = new Map();
 let onSendCallback = null;
-let documentDragListenersBound = false;
+
 
 // Click handler for browse files button
 // 浏览文件按钮点击处理器
@@ -133,15 +133,16 @@ function generateFileId() {
 // Create file upload modal
 // 创建文件上传模态框
 function createUploadModal() {
-	const modal = createElement('div', {
+	const modal = createElement('dialog', {
+		'aria-labelledby': 'file-upload-title',
 		class: 'file-upload-modal'
 	}, `
 		<div class="file-upload-overlay"></div>		<div class="file-upload-container">
 			<div class="file-upload-header">
-				<h3>${t('file.upload_files', 'Upload Files')}</h3>
-				<button class="file-upload-close">&times;</button>
+				<h3 id="file-upload-title">${t('file.upload_files', 'Upload Files')}</h3>
+				<button type="button" class="file-upload-close" aria-label="${t('security.close','Close')}">&times;</button>
 			</div>
-			<div class="file-upload-content">				<div class="file-drop-zone" id="file-drop-zone">
+			<div class="file-upload-content"><p class="file-audience" hidden></p>				<div class="file-drop-zone" id="file-drop-zone">
 					<div class="file-drop-icon">📁</div>
 					<div class="file-drop-text">
 						<p><strong>${escapeHTML(t('file.drag_drop', 'Drag and drop files here'))}</strong></p>
@@ -172,39 +173,29 @@ function createUploadModal() {
 
 // Show file upload modal
 // 显示文件上传模态框
-export function showFileUploadModal(onSend) {
-	if (uploadModal && uploadModal.parentNode) {
-		uploadModal.parentNode.removeChild(uploadModal);
-	}
-
+export function showFileUploadModal(onSend, audience = '') {
+	hideUploadModal();
 	onSendCallback = onSend;
 	selectedFiles.clear();
-	
-	const opening = uploadModal = createUploadModal();
+	uploadModal = createUploadModal();
+	const destination = $('.file-audience', uploadModal);
+	destination.textContent = audience;
+	destination.hidden = !audience;
 	document.body.appendChild(uploadModal);
-	
 	setupModalEvents();
-	
-	// Focus and animation
-	setTimeout(() => {
-		if (uploadModal === opening && onSendCallback) addClass(opening, 'show');
-	}, 10);
+	addClass(uploadModal, 'show');
+	uploadModal.showModal();
 }
 
-// Hide file upload modal
-// 隐藏文件上传模态框
 function hideUploadModal() {
-	if (!uploadModal || !onSendCallback) return;
+	if (!uploadModal) return;
 	const closing = uploadModal;
+	uploadModal = null;
 	onSendCallback = null;
 	selectedFiles.clear();
-	closing.inert = true;
-	removeClass(closing, 'show');
-	window.dispatchEvent(new CustomEvent('fileUploadModalClosed'));
-	setTimeout(() => {
-		closing.remove();
-		if (uploadModal === closing) uploadModal = null;
-	}, 300);
+	closing.close();
+	closing.remove();
+	document.querySelector('.chat-attach-btn:not(:disabled)')?.focus({preventScroll:true});
 }
 
 // Setup modal event listeners
@@ -241,12 +232,10 @@ function setupModalEvents() {
 	// Send files
 	on(sendBtn, 'click', handleSendFiles);
 
-	// Prevent default drag behaviors on document (register once)
-	if (!documentDragListenersBound) {
-		documentDragListenersBound = true;
-		on(document, 'dragover', (e) => e.preventDefault());
-		on(document, 'drop', (e) => e.preventDefault());
-	}
+	on(uploadModal, 'cancel', event => {
+		event.preventDefault();
+		hideUploadModal();
+	});
 }
 
 // Handle file input change
@@ -455,16 +444,4 @@ async function handleSendFiles() {
 			window.addSystemMsg(`${t('system.file_send_failed', 'Failed to send files:')} ${error.message}`);
 		}
 	}
-}
-
-// Handle keyboard events
-// 处理键盘事件
-if (typeof document !== 'undefined' && typeof on === 'function') {
-	on(document, 'keydown', (e) => {
-		if (!uploadModal) return;
-
-		if (e.key === 'Escape') {
-			hideUploadModal();
-		}
-	});
 }

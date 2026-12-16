@@ -543,7 +543,9 @@ export function setupFileSend({
 					return true;
 				};
 				await upload();
-			});
+			}, target
+				? (getCurrentLanguage() === 'zh' ? '仅发送给 · ' : 'Only to · ') + uploadContext.privateChatTargetName
+				: (getCurrentLanguage() === 'zh' ? '全房间 · 当前加密成员' : 'Room · Currently connected encrypted peers'));
 		});
 	}
 }
