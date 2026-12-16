@@ -65,10 +65,6 @@ const setup = `
 					<input type="password" id="call-access" autocomplete="off" spellcheck="false" aria-describedby="call-hint">
 					<small id="call-hint" data-call-label="hint"></small>
 				</label>
-				<label class="call-check" id="call-warning">
-					<input type="checkbox" id="call-consent" autocomplete="off">
-					<span data-call-label="consent"></span>
-				</label>
 				<label class="call-check" id="call-measure-label"><input type="checkbox" id="call-measure" checked autocomplete="off"><span data-call-label="measure"></span></label>
 				<strong class="call-preflight-title" data-call-label="test"></strong>
 				<div class="call-input-switches">
@@ -77,17 +73,25 @@ const setup = `
 				</div>
 				${check('listen', 'listen')}
 				${check('preblur', 'blur')}
-				<div class="call-actions call-start">
-					${button('setup-devices', 'gear', 'devices', true)}
-					<button type="button" id="call-join" disabled></button>
-				</div>
+				<small id="call-view-only" data-call-label="viewOnly" hidden></small>
 			</div>
 		</div>
 		<small class="call-security">${icon('shield')} <span data-call-label="encryption"></span></small>
+	</div>
+	<div id="call-join-footer" hidden>
+		<label class="call-check" id="call-warning">
+			<input type="checkbox" id="call-consent" autocomplete="off">
+			<span data-call-label="consent"></span>
+		</label>
+		<div class="call-actions call-start">
+			${button('setup-devices', 'gear', 'devices', true)}
+			<button type="button" id="call-join" disabled></button>
+		</div>
 	</div>`;
 
 const toolbar = `
 	<div id="call-bottom">
+		<small id="call-watch-only" data-call-label="viewOnly" hidden></small>
 		<div id="call-share-bar" class="call-actions" hidden>
 			<strong id="call-share-state"></strong>
 			<div id="call-delivery"></div>
@@ -157,7 +161,8 @@ export function panelTemplate() {
 	return `
 		<div class="call-bar">
 			<button type="button" id="call-toggle" aria-controls="call-body" aria-expanded="false">
-				${icon('wave')}<span id="call-summary" role="status"></span>${icon('expand')}
+				${icon('wave')}<span id="call-summary" role="status"></span>
+				<span id="call-back" data-call-label="backToChat" hidden></span>${icon('expand')}
 			</button>
 			<div id="call-heading">
 				<bdi id="call-room"></bdi>

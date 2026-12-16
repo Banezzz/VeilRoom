@@ -17,6 +17,11 @@ export function callProfile(mode) {
 	return profiles.get(mode);
 }
 
+// Receiving a presentation uses the ordinary video path.
+export function supportsDisplayCapture() {
+	return typeof globalThis.navigator?.mediaDevices?.getDisplayMedia === 'function';
+}
+
 export function supportsMedia(voiceOnly = false) {
 	try {
 		return Boolean(

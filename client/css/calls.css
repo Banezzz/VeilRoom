@@ -249,7 +249,7 @@
 	padding-top: 12px;
 	border-top: 1px solid var(--border-primary);
 }
-#call-setup #call-warning,
+#call-join-footer #call-warning,
 #call-mute-request,
 #call-share-bar {
 	padding: 10px;
@@ -257,8 +257,27 @@
 	color: var(--call-tint);
 	border-radius: 9px;
 }
-#call-setup #call-warning {
+#call-join-footer #call-warning {
 	align-items: flex-start;
+}
+#call-join-footer {
+	width: 100%;
+	max-width: 880px;
+	margin-inline: auto;
+	padding: 0 22px 14px;
+	background: var(--bg-elevated);
+}
+#call-back {
+	flex: none;
+	margin-left: auto;
+}
+#call-back:not([hidden]) + svg {
+	margin-left: 0;
+}
+#call-watch-only {
+	display: block;
+	text-align: center;
+	padding: 4px 10px;
 }
 #call-panel
 	:is(
@@ -1662,12 +1681,63 @@
 		width: 100%;
 		max-width: 100%;
 	}
-	/* Reserve scrollable preflight space only while its controls are visible. */
-	#call-panel[data-phase='joining'],
-	#call-panel[data-phase='idle']:has(> #call-body:not([hidden])) {
+	#call-panel[data-phase='joining'] {
 		flex-shrink: 1;
 		min-height: min(96px, 24dvh);
 		max-height: min(81dvh, calc(var(--meeting-height, 100dvh) - 60px));
+	}
+	/* Only the preflight form scrolls. The chat and its composer return on collapse. */
+	#chat-container:has(#call-panel[data-phase='idle']:not([hidden]) > #call-body:not([hidden]))
+		:is(#main-header, #chat-area, .chat-input-area) {
+		display: none !important;
+	}
+	#call-panel[data-phase='idle']:has(> #call-body:not([hidden])) {
+		position: fixed;
+		z-index: 1201;
+		top: var(--meeting-top, 0px);
+		left: var(--meeting-left, 0px);
+		width: var(--meeting-width, 100%);
+		height: var(--meeting-height, 100dvh);
+		max-height: none;
+		padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+	}
+	#call-panel[data-phase='idle'] .call-bar {
+		flex: none;
+	}
+	#call-panel[data-phase='idle'] #call-body {
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+		flex: 1;
+	}
+	#call-panel[data-phase='idle'] #call-setup {
+		width: 100%;
+		min-height: 0;
+		flex: 1;
+		align-content: start;
+		grid-template-columns: minmax(0, 1fr);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		scroll-padding-block: 10px;
+	}
+	#call-join-footer {
+		flex: none;
+		padding: 6px 10px max(8px, env(safe-area-inset-bottom));
+		border-top: 1px solid var(--border-primary);
+	}
+	#call-join-footer #call-warning {
+		padding: 6px 8px;
+		font-size: 12px;
+	}
+	#call-panel .call-start {
+		flex-wrap: nowrap;
+	}
+	#call-panel .call-start button {
+		padding-inline: 8px;
+		min-width: 0;
 	}
 	#call-panel dialog[open] {
 		inset: auto;
