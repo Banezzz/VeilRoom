@@ -248,12 +248,16 @@ it('retries a failed join without spending a one-use grant again', async () => {
 		await submit();
 		expect(dialog.open).toBe(true);
 		joinRoom.mock.calls[0][4](false);
+		form.elements.nickname.value = 'Second';
+		form.elements.nickname.dispatchEvent(new Event('input', { bubbles: true }));
+		expect(cancel).toHaveBeenCalledOnce();
 		expect(form.querySelector('button').disabled).toBe(false);
 		expect(dialog.open).toBe(true);
 		await submit();
 		expect(cancel).toHaveBeenCalledTimes(1);
 		expect(redeem).toHaveBeenCalledTimes(1);
 		expect(joinRoom).toHaveBeenCalledTimes(2);
+		expect(joinRoom.mock.calls[1][0]).toBe('Second');
 		joinRoom.mock.calls[1][4](true);
 		expect(dialog.open).toBe(false);
 	} finally {

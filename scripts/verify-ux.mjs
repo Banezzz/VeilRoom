@@ -62,6 +62,66 @@ async function invite(p) {
 	});
 	await p.click('.invite-sheet .dismiss');
 }
+async function interruptedJoin(p) {
+	await p.routeWebSocket('**/*', () => {});
+	for (const method of ['escape', 'button']) {
+		await p.click('#mobile-menu-btn');
+		await p.click('.join-room');
+		await p.fill('#userName-modal', 'Alice');
+		await p.fill('#roomName-modal', room + '3');
+		await p.fill('#password-modal', password);
+		await p.click('#login-form-modal .login-btn');
+		await p.waitForSelector('#login-form-modal .login-btn:disabled');
+		assert.equal(await p.locator('#room-list .room').count(), 2);
+		if (method === 'escape') await p.keyboard.press('Escape');
+		else await p.click('.login-modal-close');
+		await p.waitForSelector('.login-modal', { state: 'detached' });
+		assert.equal(await p.locator('#room-list .room').count(), 2);
+		assert.equal((await p.innerText(input)).trim(), 'other room');
+	}
+}
+
+async function pasteWhileDecoding(sender, recipient) {
+	// Stall precisely the second read instead of guessing a machine's decode time.
+	await sender.evaluate(() => {
+		const read = FileReader.prototype.readAsDataURL;
+		let count = 0;
+		FileReader.prototype.readAsDataURL = function (file) {
+			if (++count !== 2) return read.call(this, file);
+			FileReader.prototype.readAsDataURL = read;
+			window.finishImage = () => read.call(this, file);
+		};
+	});
+	for (const color of ['red', 'blue']) {
+		await sender.evaluate(async (color) => {
+			const canvas = document.createElement('canvas');
+			const ctx = canvas.getContext('2d');
+			ctx.fillStyle = color;
+			ctx.fillRect(0, 0, canvas.width, canvas.height);
+			const file = await new Promise((resolve) => canvas.toBlob(resolve));
+			const dt = new DataTransfer();
+			dt.items.add(new File([file], 'test.png', { type: 'image/png' }));
+			document
+				.querySelector('.input-message-input-init')
+				.dispatchEvent(
+					new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })
+				);
+		}, color);
+		if (color === 'red') await sender.waitForSelector('.input-image-preview');
+	}
+	await sender.locator(input).press('Enter');
+	await sender.evaluate(() => window.finishImage());
+	await sender.waitForFunction(
+		() => document.querySelectorAll('.input-image-preview').length === 2
+	);
+	assert.equal(await sender.locator('#chat-area .bubble-img').count(), 0);
+	await sender.click('.send-message-btn');
+	await recipient.waitForFunction(
+		() => document.querySelectorAll('#chat-area .bubble-img').length === 2
+	);
+	assert.equal(await sender.locator('.input-image-preview').count(), 0);
+}
+
 async function stats() {
 	const p = await page();
 	const node = {
@@ -86,11 +146,20 @@ async function stats() {
 	await p.route('**/stats/api/usage', (r) =>
 		r.fulfill({ json: { mode: 'self-hosted', nodes: [node] } })
 	);
+	await p.clock.install();
 	await p.goto(url.origin + '/stats');
 	await p.fill('#code', 'fixture-only');
 	await p.click('#login-button');
 	const fields = p.locator('#node-panel .node-policy input');
+	await p.check('#auto');
 	await fields.first().fill('3');
+	node.rooms = 42;
+	await p.clock.fastForward(61000);
+	await p.waitForFunction(() =>
+		document.querySelector('#node-panel dl').textContent.includes('42 /')
+	);
+	assert(await fields.first().evaluate((e) => e === document.activeElement));
+	assert.equal(await fields.first().inputValue(), '3');
 	node.maxSessions = 25;
 	await p.click('#refresh');
 	await p.waitForFunction(
@@ -114,6 +183,8 @@ try {
 			},
 		})
 	);
+	await locked.goto(url.origin);
+	await locked.waitForSelector('#userName');
 	await locked.goto(url.origin + '/#i=abc');
 	await locked.waitForSelector('.invite-sheet [role=alert]');
 	assert.equal(await locked.locator('.invite-sheet form').count(), 0);
@@ -143,6 +214,10 @@ try {
 	phase = 'desktop notifications';
 	await a.click('#mobile-menu-btn');
 	await a.click('#settings-btn');
+	await a.setViewportSize({ width: 920, height: 560 });
+	await a.waitForSelector('#settings-sidebar.open:not([inert])');
+	await a.setViewportSize({ width: 375, height: 667 });
+	await a.waitForSelector('#settings-sidebar.mobile-open:not([inert])');
 	await a.click('label[for=settings-notify]');
 	await a.waitForSelector('#settings-notify-preview:enabled', { state: 'attached' });
 	const exposed = () =>
@@ -164,6 +239,9 @@ try {
 	await join(b, 'Bob');
 	await b.waitForSelector('#member-list .member-verify-btn');
 	await a.waitForSelector('#member-list .member-verify-btn', { state: 'attached' });
+	phase = 'pending image batch';
+	await pasteWhileDecoding(b, a);
+	console.log('PASS delayed image stays attached and both images arrive once');
 	phase = 'member drawer';
 	await a.click('#more-btn');
 	await a.keyboard.press('Escape');
@@ -180,6 +258,8 @@ try {
 	await a.waitForSelector('#sidebar.mobile-open', { state: 'detached' });
 	assert.equal((await a.innerText(input)).trim(), '');
 	await a.fill(input, 'other room');
+	await interruptedJoin(a);
+	console.log('PASS interrupted third-room entry restores the second draft');
 	await a.click('#mobile-menu-btn');
 	await a.locator('#room-list .room').first().click();
 	await a.waitForSelector('#sidebar.mobile-open', { state: 'detached' });
@@ -194,6 +274,37 @@ try {
 	await peer.click();
 	await a.waitForSelector('#rightbar.mobile-open', { state: 'detached' });
 	assert.equal((await a.innerText(input)).trim(), '');
+	phase = 'private draft isolation';
+	phase = 'attachment isolation';
+	await a.click('.chat-attach-btn');
+	await a.waitForSelector('.file-upload-modal.show');
+	assert(
+		await a.locator('.file-upload-modal').evaluate((el) => el.matches(':modal')),
+		'Use showModal() for the file picker to prevent background sends.'
+	);
+	assert((await a.innerText('.file-upload-modal')).includes('Bob'));
+	await a.setInputFiles('#file-upload-input', {
+		name: 'first.txt',
+		mimeType: 'text/plain',
+		buffer: Buffer.from('one'),
+	});
+	await a.evaluate(() => {
+		const dt = new DataTransfer();
+		dt.items.add(new File(['two'], 'second.txt'));
+		for (const event of ['dragenter', 'drop'])
+			document
+				.querySelector('#file-drop-zone')
+				.dispatchEvent(new DragEvent(event, { dataTransfer: dt, bubbles: true, cancelable: true }));
+	});
+	const selection = await a.innerText('.file-upload-modal');
+	assert(
+		selection.includes('first.txt') && selection.includes('second.txt'),
+		'Dragging another file must preserve existing selections.'
+	);
+	await a.keyboard.press('Escape');
+	await a.waitForSelector('.file-upload-modal', { state: 'hidden' });
+	assert(await a.locator('.chat-attach-btn').evaluate((e) => document.activeElement === e));
+	console.log('PASS private upload focus, multiple drops and cancel');
 	phase = 'private draft isolation';
 	await a.fill(input, 'private draft');
 	await a.click('.note-audience');
@@ -217,7 +328,15 @@ try {
 	assert(!errors.size);
 	console.log('PASS dashboard refresh, language change and sign-out');
 } catch (e) {
-	console.error('FAIL', phase, e.name, ...errors);
+	console.error(
+		'FAIL',
+		phase,
+		e.name,
+		...errors,
+		phase === 'attachment isolation'
+			? 'Keep the picker modal, preserve selection and restore focus.'
+			: ''
+	);
 	process.exitCode = 1;
 } finally {
 	await browser.close();
