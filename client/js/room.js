@@ -75,13 +75,20 @@ export function setupRoomCalls() {
 	document.addEventListener('visibilitychange', () => active()?.visibilityChanged());
 	window.addEventListener('pagehide', () => active()?.leave());
 	// The OS can go offline well before an established WebSocket times out.
-	window.addEventListener('offline', () => roomsData[activeRoomIndex]?.call?.interrupt());
- window.addEventListener('online',()=>{
- const room=roomsData[activeRoomIndex];
- if(room?.chat?.isOpen?.())room.call?.resume();
- else if(room?.chat?.reconnect) {room.chat.stopReconnect();room.chat.connect();}
- renderCall();
- });
+	window.addEventListener('offline', () => {
+		const room = roomsData.at(activeRoomIndex);
+		room?.call?.interrupt();
+		if (room) emitConnectionStateChange(room);
+	});
+	window.addEventListener('online', () => {
+		for (const room of roomsData) {
+			if (room.chat?.isOpen()) room.call?.resume();
+			else room.chat?.resumeNetwork();
+		}
+		const room = roomsData.at(activeRoomIndex);
+		if (room) emitConnectionStateChange(room);
+		renderCall();
+	});
  navigator.connection?.addEventListener?.('change',()=>roomsData[activeRoomIndex]?.call?.networkChange());
  window.addEventListener('beforeunload',event=>{
  if(roomsData[activeRoomIndex]?.call?.state().phase==='active'){event.preventDefault();event.returnValue=true;}

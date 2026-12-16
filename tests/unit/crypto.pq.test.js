@@ -757,6 +757,36 @@ describe('NodeCrypt Full Post-Quantum (E2EE v2 + Relay PQ v3) protocol & reconne
 		expect(url2).toBe(`wss://privacy.curvlabs.xyz/ws?v=3&r=${expectedShard}`);
 	});
 
+	it('replaces a closing socket immediately on network return without duplicating a pending handshake', async () => {
+		class Socket {
+			static OPEN = 1;
+			static CLOSING = 2;
+			static CLOSED = 3;
+			readyState = 0;
+			close() { this.readyState = Socket.CLOSING; }
+		}
+		vi.stubGlobal('WebSocket', Socket);
+		const onServerClosed = vi.fn();
+		const client = new NodeCrypt({wsAddress:'wss://example.invalid/'}, {onServerClosed});
+		client.setCredentials('Alice','room','test');
+		client.connect();
+		const first = client.connection;
+		const delayed = first.onclose;
+		client.resumeNetwork();
+		expect(client.connection).toBe(first);
+		first.close();
+		client.resumeNetwork();
+		const next = client.connection;
+		expect(next).not.toBe(first);
+		expect(client.reconnect).toBeNull();
+		await delayed({code:1006});
+		expect(client.connection).toBe(next);
+		expect(onServerClosed).toHaveBeenCalledOnce();
+		client.destruct();
+		client.resumeNetwork();
+		expect(client.connection).toBeNull();
+	});
+
 	it('prevents stale superseded sockets from disrupting a newer active connection on delayed onclose/onerror/onmessage', async () => {
 		const createdSockets = [];
 		class MockWebSocket {

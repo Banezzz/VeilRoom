@@ -1046,6 +1046,19 @@ class NodeCrypt {
 		);
 	}
 
+	// An online event can precede the close callback by many seconds. Retire
+	// the dead socket through the ordinary cleanup path before reconnecting.
+	resumeNetwork() {
+		if (!this.credentials || this.isOpen()) return;
+		const state = this.connection?.readyState;
+		if (state === WebSocket.CLOSING || state === WebSocket.CLOSED) {
+			this.handleConnectionDrop('networkRestored');
+		}
+		if (!this.reconnect || !this.credentials) return;
+		this.stopReconnect();
+		if (!this.connect()) this.startReconnect();
+	}
+
 	// Start reconnect timer with exponential backoff
 	startReconnect() {
 		if (this.reconnectAttempts >= this.maxReconnectAttempts) {
