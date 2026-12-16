@@ -28,6 +28,12 @@ it('keeps local changes across refresh, reorder and translation without overwrit
 	draw([node]);
 	edit(root.querySelector('form:not(.origin-policy) input'), '3');
 	edit(root.querySelector('.origin-policy input'), '500');
+	const control = root.querySelector('form:not(.origin-policy) input');
+	const before = root.querySelector('dl').textContent;
+	draw([{ ...node, mbps: 99 }]);
+	expect(root.querySelector('dl').textContent).not.toBe(before);
+	expect(root.querySelector('form:not(.origin-policy) input')).toBe(control);
+	expect(control.value).toBe('3');
 	draw(
 		[
 			{ ...node, id: 'n2' },
