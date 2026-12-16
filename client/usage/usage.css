@@ -289,3 +289,6 @@ footer div { color: var(--ink); font-weight: 500; }
 #ops .scroll:first-of-type tr:nth-child(n+3) th::before{background:var(--orange)}
 #ops .scroll:first-of-type tr:last-child th::before{background:var(--sub)}
 #ops small{line-height:1.6}
+
+#node-panel .node-policy [role=status] { flex: 1 1 75%; font-size: 14px; overflow-wrap: anywhere; }
+#node-panel .node-policy [hidden] { display: none }

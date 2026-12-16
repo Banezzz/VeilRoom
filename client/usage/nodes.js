@@ -1,6 +1,57 @@
 import { bytes } from './operations.js';
+// Track only fields edited by this operator. Unedited limits always follow the
+// latest snapshot, even when another operator changes a different field.
+function bindDraft(form, controls, drafts, id, t) {
+	const fields = drafts.get(id) || new Map();
+	const status = document.createElement('span');
+	status.setAttribute('role', 'status');
+	const reset = document.createElement('button');
+	reset.type = 'button';
+	reset.textContent = t('放弃修改', 'Discard changes');
+	form.append(status, reset);
+	const current = new Map();
+	const render = () => {
+		const differences = [];
+		for (const [input, { name, value, label }] of current) {
+			const field = fields.get(name);
+			if (field && field.base !== value)
+				differences.push(label + ' · ' + value + ' → ' + input.value);
+		}
+		reset.hidden = status.hidden = !fields.size;
+		status.textContent = differences.length
+			? t(
+					'线上配置已变化，提交前请核对当前值与草稿。',
+					'Live values changed. Check current values against your draft. '
+				) + differences.join(' / ')
+			: t('尚未提交，刷新将保留本页修改。', 'Unsaved changes will survive dashboard refreshes.');
+		if (fields.size) drafts.set(id, fields);
+		else drafts.delete(id);
+	};
+	for (const [name, input] of controls) {
+		const value = input.value;
+		current.set(input, { name, value, label: input.parentElement.firstChild.textContent });
+		const field = fields.get(name);
+		if (field && value === field.value) fields.delete(name);
+		else if (field) input.value = field.value;
+		const update = () => {
+			if (input.value === value) fields.delete(name);
+			else fields.set(name, { base: fields.get(name)?.base ?? value, value: input.value });
+			render();
+		};
+		input.addEventListener('input', update);
+		input.addEventListener('change', update);
+	}
+	reset.onclick = () => {
+		for (const [input, { value }] of current) input.value = value;
+		fields.clear();
+		render();
+		controls.get('state').focus();
+	};
+	render();
+}
+
 // Only opaque pool IDs and aggregate health reach the operator console.
-export function nodePanel(container, snapshot, t, submit) {
+export function nodePanel(container, snapshot, t, submit, drafts = new Map()) {
 	container.replaceChildren();
 	const nodes = snapshot?.nodes;
 	container.hidden = !nodes?.length;
@@ -68,14 +119,15 @@ export function nodePanel(container, snapshot, t, submit) {
 			add(row, 'dd', value);
 		}
 		if (!n.combined && n.originLimitGB !== undefined) {
-			const origin = add(card, 'form', null, 'node-policy origin-policy');
+			const origin = add(card, 'form', '');
+			origin.className = 'node-policy origin-policy';
 			const st = add(add(origin, 'label', t('源站状态', 'SFU state')), 'select');
 			for (const [v, label] of [
 				['active', t('接入', 'Active')],
 				['drain', t('排空', 'Drain')],
 				['off', t('停用', 'Off')],
 			])
-				st.add(new Option(label, v));
+				add(st, 'option', label).value = v;
 			st.value = n.originState;
 			const cap = add(
 				add(origin, 'label', t('源站月上限 GB（0 不限）', 'SFU monthly GB (0 unlimited)')),
@@ -89,6 +141,16 @@ export function nodePanel(container, snapshot, t, submit) {
 				value: n.originLimitGB,
 			});
 			const btn = add(origin, 'button', t('更新源站', 'Update SFU'));
+			bindDraft(
+				origin,
+				new Map([
+					['state', st],
+					['limitGB', cap],
+				]),
+				drafts,
+				'origin/' + n.id,
+				t
+			);
 			origin.onsubmit = async (e) => {
 				e.preventDefault();
 				if (
@@ -120,7 +182,7 @@ export function nodePanel(container, snapshot, t, submit) {
 			['drain', t('仅存量', 'Drain')],
 			['off', t('停用', 'Off')],
 		])
-			state.add(new Option(label, key));
+			add(state, 'option', label).value = key;
 		state.value = n.state;
 		const fields = [
 			['weight', t('权重', 'Weight'), 1, 10],
@@ -144,6 +206,7 @@ export function nodePanel(container, snapshot, t, submit) {
 		const button = add(form, 'button', t('审核变更', 'Review changes'));
 		button.type = 'submit';
 		button.className = 'primary';
+		bindDraft(form, new Map([['state', state], ...inputs]), drafts, 'node/' + n.id, t);
 		form.onsubmit = async (e) => {
 			e.preventDefault();
 			const edit = {
