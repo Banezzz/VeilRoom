@@ -503,8 +503,7 @@ export function handleClientList(idx, list, selfId) {
 	}
 	if (activeRoomIndex === idx) {
 		updateChatInputStyle();
-		renderUserList(false);
-		renderMainHeader();
+		renderUserList(true);
 	}
 	rd.initCount = (rd.initCount || 0) + 1;
 	if (rd.initCount === 2) {
@@ -542,8 +541,7 @@ export function handleClientSecured(idx, user) {
 	}
 	if (activeRoomIndex === idx) {
 		updateChatInputStyle();
-		renderUserList(false);
-		renderMainHeader();
+		renderUserList(true);
 	}
 	rd.call?.announce(user.clientId);
 	if (!rd.isInitialized) {
@@ -577,8 +575,7 @@ export function handleClientLeft(idx, clientId) {
 	delete rd.userMap[clientId];
 	if (activeRoomIndex === idx) {
 		updateChatInputStyle();
-		renderUserList(false);
-		renderMainHeader()
+		renderUserList(true);
 	}
 }
 

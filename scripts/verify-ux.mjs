@@ -390,12 +390,21 @@ try {
 	await a.click('#mobile-info-btn');
 	await peer.click();
 	assert.equal((await a.innerText(input)).trim(), 'private draft');
+	await a.click('#more-btn');
+	await a.waitForSelector('#more-menu.open');
 	await b.click('#more-btn');
 	await b.click('#more-menu [data-action=exit]');
 	await a.waitForFunction(() =>
 		document.querySelector('.note-audience')?.textContent.includes('Back to group')
 	);
 	assert.equal((await a.innerText(input)).trim(), 'private draft');
+	assert(await a.isVisible('#more-menu.open'), 'Roster updates must not close the active menu');
+	assert(await a.locator('#more-menu').evaluate(menu => menu.contains(document.activeElement)));
+	assert.equal(await a.innerText('.main-header-members'), '1 Member');
+	await a.click('#more-menu [data-action=share]');
+	await a.waitForSelector('#create-invite');
+	await a.click('.invite-sheet .dismiss');
+	console.log('PASS member departure keeps menu actions and keyboard focus available');
 	await a.click('.note-audience');
 	assert.equal((await a.innerText(input)).trim(), 'group draft');
 	console.log('PASS invitation concealment, inert drawers, draft isolation and disconnect');

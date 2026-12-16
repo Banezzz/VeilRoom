@@ -1,4 +1,4 @@
-# VeilRoom 3.3.2
+# VeilRoom 3.3.3
 
 [简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author Banezzz](https://github.com/Banezzz)
 
@@ -18,7 +18,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 
 ## Chat features
 
-- **Room transitions.** When adding a room from the sidebar, an empty room can be joined immediately. An occupied room requires an authenticated connection to at least one member. If verification fails or times out, the original call and chat stay open while you check the password. Cancelling or editing the destination stops the pending connection. A successful switch leaves the previous call and applies its expiry rules. After a relay disconnect, peers must authenticate again and private sending remains paused.
+- **Room transitions.** The More menu stays open and keeps keyboard focus during membership changes. When adding a room from the sidebar, an empty room can be joined immediately. An occupied room requires an authenticated connection to at least one member. If verification fails or times out, the original call and chat stay open while you check the password. Cancelling or editing the destination stops the pending connection. A successful switch leaves the previous call and applies its expiry rules. After a relay disconnect, peers must authenticate again and private sending remains paused.
 - **Photos and files.** Pasted images keep their order. If processing is still underway, wait for the previews and send again. The file dialog shows the audience, accepts additional drops and closes on Escape. Pending images do not follow you across conversations.
 
 - **Recipients and drafts.** The mobile member drawer blocks the underlying composer. Choose a member and verify the name and initial before sending privately. Group and private text drafts stay separate in tab memory. Switching clears pending images and reply context. Sending pauses if the recipient disconnects. Copy any text you need before choosing Back to group. Rejoining with the same name cannot inherit the old draft. Clearing history, leaving the room or reloading clears corresponding drafts.
@@ -36,7 +36,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 - **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
 - **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` supports `fflate` workers and same-origin media encryption workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
-## Security Architecture (v3.3.2)
+## Security Architecture (v3.3.3)
 
 VeilRoom separates end-to-end content protection from the encrypted client-to-relay channel. Both use `@noble/*` for hybrid key agreement.
 
