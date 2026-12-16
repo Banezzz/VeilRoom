@@ -329,8 +329,41 @@ describe('multi-room file reception, roomId cleanup, and connection lifecycle', 
 		expect(leave).not.toHaveBeenCalled();
 		roomModule.joinRoom('alice', 'next', 'pw', dialog);
 		createdClients[2].callbacks.onServerSecured();
+		expect(leave).not.toHaveBeenCalled();
+		createdClients[2].callbacks.onClientList([], 'self');
 		expect(leave).toHaveBeenCalledOnce();
 		expect(roomModule.roomsData[roomModule.activeRoomIndex].roomName).toBe('next');
+	});
+
+	it('keeps the current call if no peer authenticates, but accepts one valid peer in a mixed roster', () => {
+		roomModule.joinRoom('alice', 'original', 'pw');
+		createdClients[0].callbacks.onServerSecured();
+		const original = roomModule.roomsData[0];
+		const leave = vi.spyOn(original.call, 'leave');
+		const result = vi.fn();
+		const dialog = document.createElement('dialog');
+		roomModule.joinRoom('alice', 'occupied', 'wrong', dialog, result);
+		const failed = createdClients[1];
+		failed.channel = { bob: {} };
+		failed.callbacks.onServerSecured();
+		failed.callbacks.onClientList([], 'self');
+		failed.callbacks.onClientDecryptFailed({clientId:'bob'});
+		expect(result).toHaveBeenCalledWith(false, 'authentication');
+		expect(failed.destruct).toHaveBeenCalledOnce();
+		expect(leave).not.toHaveBeenCalled();
+		expect(roomModule.roomsData).toHaveLength(1);
+
+		roomModule.joinRoom('alice', 'occupied', 'pw', dialog, result);
+		const mixed = createdClients[2];
+		mixed.channel = { bob: {}, other: {} };
+		mixed.callbacks.onServerSecured();
+		mixed.callbacks.onClientList([], 'self');
+		mixed.callbacks.onClientDecryptFailed({clientId:'other'});
+		expect(leave).not.toHaveBeenCalled();
+		mixed.callbacks.onClientSecured({clientId:'bob',username:'Bob'});
+		expect(leave).toHaveBeenCalledOnce();
+		expect(result).toHaveBeenLastCalledWith(true);
+		expect(roomModule.roomsData[1].userList[0].username).toBe('Bob');
 	});
 
 	it('only discards the pending join when the user retries from another room', () => {

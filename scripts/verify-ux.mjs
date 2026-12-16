@@ -2,6 +2,7 @@
 // screenshots, request URLs or Playwright traces containing invitation data.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const url = new URL(process.argv[2] || 'http://127.0.0.1:8787');
@@ -62,6 +63,59 @@ async function invite(p) {
 	});
 	await p.click('.invite-sheet .dismiss');
 }
+async function verifyRoomSwitch() {
+	const host = await page();
+	const other = await page();
+	await join(other, 'Other');
+	await host.goto(url.origin);
+	const source = readFileSync('.agents/skills/verify-veilroom/scripts/verify-calls.mjs', 'utf8');
+	const start = source.indexOf('function syntheticDevices');
+	const end = source.indexOf('const click = (page, id)', start);
+	assert(start >= 0 && end > start);
+	await host.evaluate('(' + source.slice(start, end) + ')()');
+	await host.click('.room-policy-open');
+	await host.selectOption('#room-expiry', 'leave');
+	await host.selectOption('#room-mode', 'direct');
+	await host.click('.room-policy [value=apply]');
+	await host.fill('#userName', 'Switch');
+	await host.fill('#roomName', room + '4');
+	await host.fill('#password', password);
+	await host.click('#login-form .login-btn');
+	await host.click('#call-toggle');
+	await host.waitForSelector('#call-ready');
+	await host.check('#call-consent');
+	await host.click('#call-join');
+	await host.waitForSelector('#call-panel[data-phase=active]');
+	await host.click('#call-toggle');
+	await host.fill(input, 'keep before switch');
+	await host.keyboard.press('Enter');
+	await host.click('.join-room');
+	await host.fill('#userName-modal', 'Switch');
+	await host.fill('#roomName-modal', room);
+	await host.fill('#password-modal', password + 'x');
+	await host.click('#login-form-modal .login-btn');
+	await host.waitForFunction(() =>
+		document.querySelector('#login-form-modal .login-btn')?.textContent.includes('Check password')
+	);
+	assert.equal(await host.getAttribute('#call-panel', 'data-phase'), 'active');
+	assert.equal(await host.locator('#room-list .room').count(), 1);
+	assert((await host.innerText('#chat-area')).includes('keep before switch'));
+	await host.fill('#password-modal', password);
+	await host.click('#login-form-modal .login-btn');
+	await host.waitForSelector('.login-modal', { state: 'detached' });
+	await host.waitForSelector('.member-verify-btn');
+	await host.fill(input, 'after switch');
+	await host.keyboard.press('Enter');
+	await other.waitForFunction(() =>
+		document.querySelector('#chat-area').innerText.includes('after switch')
+	);
+	await host.locator('#room-list .room').first().click();
+	assert.equal(await host.getAttribute('#call-panel', 'data-phase'), 'idle');
+	assert(!(await host.innerText('#chat-area')).includes('keep before switch'));
+	await host.close();
+	await other.close();
+}
+
 async function interruptedJoin(p) {
 	await p.routeWebSocket('**/*', () => {});
 	for (const method of ['escape', 'button']) {
@@ -323,6 +377,11 @@ try {
 	console.log('PASS invitation concealment, inert drawers, draft isolation and disconnect');
 	await b.close();
 	await a.close();
+	phase = 'authenticated room switch';
+	await verifyRoomSwitch();
+	console.log(
+		'PASS incorrect password preserves the call, retry switches and applies leave expiry'
+	);
 	phase = 'dashboard';
 	await stats();
 	assert(!errors.size);

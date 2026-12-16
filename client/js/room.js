@@ -285,14 +285,66 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 		emitConnectionStateChange(newRd);
 	};
 	if (!staged) activate();
-	// A closed socket can still reconnect. Settle the entry only once the
-	// relay handshake succeeds or the user discards this specific attempt.
+	// An added room must not displace an active one before peer authentication.
+	// The first empty roster is the only case with no peer available to verify.
 	let pending = true;
 	const getRoomIndex = () => roomsData.indexOf(newRd);
 	let chatInst = null;
+	let verificationTimer, initialMeeting;
+	let occupied = false;
+	function discardAttempt() {
+		clearTimeout(verificationTimer);
+		initialMeeting = null;
+		pending = false;
+		onResult = null;
+		chatInst.destruct();
+		newRd.password = newRd.roomName = newRd.myUserName = '';
+	}
+	function rejectSwitch(reason) {
+		if (!staged || !pending) return;
+		const report = onResult;
+		discardAttempt();
+		report?.(false, reason);
+	}
+	function applyMeeting(message) {
+		rememberExpiry(newRd, message.state?.policy);
+		newRd.call.update(message);
+		refreshInvitation(newRd);
+	}
+	function connected() {
+		clearTimeout(verificationTimer);
+		if (staged) activate();
+		if (initialMeeting) {
+			applyMeeting(initialMeeting);
+			initialMeeting = null;
+		}
+		discoverCallServices();
+		setRoomConnectionState(newRd, 'connected');
+		if (modal) {
+			modal.close?.();
+			modal.remove();
+		}
+		else {
+			const loginContainer = $id('login-container');
+			if (loginContainer) loginContainer.style.display = 'none';
+			const chatContainer = $id('chat-container');
+			if (chatContainer) chatContainer.style.display = '';
+		}
+		if (pending) {
+			pending = false;
+			onResult?.(true);
+			onResult = null;
+		}
+		appendRoomSystemMsg(newRd, getCurrentLanguage() === 'zh'
+			? '已连接中继，等待成员验证。'
+			: 'Connected to the relay. Waiting for member authentication.');
+	}
 	const callbacks = {
 		onServerClosed: (info) => {
-			if (staged) return onResult?.(false);
+			if (staged) {
+				if (modal && previous) return rejectSwitch('timeout');
+				return onResult?.(false);
+			}
 			stopSharing(newRd);
 			newRd.failedPeerIds.clear();
 			if (newRd.privateChatTargetId) pausePrivateChat(newRd);
@@ -338,44 +390,56 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 			if (pending) onResult?.(false);
 		},
 		onServerSecured: () => {
+			if (staged && !pending) return;
+			// Sending a join to the relay does not prove the room password.
+			if (staged && modal && previous) {
+				clearTimeout(verificationTimer);
+				verificationTimer = setTimeout(() => rejectSwitch('timeout'), 15000);
+				return;
+			}
+			connected();
+		},
+		onClientSecured: (user) => {
 			if (staged) {
 				if (!pending) return;
-				activate();
+				connected();
 			}
-			discoverCallServices();
-			setRoomConnectionState(newRd, 'connected');
-			if (modal) {
-				modal.close?.();
-				modal.remove();
-			}
-			else {
-				const loginContainer = $id('login-container');
-				if (loginContainer) loginContainer.style.display = 'none';
-				const chatContainer = $id('chat-container');
-				if (chatContainer) chatContainer.style.display = '';
-			}
-			if (pending) {
-				pending = false;
-				onResult?.(true);
-				onResult = null;
-			}
-			appendRoomSystemMsg(newRd, getCurrentLanguage() === 'zh'
-				? '已连接中继，等待成员验证。'
-				: 'Connected to the relay. Waiting for member authentication.');
+			handleClientSecured(getRoomIndex(), user);
 		},
-		onClientSecured: (user) => handleClientSecured(getRoomIndex(), user),
-		onClientList: (list, selfId) => handleClientList(getRoomIndex(), list, selfId),
+		onClientList: (list, selfId) => {
+			if (staged) {
+				if (!pending) return;
+				newRd.myId = selfId;
+				const peers = Object.keys(chatInst.channel || {});
+				if (peers.length && !list.length) {
+					occupied = true;
+					if (peers.every(id => newRd.failedPeerIds.has(id))) rejectSwitch('authentication');
+					return;
+				}
+				// A peer disappearing mid-handshake is not proof of an empty room.
+				if (occupied && !list.length) return rejectSwitch('timeout');
+				connected();
+			}
+			handleClientList(getRoomIndex(), list, selfId);
+		},
 		onClientLeft: (clientId) => handleClientLeft(getRoomIndex(), clientId),
 		onClientMessage: (msg) => handleClientMessage(getRoomIndex(), msg),
 		onReaction: (id, data) => receiveReaction(newRd, id, data),
-		onCallSignal: (id, signal) => newRd.call.receive(id, signal),
+		onCallSignal: (id, signal) => newRd.call?.receive(id, signal),
 		onMeeting: (message) => {
-			rememberExpiry(newRd, message.state?.policy);
-			newRd.call.update(message);
-			refreshInvitation(newRd);
+			if (staged) {
+				if (pending && message.state) initialMeeting = message;
+				return;
+			}
+			applyMeeting(message);
 		},
 		onClientDecryptFailed: ({ clientId }) => {
 			newRd.failedPeerIds.add(clientId);
+			if (staged) {
+				if (Object.keys(chatInst.channel).every(id => newRd.failedPeerIds.has(id)))
+					rejectSwitch('authentication');
+				return;
+			}
 			if (getRoomIndex() === activeRoomIndex) updateChatInputStyle();
 			appendRoomSystemMsg(
 				newRd,
@@ -392,13 +456,9 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 	if (chatInst.connect() === false) callbacks.onServerClosed({ reconnecting: false });
 	return () => {
 		if (!pending || (!staged && roomsData[activeRoomIndex] !== newRd)) return;
+		if (staged) return discardAttempt();
 		pending = false;
 		onResult = null;
-		if (staged) {
-			chatInst.destruct();
-			newRd.password = newRd.roomName = newRd.myUserName = '';
-			return;
-		}
 		exitRoom(false, previous);
 	};
 }

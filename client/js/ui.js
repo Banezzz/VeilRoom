@@ -746,7 +746,7 @@ export function loginFormHandler(modal) {
 			btn.disabled = false;
 			btn.textContent = submitLabel;
 		};
-		cancelPending = window.joinRoom(userName, roomName, password, modal, function(success) {
+		cancelPending = window.joinRoom(userName, roomName, password, modal, function(success, reason) {
 			if (success) cancelPending = null;
 			if(success && !modal) {
 				const input=document.getElementById('password');
@@ -755,7 +755,13 @@ export function loginFormHandler(modal) {
 			}
 			if (!success && btn) {
 				btn.disabled = false;
-				btn.innerText = getCurrentLanguage() === 'zh' ? '连接中断，点击重试' : 'Connection lost · Retry';
+				if (reason === 'authentication') {
+					btn.innerText = getCurrentLanguage() === 'zh'
+						? '未切换房间，请核对密码后重试'
+						: 'Room unchanged. Check password and retry';
+				} else {
+					btn.innerText = getCurrentLanguage() === 'zh' ? '连接中断，点击重试' : 'Connection lost · Retry';
+				}
 			}
 		}, policy, null)
 	}
