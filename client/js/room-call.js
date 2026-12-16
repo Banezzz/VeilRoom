@@ -559,6 +559,8 @@ export function createRoomCall(room, render, available) {
 				});
 				if (!valid()) return;
 				s.config = cfg;
+				s.retiredRelay = false;
+				s.refreshedRelay = false;
 			}
 			if (!valid()) return;
 			s.reconnecting = false;
@@ -744,6 +746,7 @@ export function createRoomCall(room, render, available) {
 		const s = session;
 		const p = s?.peers.get(id);
 		if (!p) return;
+		if (p.usedRelay) s.retiredRelay = true;
 		p.observation?.cancel();
 		s.peers.delete(id);
 		if (s.pinned === id) s.pinned = null;
@@ -829,8 +832,27 @@ export function createRoomCall(room, render, available) {
 				send: (data) => {
 					if (current() && !signal(s, id, 'mesh', data)) failed();
 				},
+				onRelayUnavailable: async () => {
+					// Only replace a previously working relay lease after a member
+					// reconnects. Never replace an initial refusal or fall back to P2P.
+					if (!current() || !s.retiredRelay || s.refreshedRelay || s.reconnecting) return;
+					s.refreshedRelay = true;
+					try {
+						const config = await meshConfig('relay', s.token, s.abort.signal);
+						if (!current() || s.reconnecting || !isMember(id) || !p.link) return;
+						s.config = config;
+						p.link.close();
+						p.observation?.cancel();
+						s.peers.delete(id);
+						const latest = invites.get(id);
+						if (latest?.session === p.session) attach(s, id, latest, crypto.randomUUID());
+					} catch {
+						failed();
+					}
+				},
 				onState: (connected) => {
 					if (current()) {
+						if (connected && s.mode.endsWith('relay')) p.usedRelay = true;
 						p.connected = connected;
 						render();
 					}
