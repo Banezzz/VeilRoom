@@ -5,7 +5,7 @@ Verify user-confirmed invitation redemption, local media protections, operator i
 ## Sub-features
 
 - `call-privacy` separates invitations, the optional restricted-host code, short-lived media tickets and the operator password. Direct mode requires explicit IP consent. Managed failures cannot silently reveal IP addresses.
-- `share-link-generate` creates `#invite=` links and QR codes locally. Timed host links require a relay-held key share. A guest can share the room name only.
+- `share-link-generate` creates temporary `#i=` links and independent `#invite=` links for the same authorization. Backgrounding the dialog must blank the QR and URL until explicit reveal. Timed host links require a relay-held key share. A guest can share the room name only.
 - `privacy-center` describes actual capture, local processing, meeting transport and IP exposure. It also offers shortcut configuration and emergency exit.
 - `share-link-autofill` supports older `#r=…&p=…` and `?r=…&p=…` links through the legacy locked login form. New invitations use a separate confirmation dialog.
 - `share-link-legacy-warning`: Opening an older plaintext `?node=...&pwd=...` link still populates and locks the fields (yellow tint) while displaying a legacy security warning.

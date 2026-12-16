@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-VeilRoom (`v3.2.0`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
+VeilRoom (`v3.3.0`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
 
 ## Project identity and compatibility
 
@@ -68,7 +68,7 @@ SERVER (two deployment options)
   └── server/server.js  # Node.js 22 ESM WebSocket server (ws@^8, imports ../shared/relay-crypto-core.js)
 ```
 
-### Security Model (Full-Stack Post-Quantum v3.2.0)
+### Security Model (Full-Stack Post-Quantum v3.3.0)
 
 VeilRoom strictly separates peer-to-peer content encryption from relay signaling, using audited `@noble/*` pure-JS cryptography on both layers:
 
@@ -91,6 +91,13 @@ VeilRoom strictly separates peer-to-peer content encryption from relay signaling
 - **Local processing.** Previews and tests must not publish. Muted detection is opt-in and disables the outgoing track even while the private signal is measured. Keep RNNoise, segmentation, image decoding and framing local. Fail closed if an effect stops. Enable captions only with `processLocally` and a ready speech pack. Never route transcripts to a cloud recognizer.
 - **Collaboration.** Scope whiteboard, live captions, ink and laser messages to current participants via encrypted peer envelopes. Do not replay them through chat. Scope annotations to the active presentation. Polls use a fixed roster of 3–16 participants including the host and 2–6 options. Cancel on roster or host changes, or after three minutes. Avoid claiming protection against collusion.
 - **Invitations.** Keep v2 six-part decoding and v3 authenticated compact encoding in `invite-codec.js`. Never put room or user data in rich clipboard labels. Default to `#i=` with a versioned destination and full SHA-256 commitment to the sealed v3 fragment. In `online-invite.js` keep one in-memory sender per issuing room, verify the encrypted peer delivery before redemption and never store a token mapping. Keep `#invite=` available for the same grant. Generate both QR formats locally. For host links, derive the key from fragment material and a relay-held share. Keep one grant per room for 600 or 3,600 seconds. Redeem only after explicit submission. Replacing or revoking a grant cannot revoke a disclosed password. Guest links carry only the room name. Keep legacy links readable.
+
+### Recipient and privacy boundaries
+
+- Keep text drafts in room memory by authenticated connection ID. Never re-target a private send after a disconnect. Inert background controls, reply scope and upload recipients need independent checks.
+- A relay connection alone does not imply a verified member. Keep the solo call, approval request and suspended states distinct. Check display capture independently of receiving shared tracks.
+- Hide QR pixels and invite URLs inside the dialog on page hide. Default notifications to generic content and never preview private messages. Degrade preferences to memory when storage is blocked.
+- Run `node scripts/verify-ux.mjs http://127.0.0.1:8787` against a local Worker with Playwright and Chrome. Keep operator form drafts separate from usage snapshots and clear them on sign-out.
 
 ### Key Design Principles
 
