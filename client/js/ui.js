@@ -90,6 +90,8 @@ export function updateConnectionStatusBadge(state) {
 	const info = roomStats(roomsData[activeRoomIndex], state);
 	badge.className = `connection-status-badge status-${info.state}`;
 	badge.dataset.state = info.state;
+	const members = $id('main-header')?.querySelector('.main-header-members');
+	if (members) members.textContent = info.members;
 	const textEl = badge.querySelector('.connection-status-text');
 	if (textEl) {
 		textEl.textContent = info.label;
@@ -303,9 +305,8 @@ export function renderUserList(updateHeader = false) {
 		userListEl.append(invite);
 	}
 	others.forEach(u => userListEl.appendChild(createUserItem(u, false)));
-	if (updateHeader) {
-		renderMainHeader()
-	}
+	// Presence updates must not replace an open menu or its focused action.
+	if (updateHeader) updateConnectionStatusBadge(rd.connectionState);
 }
 
 // Create a user list item
