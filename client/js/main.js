@@ -199,7 +199,20 @@ function startRoom() {
 	
 	// 初始化辅助功能和界面设置
 	// Initialize autofill, input placeholders, and menus
-	autofillRoomPwd();	setupInputPlaceholder();
+	autofillRoomPwd();
+	window.addEventListener('hashchange', () => {
+		const parts = new URLSearchParams(location.hash.slice(1));
+		if (!parts.has('i') && !parts.has('invite')) return;
+		// A fragment-only navigation keeps this document alive. Never replace
+		// an active meeting or an invitation already being redeemed.
+		if (document.querySelector('dialog[open]') || !loginForm.getClientRects().length) {
+			history.replaceState({}, '', location.pathname);
+			return;
+		}
+		loginForm.cancelEntry?.();
+		autofillRoomPwd();
+	});
+	setupInputPlaceholder();
 	setupMoreBtnMenu();
 	setupSecurityInfoButton(); // 设置安全信息按钮 / Setup security info button
 
@@ -288,6 +301,12 @@ function startRoom() {
 	// 发送消息的统一函数
 	// Unified function to send messages
 	function sendMessage() {
+		if (imagePasteHandler?.hasPending()) {
+			addSystemMsg(getCurrentLanguage() === 'zh'
+				? '图片仍在处理中，完成后请再次发送。'
+				: 'Images are still being prepared. Send again when ready.');
+			return false;
+		}
 		const text = input.innerText.trim(); // 获取输入的文本 / Get input text
 		const images = imagePasteHandler ? imagePasteHandler.getCurrentImages() : []; // 获取所有图片
 
@@ -343,10 +362,8 @@ function startRoom() {
 					maybeNotifyEmptyRoom(rd);
 					anySent = true;
 				}
-			}
-
-			if (allSent && imagePasteHandler) {
-				imagePasteHandler.clearImages();
+				// A later chunk can fail. A retry must include only the unsent images.
+				imagePasteHandler.removeSent(messageContent.images.length);
 			}
 		} else if (text) {
 			const note = nextNote(rd);
@@ -534,45 +551,12 @@ window.addEventListener('languageChange', (_event) => {
 
 // 全局拖拽文件自动打开附件功能
 // Global drag file to auto trigger attach button
-let dragCounter = 0;
-let hasTriggeredAttach = false;
-
-// 监听文件上传模态框关闭事件，重置拖拽标志位
-window.addEventListener('fileUploadModalClosed', () => {
-	hasTriggeredAttach = false;
+// The mounted dialog owns the selection. Dragging into it must not reopen it.
+document.addEventListener('dragenter', (event) => {
+	if (document.querySelector('dialog[open]')) return;
+	const attach = document.querySelector('.chat-attach-btn:not(:disabled)');
+	if (!attach?.getClientRects().length || attach.closest('[inert]')) return;
+	if (Array.from(event.dataTransfer?.items || []).some(item => item.kind === 'file')) attach.click();
 });
-
-document.addEventListener('dragenter', (e) => {
-	dragCounter++;
-	if (!hasTriggeredAttach && e.dataTransfer.items.length > 0) {
-		// 检查是否有文件
-		for (let item of e.dataTransfer.items) {
-			if (item.kind === 'file') {
-				// 自动点击附件按钮
-				const attachBtn = document.querySelector('.chat-attach-btn');
-				if (attachBtn) {
-					attachBtn.click();
-					hasTriggeredAttach = true;
-				}
-				break;
-			}
-		}
-	}
-});
-
-document.addEventListener('dragleave', () => {
-	dragCounter--;
-	if (dragCounter === 0) {
-		hasTriggeredAttach = false;
-	}
-});
-
-document.addEventListener('dragover', (e) => {
-	e.preventDefault();
-});
-
-document.addEventListener('drop', (_e) => {
-	e.preventDefault();
-	dragCounter = 0;
-	hasTriggeredAttach = false;
-});
+document.addEventListener('dragover', event => event.preventDefault());
+document.addEventListener('drop', event => event.preventDefault());

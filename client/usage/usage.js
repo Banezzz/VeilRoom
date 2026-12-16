@@ -749,10 +749,7 @@ function schedule() {
 		snapshot &&
 		!request
 	)
-		timer = setTimeout(() => {
-			if ($('node-panel').contains(document.activeElement)) schedule();
-			else load();
-		}, 60000);
+		timer = setTimeout(() => load(), 60000);
 }
 
 function signOut() {

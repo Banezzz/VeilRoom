@@ -264,22 +264,27 @@ export function renderRooms(activeId = 0) {
 // Join a room
 // 加入一个房间
 export function joinRoom(userName, roomName, password, modal = null, onResult, meetingPolicy, invitation = null) {
+	const previous = activeRoomIndex >= 0 ? roomsData.at(activeRoomIndex) : null;
 	const newRd = getNewRoomData();
 	newRd.roomName = roomName;
 	newRd.myUserName = userName;
 	newRd.password = password;
 	newRd.invitation = invitation;
-	newRd.call = createRoomCall(newRd, () => {
-		if (roomsData[activeRoomIndex] === newRd) renderCall();
-	}, callServices);
-	newRd.connectionState = 'connecting';
-	roomsData.push(newRd);
-	const idx = roomsData.length - 1;
-	switchRoom(idx);
-	emitConnectionStateChange(newRd);
-	const sidebarUsername = $id('sidebar-username');
-	if (sidebarUsername) sidebarUsername.textContent = userName;
-	setSidebarAvatar(userName);
+	// A cancelled add-room or invitation must not end the active meeting,
+	// run its leave-expiry policy, or move the composer to another audience.
+	let staged = Boolean(modal || invitation);
+	const activate = () => {
+		staged = false;
+		newRd.call = createRoomCall(newRd, () => {
+			if (roomsData[activeRoomIndex] === newRd) renderCall();
+			refreshInvitation(newRd);
+		}, callServices);
+		newRd.connectionState = 'connecting';
+		roomsData.push(newRd);
+		switchRoom(roomsData.length - 1);
+		emitConnectionStateChange(newRd);
+	};
+	if (!staged) activate();
 	// A closed socket can still reconnect. Settle the entry only once the
 	// relay handshake succeeds or the user discards this specific attempt.
 	let pending = true;
@@ -287,10 +292,22 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 	let chatInst = null;
 	const callbacks = {
 		onServerClosed: (info) => {
+			if (staged) return onResult?.(false);
 			stopSharing(newRd);
 			newRd.failedPeerIds.clear();
 			if (newRd.privateChatTargetId) pausePrivateChat(newRd);
-			if (getRoomIndex() === activeRoomIndex) updateChatInputStyle();
+			// Local socket loss invalidates this roster, not the other members'
+			// presence. Wait for their authenticated handshakes before listing them.
+			newRd.userList.length = 0;
+			newRd.userMap = {};
+			newRd.knownUserIds.clear();
+			newRd.myId = null;
+			newRd.initCount = 0;
+			newRd.isInitialized = false;
+			if (getRoomIndex() === activeRoomIndex) {
+				updateChatInputStyle();
+				renderUserList(true);
+			}
 			interruptFileReceipts(newRd.roomId);
 			const hasCredentials = Boolean(chatInst && chatInst.credentials);
 			const isReconnecting = info && typeof info.reconnecting === 'boolean'
@@ -310,6 +327,7 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 			if (pending) onResult?.(false);
 		},
 		onReconnectFailed: () => {
+			if (staged) return onResult?.(false);
 			const changed = setRoomConnectionState(newRd, 'disconnected');
 			if (changed) {
 				appendRoomSystemMsg(
@@ -320,9 +338,16 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 			if (pending) onResult?.(false);
 		},
 		onServerSecured: () => {
+			if (staged) {
+				if (!pending) return;
+				activate();
+			}
 			discoverCallServices();
 			setRoomConnectionState(newRd, 'connected');
-			if (modal) modal.remove();
+			if (modal) {
+				modal.close?.();
+				modal.remove();
+			}
 			else {
 				const loginContainer = $id('login-container');
 				if (loginContainer) loginContainer.style.display = 'none';
@@ -366,10 +391,15 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 	newRd.chat = chatInst;
 	if (chatInst.connect() === false) callbacks.onServerClosed({ reconnecting: false });
 	return () => {
-		if (!pending || roomsData[activeRoomIndex] !== newRd) return;
+		if (!pending || (!staged && roomsData[activeRoomIndex] !== newRd)) return;
 		pending = false;
 		onResult = null;
-		exitRoom();
+		if (staged) {
+			chatInst.destruct();
+			newRd.password = newRd.roomName = newRd.myUserName = '';
+			return;
+		}
+		exitRoom(false, previous);
 	};
 }
 
@@ -613,7 +643,7 @@ export function togglePrivateChat(targetId, targetName) {
 
 // Exit the current room
 // 退出当前房间
-export function exitRoom(discardAll = false) {
+export function exitRoom(discardAll = false, returnTo = null) {
 	if (activeRoomIndex >= 0 && roomsData[activeRoomIndex]) {
 		const rd = roomsData[activeRoomIndex];
 		stopSharing(rd);
@@ -658,7 +688,7 @@ export function exitRoom(discardAll = false) {
 
 		// 5. Reset activeRoomIndex
 		if (roomsData.length > 0) {
-			switchRoom(0);
+			switchRoom(Math.max(0, roomsData.indexOf(returnTo)));
 			return true;
 		} else {
 			activeRoomIndex = -1;

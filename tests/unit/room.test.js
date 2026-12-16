@@ -314,6 +314,25 @@ describe('multi-room file reception, roomId cleanup, and connection lifecycle', 
 		expect(roomModule.roomsData).toHaveLength(1);
 	});
 
+	it('keeps the active call until an added room is connected and ignores late cancellation callbacks', () => {
+		roomModule.joinRoom('alice', 'original', 'pw');
+		createdClients[0].callbacks.onServerSecured();
+		const original = roomModule.roomsData[0];
+		const leave = vi.spyOn(original.call, 'leave');
+		const dialog = document.createElement('dialog');
+		const cancel = roomModule.joinRoom('alice', 'pending', 'pw', dialog);
+		const late = createdClients[1].callbacks.onServerSecured;
+		cancel();
+		late();
+		expect(roomModule.roomsData).toHaveLength(1);
+		expect(roomModule.roomsData[roomModule.activeRoomIndex]).toBe(original);
+		expect(leave).not.toHaveBeenCalled();
+		roomModule.joinRoom('alice', 'next', 'pw', dialog);
+		createdClients[2].callbacks.onServerSecured();
+		expect(leave).toHaveBeenCalledOnce();
+		expect(roomModule.roomsData[roomModule.activeRoomIndex].roomName).toBe('next');
+	});
+
 	it('only discards the pending join when the user retries from another room', () => {
 		roomModule.joinRoom('alice', 'original', 'pw');
 		createdClients[0].callbacks.onServerSecured();

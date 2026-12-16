@@ -28,13 +28,18 @@ function sync() {
 	const settings = byId('settings-sidebar');
 	const people = container.dataset.callSide === 'people';
 	const small = mobile();
+	// Translate an open settings panel when crossing the phone breakpoint.
+	if (settings?.matches('.mobile-open, .open')) {
+		settings.classList.toggle('mobile-open', small);
+		settings.classList.toggle('open', !small);
+	}
 	const drawers = small && !container.classList.contains('meeting-view') && !people;
 	if (!drawers) {
 		for (const panel of [left, right, settings]) {
 			if (isOpen(panel)) panel.classList.remove('mobile-open');
 		}
 	}
-	if (small && settings?.classList.contains('open')) settings.classList.remove('open');
+
 	const previous = current;
 	current = [settings, left, right].find(isOpen);
 	const desktopSettings = settings?.classList.contains('open');
@@ -46,6 +51,7 @@ function sync() {
 	byId('mobile-rightbar-mask')?.classList.toggle('active', !!current && current === right);
 	byId('mobile-menu-btn')?.setAttribute('aria-expanded', String(!!current && current !== right));
 	byId('mobile-info-btn')?.setAttribute('aria-expanded', String(!!current && current === right));
+	if (previous && !current) window.dispatchEvent(new Event('veilroom:drawer-closed'));
 	if (current === previous || overlay()) return;
 	if (current) {
 		current.querySelector('.drawer-close, #settings-back-btn')?.focus({ preventScroll: true });

@@ -472,6 +472,12 @@ export function updateComposer() {
 		window.visualViewport?.addEventListener('scroll', checkVisibleMessages);
 		document.addEventListener('visibilitychange', checkVisibleMessages);
 		document.addEventListener('close', checkVisibleMessages, true);
+		// A drawer can still intercept hit tests on the first frame after close.
+		document.addEventListener('transitionend', event => {
+			if (event.propertyName === 'transform' && event.target.matches('#sidebar, #rightbar, #settings-sidebar'))
+				checkVisibleMessages();
+		});
+		window.addEventListener('veilroom:drawer-closed', checkVisibleMessages);
 	}
 	refreshBar();
 	checkVisibleMessages();

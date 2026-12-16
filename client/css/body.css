@@ -234,7 +234,19 @@ body {
 }
 
 /* === Login Modal / 登录模态框 === */
-.login-modal {
+.login-modal:not([open]) {
+	display: none;
+}
+dialog.login-modal {
+	padding: 0;
+	border: none;
+	margin: 0;
+	width: 100%;
+	height: 100%;
+	max-width: none;
+	max-height: none;
+	color: inherit;
+	background: transparent;
 	position: fixed;
 	z-index: 9999;
 	left: 0;
@@ -265,7 +277,11 @@ body {
 	box-shadow: var(--shadow-xl);
 	padding: 36px 28px 28px 28px;
 	min-width: 200px;
-	width: 420px;
+	width: min(420px, calc(100vw - 28px));
+	box-sizing: border-box;
+	max-height: calc(100dvh - 28px);
+	overflow-y: auto;
+	overscroll-behavior: contain;
 	text-align: center;
 	border: 1px solid var(--border-primary);
 }

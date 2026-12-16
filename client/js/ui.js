@@ -671,6 +671,7 @@ function setupLoginFormControls(container, idPrefix = '') {
 		randomBtn.onclick = () => fillRandomNode(idPrefix);
 	}
 	if (!idPrefix) installEntryForm(container);
+	else container.addEventListener('input', event => event.target.form?.cancelEntry?.());
 }
 
 // Login form submit handler
@@ -736,6 +737,15 @@ export function loginFormHandler(modal) {
 			btn.innerText = t('ui.connecting', 'Connecting...')
 		}
 		const policy=e.currentTarget.dataset.mode === 'join' ? undefined : roomPolicy(e.currentTarget);
+		// A changed destination must not complete a background connection.
+		const submitLabel = btn.dataset.action || t('ui.enter', 'Enter');
+		e.currentTarget.cancelEntry = () => {
+			if (!cancelPending) return;
+			cancelPending();
+			cancelPending = null;
+			btn.disabled = false;
+			btn.textContent = submitLabel;
+		};
 		cancelPending = window.joinRoom(userName, roomName, password, modal, function(success) {
 			if (success) cancelPending = null;
 			if(success && !modal) {
@@ -777,17 +787,36 @@ export function generateLoginForm(isModal = false) {
 	`;
 }
 export function openLoginModal() {
-	const modal = document.createElement('div');
+	if (document.querySelector('.login-modal[open]')) return;
+	const modal = document.createElement('dialog');
 	modal.className = 'login-modal';
-	modal.innerHTML = `<div class="login-modal-bg"></div><div class="login-modal-card"><button class="login-modal-close login-modal-close-abs" aria-label="${t('security.close', 'Close')}">&times;</button><h1>${t('ui.enter_node', 'Enter a Room')}</h1><form id="login-form-modal">${generateLoginForm(true)}</form></div>`;
+	modal.setAttribute('aria-labelledby', 'add-room-title');
+	modal.innerHTML = `<div class="login-modal-bg"></div><div class="login-modal-card"><button class="login-modal-close login-modal-close-abs" aria-label="${t('security.close', 'Close')}">&times;</button><h1 id="add-room-title">${t('ui.enter_node', 'Enter a Room')}</h1><form id="login-form-modal">${generateLoginForm(true)}</form></div>`;
 	document.body.appendChild(modal);
-	modal.querySelector('.login-modal-close').onclick = () => modal.remove();
-	modal.addEventListener('keydown', event => {
-		if (event.key === 'Escape' && !event.isComposing && !document.querySelector('dialog[open]')) modal.remove();
+	const close = modal.querySelector('.login-modal-close');
+	close.onclick = () => {
+		modal.close();
+		modal.remove();
+	};
+	modal.addEventListener('cancel', event => {
+		event.preventDefault();
+		close.click();
 	});
-	modal.querySelector('input')?.focus();
+	modal.querySelector('.login-modal-bg').onclick = () => close.click();
+	modal.querySelector('input').autofocus = true;
+	modal.showModal();
 	setupLoginFormControls(modal, '-modal');
 	const form = modal.querySelector('#login-form-modal');
+	form.onpolicychange = () => form.cancelEntry?.();
+	const current = activeRoomIndex >= 0 ? roomsData.at(activeRoomIndex)?.call?.state() : null;
+	if (current?.phase === 'active') {
+		const message = document.createElement('p');
+		message.className = 'room-switch-warning';
+		message.textContent = getCurrentLanguage() === 'zh'
+			? '成功切换房间后将退出当前通话。若启用了离会清空，当前记录也会清除。'
+			: 'Switching rooms ends the current call. Leave-expiry rules apply when the switch succeeds.';
+		form.before(message);
+	}
 	form.addEventListener('submit', loginFormHandler(modal));
 	autofillRoomPwd('-modal');
 }

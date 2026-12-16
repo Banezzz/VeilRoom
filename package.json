@@ -1,6 +1,6 @@
 {
   "name": "veilroom",
-  "version": "3.3.0",
+  "version": "3.3.1",
   "type": "module",
   "description": "VeilRoom · 支持混合后量子密钥交换的端到端加密聊天、音视频会议与屏幕共享",
   "main": "worker/index.js",

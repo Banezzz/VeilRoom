@@ -248,12 +248,16 @@ it('retries a failed join without spending a one-use grant again', async () => {
 		await submit();
 		expect(dialog.open).toBe(true);
 		joinRoom.mock.calls[0][4](false);
+		form.elements.nickname.value = 'Second';
+		form.elements.nickname.dispatchEvent(new Event('input', { bubbles: true }));
+		expect(cancel).toHaveBeenCalledOnce();
 		expect(form.querySelector('button').disabled).toBe(false);
 		expect(dialog.open).toBe(true);
 		await submit();
 		expect(cancel).toHaveBeenCalledTimes(1);
 		expect(redeem).toHaveBeenCalledTimes(1);
 		expect(joinRoom).toHaveBeenCalledTimes(2);
+		expect(joinRoom.mock.calls[1][0]).toBe('Second');
 		joinRoom.mock.calls[1][4](true);
 		expect(dialog.open).toBe(false);
 	} finally {
@@ -307,6 +311,34 @@ it('conceals the QR and URL inside the dialog until explicitly revealed, without
 		reveal.click();
 		expect(link.value).toBe('');
 		expect(reveal.hidden).toBe(true);
+	} finally {
+		dialog.close();
+		dialog.remove();
+	}
+});
+
+it('does not paint invitation credentials when screen capture is active or pending', async () => {
+	const state = { isOwner: false, meeting: null, screen: true };
+	const room = { roomName: 'Lab', password: '', call: { state: () => state } };
+	showInvitations(room);
+	const dialog = document.querySelector('.invite-sheet[open]');
+	try {
+		await dialog.querySelector('form').onsubmit({ preventDefault() {} });
+		const link = dialog.querySelector('#invite-url');
+		const canvas = dialog.querySelector('canvas');
+		expect(link.hidden).toBe(true);
+		expect(link.value).toBe('');
+		expect(canvas.width).toBe(0);
+		expect(dialog.querySelector('#invite-sharing').hidden).toBe(false);
+		state.screen = false;
+		refreshInvitation(room);
+		expect(link.value).toBe('');
+		dialog.querySelector('#invite-reveal').click();
+		expect(link.value.length).toBeGreaterThan(0);
+		state.pendingStart = 'screen';
+		refreshInvitation(room);
+		expect(link.value).toBe('');
+		expect(canvas.width).toBe(0);
 	} finally {
 		dialog.close();
 		dialog.remove();

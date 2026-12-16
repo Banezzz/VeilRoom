@@ -442,7 +442,10 @@ function isMobile() {
  * Open the settings panel with animation
  * 打开设置面板（带动画）
  */
+let pendingHide;
+
 function openSettingsPanel() {
+	pendingHide?.();
 	const settingsSidebar = $id('settings-sidebar');
 	const sidebar = $id('sidebar');
 	const sidebarMask = $id('mobile-sidebar-mask');
@@ -481,35 +484,22 @@ function closeSettingsPanel() {
 
 	if (!settingsSidebar) return;
 
-	const animationEnded = () => {
-		settingsSidebar.style.display = 'none';
-		settingsSidebar.removeEventListener('transitionend', animationEnded);
+	pendingHide?.();
+	settingsSidebar.classList.remove('mobile-open', 'open');
+	sidebarMask?.classList.remove('active');
+	const finish = (event) => {
+		if (event && (event.target !== settingsSidebar || event.propertyName !== 'transform')) return;
+		cancel();
+		if (!settingsSidebar.matches('.mobile-open, .open')) settingsSidebar.style.display = 'none';
 	};
-
-	if (isMobile()) {
-		settingsSidebar.classList.remove('mobile-open');
-		if (sidebarMask) {
-			sidebarMask.classList.remove('active');
-		}
-		// Listen for transition end to set display none
-		settingsSidebar.addEventListener('transitionend', animationEnded);
-		// Fallback if transitionend doesn't fire (e.g., if no transition is defined or display:none is set too early by other means)
-		setTimeout(() => {
-			if (!settingsSidebar.classList.contains('mobile-open')) { // check if it wasn't reopened
-				settingsSidebar.style.display = 'none';
-			}
-		}, 350); // Slightly longer than CSS transition
-	} else {
-		settingsSidebar.classList.remove('open');
-		// Listen for transition end to set display none
-		settingsSidebar.addEventListener('transitionend', animationEnded);
-		// Fallback
-		setTimeout(() => {
-			if (!settingsSidebar.classList.contains('open')) { // check if it wasn't reopened
-				settingsSidebar.style.display = 'none';
-			}
-		}, 350);
-	}
+	const timer = setTimeout(finish, 350);
+	const cancel = () => {
+		clearTimeout(timer);
+		settingsSidebar.removeEventListener('transitionend', finish);
+		pendingHide = null;
+	};
+	pendingHide = cancel;
+	settingsSidebar.addEventListener('transitionend', finish);
 }
 
 /**

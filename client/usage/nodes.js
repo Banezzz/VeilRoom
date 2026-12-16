@@ -28,6 +28,7 @@ function bindDraft(form, controls, drafts, id, t) {
 		else drafts.delete(id);
 	};
 	for (const [name, input] of controls) {
+		input.dataset.nodeField = id + '/' + name;
 		const value = input.value;
 		current.set(input, { name, value, label: input.parentElement.firstChild.textContent });
 		const field = fields.get(name);
@@ -52,44 +53,79 @@ function bindDraft(form, controls, drafts, id, t) {
 
 // Only opaque pool IDs and aggregate health reach the operator console.
 export function nodePanel(container, snapshot, t, submit, drafts = new Map()) {
-	container.replaceChildren();
 	const nodes = snapshot?.nodes;
 	container.hidden = !nodes?.length;
-	if (container.hidden) return;
+	if (container.hidden) {
+		container.replaceChildren();
+		delete container.dataset.configuration;
+		return;
+	}
+	// A metrics poll must not replace the focused editor, even during IME input.
+	// Rebuild only when the topology, editable policy or language changes.
+	const configuration = JSON.stringify([
+		t('zh', 'en'),
+		snapshot.mode,
+		nodes.map((n) => [
+			n.id,
+			n.ok,
+			n.state,
+			n.weight,
+			n.maxSessions,
+			n.capacity,
+			n.limitGB,
+			n.combined,
+			n.originState,
+			n.originLimitGB,
+		]),
+	]);
+	const refresh = container.dataset.configuration === configuration;
+	const focused =
+		container.contains(document.activeElement) && document.activeElement?.dataset.nodeField;
+	if (!refresh) {
+		container.replaceChildren();
+		container.dataset.configuration = configuration;
+	}
 	const add = (parent, tag, text) => {
 		const e = document.createElement(tag);
 		e.textContent = text;
 		parent.append(e);
 		return e;
 	};
-	add(container, 'h2', t('自建媒体池', 'Self-hosted media pool'));
-	add(
-		container,
-		'p',
-		t(
-			'用量为服务网卡或公网媒体端口 UTC 月累计估算。延迟为控制探测，抖动与丢包来自私网 UDP 探测，不能替代端到端测量。',
-			'UTC monthly estimates use service interfaces or public media ports. Latency measures control probes. Jitter and loss measure private UDP probes, not participant links.'
-		)
-	);
-	if (snapshot.mode === 'hybrid')
+	if (!refresh) {
+		add(container, 'h2', t('自建媒体池', 'Self-hosted media pool'));
 		add(
 			container,
 			'p',
 			t(
-				'优先自建，云端保护上限为站点设置与 900 GB 中的较小值。',
-				'Self-hosted first. Cloud cutoff is the lower of 900 GB and your site limit.'
+				'用量为服务网卡或公网媒体端口 UTC 月累计估算。延迟为控制探测，抖动与丢包来自私网 UDP 探测，不能替代端到端测量。',
+				'UTC monthly estimates use service interfaces or public media ports. Latency measures control probes. Jitter and loss measure private UDP probes, not participant links.'
 			)
 		);
-	for (const n of nodes) {
-		const card = add(container, 'article', '');
+		if (snapshot.mode === 'hybrid')
+			add(
+				container,
+				'p',
+				t(
+					'优先自建，云端保护上限为站点设置与 900 GB 中的较小值。',
+					'Self-hosted first. Cloud cutoff is the lower of 900 GB and your site limit.'
+				)
+			);
+	}
+	const existing = container.querySelectorAll('article');
+	for (const [index, n] of nodes.entries()) {
+		const card = refresh ? existing[index] : add(container, 'article', '');
+		const metrics = document.createDocumentFragment();
 		add(
-			card,
+			metrics,
 			'h3',
 			n.id +
 				' · ' +
 				(n.ok ? (n.exhausted ? t('保护线生效', 'Guard active') : n.state) : t('不可用', 'Offline'))
 		);
-		if (!n.ok) continue;
+		if (!n.ok) {
+			card.replaceChildren(metrics);
+			continue;
+		}
 		const number = (v) => v.toFixed(1);
 		const days = new Date().getUTCDate();
 		const remaining = n.limitGB ? Math.max(0, n.limitGB - n.usedGB) : null;
@@ -111,13 +147,22 @@ export function nodePanel(container, snapshot, t, submit, drafts = new Map()) {
 			[t('预计剩余天数', 'Estimated days left'), forecast],
 			[t('当前速率下剩余小时', 'Hours at current rate'), rate],
 		];
-		const dl = add(card, 'dl', '');
+		const dl = add(metrics, 'dl', '');
 		dl.className = 'metrics';
 		for (const [name, value] of data) {
 			const row = add(dl, 'div', '');
 			add(row, 'dt', name);
 			add(row, 'dd', value);
 		}
+		if (refresh) {
+			card.querySelector('h3').remove();
+			card.querySelector('dl').remove();
+			card.prepend(metrics);
+			for (const button of card.querySelectorAll('button:not([type="button"])'))
+				button.disabled = false;
+			continue;
+		}
+		card.append(metrics);
 		if (!n.combined && n.originLimitGB !== undefined) {
 			const origin = add(card, 'form', '');
 			origin.className = 'node-policy origin-policy';
@@ -233,5 +278,11 @@ export function nodePanel(container, snapshot, t, submit, drafts = new Map()) {
 				button.disabled = false;
 			}
 		};
+	}
+	if (!refresh && focused) {
+		const control = Array.from(container.querySelectorAll('[data-node-field]')).find(
+			(e) => e.dataset.nodeField === focused
+		);
+		control?.focus({ preventScroll: true });
 	}
 }
