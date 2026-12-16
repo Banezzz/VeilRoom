@@ -746,7 +746,7 @@ export function loginFormHandler(modal) {
 			btn.disabled = false;
 			btn.textContent = submitLabel;
 		};
-		cancelPending = window.joinRoom(userName, roomName, password, modal, function(success) {
+		cancelPending = window.joinRoom(userName, roomName, password, modal, function(success, reason) {
 			if (success) cancelPending = null;
 			if(success && !modal) {
 				const input=document.getElementById('password');
@@ -755,7 +755,13 @@ export function loginFormHandler(modal) {
 			}
 			if (!success && btn) {
 				btn.disabled = false;
-				btn.innerText = getCurrentLanguage() === 'zh' ? '连接中断，点击重试' : 'Connection lost · Retry';
+				if (reason === 'authentication') {
+					btn.innerText = getCurrentLanguage() === 'zh'
+						? '未切换房间，请核对密码后重试'
+						: 'Room unchanged. Check password and retry';
+				} else {
+					btn.innerText = getCurrentLanguage() === 'zh' ? '连接中断，点击重试' : 'Connection lost · Retry';
+				}
 			}
 		}, policy, null)
 	}
@@ -978,6 +984,8 @@ window.addEventListener('regenerateLoginForm', () => {
 	const loginFormContainer = document.getElementById('login-form');
 	if (!loginFormContainer) return;
 
+	const paste = loginFormContainer.querySelector('.invite-paste');
+	const invitation = paste?.value || '';
 	const prevUser = document.getElementById('userName');
 	const prevRoom = document.getElementById('roomName');
 	const prevPwd = document.getElementById('password');
@@ -1028,6 +1036,11 @@ window.addEventListener('regenerateLoginForm', () => {
 	}
 
 	setupLoginFormControls(loginFormContainer, '');
+	if (invitation && loginFormContainer.dataset.mode === 'join') {
+		const next = loginFormContainer.querySelector('.invite-paste');
+		next.value = invitation;
+		next.dispatchEvent(new Event('input'));
+	}
 });
 
 export function initFlipCard() {

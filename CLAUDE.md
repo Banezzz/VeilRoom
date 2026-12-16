@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-VeilRoom (`v3.3.1`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
+VeilRoom (`v3.3.2`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
 
 ## Project identity and compatibility
 
@@ -68,7 +68,7 @@ SERVER (two deployment options)
   └── server/server.js  # Node.js 22 ESM WebSocket server (ws@^8, imports ../shared/relay-crypto-core.js)
 ```
 
-### Security Model (Full-Stack Post-Quantum v3.3.1)
+### Security Model (Full-Stack Post-Quantum v3.3.2)
 
 VeilRoom strictly separates peer-to-peer content encryption from relay signaling, using audited `@noble/*` pure-JS cryptography on both layers:
 
@@ -101,7 +101,7 @@ VeilRoom strictly separates peer-to-peer content encryption from relay signaling
 
 | Regression boundary | Check |
 | --- | --- |
-| The active call survives a cancelled room switch. Edited joins cannot resume with stale credentials. | `tests/unit/room.test.js`, `tests/unit/invite.test.js` |
+| The active call survives cancellation, a verification timeout or a mismatched destination password. Edited joins cannot resume with stale credentials. | `tests/unit/room.test.js`, `tests/unit/invite.test.js` |
 | A presenter never sees a live QR or URL in the invitation dialog, even while paused. | `tests/unit/invite.test.js` |
 | Native dialogs isolate background input. Pending photos preserve order and editing a node cannot pause alerts. | `scripts/verify-ux.mjs`, `tests/unit/node-panel.test.js` |
 
