@@ -522,7 +522,8 @@ export function createRoomCall(room, render, available) {
 		s.nonce = crypto.randomUUID();
 		s.retries = 0;
 		clearTimeout(s.retryTimer);
-		const valid = () => session === s && s.meetingId === meetingId;
+		const nonce = s.nonce;
+		const valid = () => session === s && s.meetingId === meetingId && s.nonce === nonce && !s.suspended;
 		s.sfu?.close();
 		s.sfu = null;
 		for (const [id, p] of s.peers) {
@@ -548,7 +549,14 @@ export function createRoomCall(room, render, available) {
 			s.renew?.(s.token, ticket.remaining ?? 55 * 60000);
 			if (s.mode.endsWith('sfu')) await startSFU(s);
 			else {
-				const cfg = await meshConfig('relay', s.token, s.abort.signal);
+				// The route may still be settling just after the network returns.
+				// Retry one upstream outage, never an authorization or quota refusal.
+				const cfg = await meshConfig('relay', s.token, s.abort.signal).catch(async (err) => {
+					if (!resumed || !err.retryable || !valid()) throw err;
+					await new Promise(resolve => setTimeout(resolve, 1200));
+					if (!valid()) throw err;
+					return meshConfig('relay', s.token, s.abort.signal);
+				});
 				if (!valid()) return;
 				s.config = cfg;
 			}
@@ -1106,8 +1114,10 @@ export function createRoomCall(room, render, available) {
 			onError: (e) => {
 				if (!current()) return;
 				if (w && !w.active) return rejectWarm(s, w);
-				if (s.phase === 'active' && e?.retryable && (s.retries || 0) < 1) {
-					s.retries = 1;
+				// At most three publish/subscribe pairs including the initial pair.
+				// The relay enforces the actual session allowance across all retries.
+				if (s.phase === 'active' && e?.retryable && (s.retries || 0) < 2) {
+					s.retries = (s.retries || 0) + 1;
 					s.reconnecting = true;
 					s.sfu = null;
 					s.nonce = crypto.randomUUID();

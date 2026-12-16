@@ -339,15 +339,42 @@ describe('room call privacy boundaries', () => {
 					.map(([, msg]) => msg)
 					.filter((m) => m.type === 'hello')
 					.at(-1).session;
-			const old = latest();
-			createSFU.mock.calls[0][0].onError({ retryable: true });
-			await vi.advanceTimersByTimeAsync(1300);
-			const next = latest();
-			expect(next).not.toBe(old);
-			call.receive('bob', { ...peer, type: 'sfu', target: old });
-			expect(receive).not.toHaveBeenCalled();
-			call.receive('bob', { ...peer, type: 'sfu', target: next });
-			expect(receive).toHaveBeenCalledTimes(1);
+			for (const attempt of [0, 1]) {
+				const old = latest();
+				createSFU.mock.calls[attempt][0].onError({ retryable: true });
+				await vi.advanceTimersByTimeAsync(1300);
+				const next = latest();
+				expect(next).not.toBe(old);
+				call.receive('bob', { ...peer, type: 'sfu', target: old });
+				expect(receive).toHaveBeenCalledTimes(attempt);
+				call.receive('bob', { ...peer, type: 'sfu', target: next });
+				expect(receive).toHaveBeenCalledTimes(attempt + 1);
+			}
+			createSFU.mock.calls[2][0].onError({ retryable: true });
+			await vi.advanceTimersByTimeAsync(2500);
+			expect(createSFU).toHaveBeenCalledTimes(3);
+		} finally {
+			call.actions.leave();
+		}
+	});
+
+	it.each([502, 403, 429])('keeps relay-only recovery bounded after HTTP %i', async (status) => {
+		vi.useFakeTimers();
+		const { call, api } = example({ connection: 'relay' });
+		const ok = { ok: true, json: async () => ({ iceServers: [{}] }) };
+		api
+			.mockResolvedValueOnce(ok)
+			.mockResolvedValueOnce({ ok: false, status })
+			.mockResolvedValueOnce(ok);
+		try {
+			await call.actions.join({ mode: 'relay', listenOnly: true, accessCode: 'deployment-only' });
+			expect(call.state().phase).toBe('active');
+			call.interrupt();
+			call.resume();
+			await vi.advanceTimersByTimeAsync(3000);
+			expect(api).toHaveBeenCalledTimes(status === 502 ? 3 : 2);
+			expect(call.state().phase).toBe(status === 502 ? 'active' : 'idle');
+			expect(api.mock.calls.every(([url]) => url === '/api/calls/turn')).toBe(true);
 		} finally {
 			call.actions.leave();
 		}
