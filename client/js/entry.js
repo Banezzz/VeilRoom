@@ -190,6 +190,7 @@ export function installEntryForm(form) {
 	problem.setAttribute('role', 'alert');
 	const open = () => {
 		if (!input.value.trim()) return false;
+		form.cancelEntry?.();
 		try {
 			const url = new URL(input.value.trim());
 			const parts = new URLSearchParams(url.hash.slice(1));
@@ -229,6 +230,7 @@ export function installEntryForm(form) {
 	divider.textContent = t('或填写房间信息', 'Or enter room details');
 	form.prepend(link, problem, divider);
 	form.onOpenInvitation = open;
+	form.addEventListener('input', () => form.cancelEntry?.());
 	setMode(form, form.dataset.mode || 'create');
 }
 export function prepareEntry(form) {
@@ -246,6 +248,7 @@ export function setupEntry() {
 		(b) =>
 			(b.onclick = () => {
 				if (form.dataset.mode === b.dataset.tab) return;
+				form.cancelEntry?.();
 				for (const input of form.querySelectorAll('#roomName,#password')) {
 					input.readOnly = false;
 					input.value = '';

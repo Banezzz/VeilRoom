@@ -736,6 +736,16 @@ export function loginFormHandler(modal) {
 			btn.innerText = t('ui.connecting', 'Connecting...')
 		}
 		const policy=e.currentTarget.dataset.mode === 'join' ? undefined : roomPolicy(e.currentTarget);
+		if (!modal) {
+			// A changed destination must not complete a background connection.
+			e.currentTarget.cancelEntry = () => {
+				if (!cancelPending) return;
+				cancelPending();
+				cancelPending = null;
+				btn.disabled = false;
+				btn.textContent = btn.dataset.action || t('ui.enter', 'Enter');
+			};
+		}
 		cancelPending = window.joinRoom(userName, roomName, password, modal, function(success) {
 			if (success) cancelPending = null;
 			if(success && !modal) {
@@ -777,15 +787,24 @@ export function generateLoginForm(isModal = false) {
 	`;
 }
 export function openLoginModal() {
-	const modal = document.createElement('div');
+	if (document.querySelector('.login-modal[open]')) return;
+	const modal = document.createElement('dialog');
 	modal.className = 'login-modal';
-	modal.innerHTML = `<div class="login-modal-bg"></div><div class="login-modal-card"><button class="login-modal-close login-modal-close-abs" aria-label="${t('security.close', 'Close')}">&times;</button><h1>${t('ui.enter_node', 'Enter a Room')}</h1><form id="login-form-modal">${generateLoginForm(true)}</form></div>`;
+	modal.setAttribute('aria-labelledby', 'add-room-title');
+	modal.innerHTML = `<div class="login-modal-bg"></div><div class="login-modal-card"><button class="login-modal-close login-modal-close-abs" aria-label="${t('security.close', 'Close')}">&times;</button><h1 id="add-room-title">${t('ui.enter_node', 'Enter a Room')}</h1><form id="login-form-modal">${generateLoginForm(true)}</form></div>`;
 	document.body.appendChild(modal);
-	modal.querySelector('.login-modal-close').onclick = () => modal.remove();
-	modal.addEventListener('keydown', event => {
-		if (event.key === 'Escape' && !event.isComposing && !document.querySelector('dialog[open]')) modal.remove();
+	const close = modal.querySelector('.login-modal-close');
+	close.onclick = () => {
+		modal.close();
+		modal.remove();
+	};
+	modal.addEventListener('cancel', event => {
+		event.preventDefault();
+		close.click();
 	});
-	modal.querySelector('input')?.focus();
+	modal.querySelector('.login-modal-bg').onclick = () => close.click();
+	modal.querySelector('input').autofocus = true;
+	modal.showModal();
 	setupLoginFormControls(modal, '-modal');
 	const form = modal.querySelector('#login-form-modal');
 	form.addEventListener('submit', loginFormHandler(modal));

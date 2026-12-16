@@ -264,6 +264,7 @@ export function renderRooms(activeId = 0) {
 // Join a room
 // 加入一个房间
 export function joinRoom(userName, roomName, password, modal = null, onResult, meetingPolicy, invitation = null) {
+	const previous = roomsData[activeRoomIndex];
 	const newRd = getNewRoomData();
 	newRd.roomName = roomName;
 	newRd.myUserName = userName;
@@ -290,7 +291,18 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 			stopSharing(newRd);
 			newRd.failedPeerIds.clear();
 			if (newRd.privateChatTargetId) pausePrivateChat(newRd);
-			if (getRoomIndex() === activeRoomIndex) updateChatInputStyle();
+			// Local socket loss invalidates this roster, not the other members'
+			// presence. Wait for their authenticated handshakes before listing them.
+			newRd.userList.length = 0;
+			newRd.userMap = {};
+			newRd.knownUserIds.clear();
+			newRd.myId = null;
+			newRd.initCount = 0;
+			newRd.isInitialized = false;
+			if (getRoomIndex() === activeRoomIndex) {
+				updateChatInputStyle();
+				renderUserList(true);
+			}
 			interruptFileReceipts(newRd.roomId);
 			const hasCredentials = Boolean(chatInst && chatInst.credentials);
 			const isReconnecting = info && typeof info.reconnecting === 'boolean'
@@ -322,7 +334,10 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 		onServerSecured: () => {
 			discoverCallServices();
 			setRoomConnectionState(newRd, 'connected');
-			if (modal) modal.remove();
+			if (modal) {
+				modal.close?.();
+				modal.remove();
+			}
 			else {
 				const loginContainer = $id('login-container');
 				if (loginContainer) loginContainer.style.display = 'none';
@@ -369,7 +384,7 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 		if (!pending || roomsData[activeRoomIndex] !== newRd) return;
 		pending = false;
 		onResult = null;
-		exitRoom();
+		exitRoom(false, previous);
 	};
 }
 
@@ -613,7 +628,7 @@ export function togglePrivateChat(targetId, targetName) {
 
 // Exit the current room
 // 退出当前房间
-export function exitRoom(discardAll = false) {
+export function exitRoom(discardAll = false, returnTo = null) {
 	if (activeRoomIndex >= 0 && roomsData[activeRoomIndex]) {
 		const rd = roomsData[activeRoomIndex];
 		stopSharing(rd);
@@ -658,7 +673,7 @@ export function exitRoom(discardAll = false) {
 
 		// 5. Reset activeRoomIndex
 		if (roomsData.length > 0) {
-			switchRoom(0);
+			switchRoom(Math.max(0, roomsData.indexOf(returnTo)));
 			return true;
 		} else {
 			activeRoomIndex = -1;
