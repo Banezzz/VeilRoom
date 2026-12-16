@@ -808,7 +808,7 @@ export function openLoginModal() {
 	setupLoginFormControls(modal, '-modal');
 	const form = modal.querySelector('#login-form-modal');
 	form.onpolicychange = () => form.cancelEntry?.();
-	const current = roomsData[activeRoomIndex]?.call?.state();
+	const current = activeRoomIndex >= 0 ? roomsData.at(activeRoomIndex)?.call?.state() : null;
 	if (current?.phase === 'active') {
 		const message = document.createElement('p');
 		message.className = 'room-switch-warning';

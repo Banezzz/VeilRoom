@@ -264,7 +264,7 @@ export function renderRooms(activeId = 0) {
 // Join a room
 // 加入一个房间
 export function joinRoom(userName, roomName, password, modal = null, onResult, meetingPolicy, invitation = null) {
-	const previous = roomsData[activeRoomIndex];
+	const previous = activeRoomIndex >= 0 ? roomsData.at(activeRoomIndex) : null;
 	const newRd = getNewRoomData();
 	newRd.roomName = roomName;
 	newRd.myUserName = userName;
