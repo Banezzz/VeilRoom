@@ -1,3 +1,5 @@
+import { readPreference } from './util.storage.js';
+
 // Theme utility functions
 // 主题工具函数
 
@@ -38,7 +40,7 @@ export const THEMES = [
 // 从设置中获取当前主题
 export function getCurrentTheme() {
 	try {
-		const settings = JSON.parse(localStorage.getItem('settings') || '{}');
+		const settings = JSON.parse(readPreference('settings') || '{}');
 		return THEMES.find(theme => theme.id === settings.theme) || THEMES[0];
 	} catch {
 		return THEMES[0];

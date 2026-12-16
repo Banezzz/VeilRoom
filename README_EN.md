@@ -1,4 +1,4 @@
-# VeilRoom 3.2.0
+# VeilRoom 3.3.0
 
 [简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author Banezzz](https://github.com/Banezzz)
 
@@ -18,8 +18,12 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 
 ## Chat features
 
+- **Recipients and drafts.** The mobile member drawer blocks the underlying composer. Choose a member and verify the name and initial before sending privately. Group and private text drafts stay separate in tab memory. Switching clears pending images and reply context. Sending pauses if the recipient disconnects. Copy any text you need before choosing Back to group. Rejoining with the same name cannot inherit the old draft. Clearing history, leaving the room or reloading clears corresponding drafts.
+- **Connection and delivery.** Tap the title to see the full room name. The relay status is separate from authenticated peer connections. Messages without connected recipients are marked local only. If authentication fails, check passwords over a trusted channel. Connection status gives no read receipts.
+- **Notifications and preferences.** Desktop notifications default to off. Enabling them gives generic alerts. Public text and filenames require separate preview consent and can appear on lock screens or in notification history. Private content always stays hidden. When browser storage is unavailable preferences are temporary. Check identities again after reconnecting.
+
 - **Replies and reactions.** Use the message menu to reply, react or pin on this device. Replies reference an ID. A recipient without the original cannot reconstruct the quote. Private interactions stay between the original peers.
-- **Search & media.** Search retained messages locally, filter files, photos and links, or jump to unread content. The meeting sidebar and room share unread state. Only messages visible in the focused window are marked read. Switching rooms or private recipients discards unsent drafts.
+- **Search & media.** Search retained messages locally, filter files, photos and links, or jump to unread content. The meeting sidebar and room share unread state. Only messages visible in the focused window are marked read. Close an image using Escape, the backdrop or the close button.
 - **Retry.** Senders can retry failed transfers while the original recipients remain online. Group file recipients are fixed to authenticated peers when the picker opens. A membership or safety number change during reading, compression, volume transfer or retry stops further sends. Review recipients and select the file again. Already sent volumes cannot be recalled. Expiry or cleanup removes associated previews, pins and retry controls.
 - **Multi-Room & 1-to-1 Private Chat**: Join multiple encrypted rooms simultaneously with unread badges; click a peer in `#member-list` to toggle encrypted 1-to-1 private messaging, or click the shield icon to verify their Safety Number without activating private mode.
 - **Encrypted File Transfers**: Single-file and multi-file archive uploads compressed asynchronously with `fflate` Web Workers, split into **96 KB chunks** (`DEFAULT_VOLUME_SIZE`) to stay within the **512 KB WebSocket frame cap**, verified with **SHA-256** on download, and protected by a **50 MB per-transfer size guard** and WebSocket backpressure throttling.
@@ -29,7 +33,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 - **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
 - **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` supports `fflate` workers and same-origin media encryption workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
-## Security Architecture (v3.2.0)
+## Security Architecture (v3.3.0)
 
 VeilRoom separates end-to-end content protection from the encrypted client-to-relay channel. Both use `@noble/*` for hybrid key agreement.
 
@@ -98,6 +102,9 @@ sequenceDiagram
 
 ## Room calls
 
+On small screens, preflight scrolls above the join and direct-IP consent controls. Return to chat at any time. An active solo call and a pending approval have distinct labels. Browsers lacking screen capture can still view presentations.
+
+
 **For 5–10 people**, leave transport on Automatic to prefer an available SFU. Leave the camera off for voice. Use host restrictions only if the whole group must disable video and sharing. Direct calls always require IP consent.
 
 | Connection | Audio only | Audio and video | Media path and trade-offs |
@@ -132,6 +139,7 @@ Limits include the initiator and apply to the call only. In a ten-person call ea
 - Each new host invitation replaces the previous one. Confirm with a nickname to redeem. An encrypted password is filled in automatically. A protected room only asks for the password after redemption if the host omitted it. Older links without a password may show an optional field. One use applies at redemption even if the meeting is never joined. Revocation, replacement, expiry or an empty room cannot recall a password already received or prevent manual entry. An invitation grants neither host privileges nor automatic approval.
 - The `#invite=` fragment contains decryption material. A timed invitation also needs a relay-held share returned at redemption. Treat the complete URL, QR code and clipboard contents as sensitive. Legacy `#r=…&p=…` links still work.
 - The default short URL uses your own domain and `#i=` followed by 44 characters (76 total on `privacy.curvlabs.xyz`). **Keep the issuing room tab online** after closing the dialog. Reloading, leaving, disconnecting or browser suspension can interrupt delivery. Guest short links last at most one hour.
+- Backgrounding the invitation dialog or printing hides the URL and clears QR pixels. Choose Reveal to display the same still-valid invitation. Operating system snapshots cannot be prevented reliably. Malformed links are rejected before requesting a name.
 - Choose **Full link** for later sharing. The QR and clipboard follow the selected format. Both formats share one invitation, expiry and redemption count. A full link works independently of the temporary channel, subject to existing room and grant rules. Rich text can show the destination and domain. Plain text contains the actual URL. Use the current client for short links. Six-part legacy links still work.
 - Short URLs carry the destination and a SHA-256 commitment to the entire randomized sealed invitation. The issuing tab holds the sealed invitation in memory. Only after confirmation does the recipient fetch it over a separate hybrid post-quantum end-to-end encrypted connection, verify it and proceed to normal redemption. No third-party shortener or persistent lookup table is used. The relay still handles connection timing, routing identifiers and existing timed grants. Browser history, system clipboards and messaging apps may retain URLs. Share privately.
 - The host can turn automatic expiry off, clear after reading (10 or 60 seconds), clear after sending (5 or 30 minutes), or clear on meeting departure. Each client uses its own visibility and clock. No read receipts are sent. Background tabs and in-progress file transfers do not start read timers. Browser suspension can delay cleanup. Expiry removes local messages, associated in-memory transfers and previews. It cannot erase downloads, copies or material retained elsewhere.
@@ -209,6 +217,8 @@ For self-hosting, configure Access separately from the repository. Create a [sel
 **Remaining capacity.** Managed video and screen sharing use the lower of the video and total limits. Voice uses the total limit. Hybrid mode also enforces its cloud ceiling. Read remaining hours by scenario. Direct P2P does not consume this egress allowance.
 
 **Operator dashboard.** Open `/stats` on your own deployment. Verify the domain before entering the separate operator password for that deployment. The chat and call UI have no dashboard link. Check current usage, daily trends, projected charges and estimated meeting time. Duration estimates depend on the number of participants, bitrate and subscribed videos. Refresh manually or every 60 seconds. Browser alerts require permission and an open panel. Signing out clears the in-memory password.
+
+Unsaved node and SFU settings remain in panel memory during manual data refresh, automatic updates and language changes. Compare conflicting values against live settings before submitting. Discard changes, sign out or reload the page to clear drafts.
 
 **Estimate meeting hours.** Choose P2P, TURN or SFU, then enter 2–16 people, minutes per meeting and the number of meetings. Compare audio only, one camera, all cameras, speaker view, one screen, two screens, and all cameras with screen sharing. Adjust voice, camera and screen bitrates and overhead. For example, ten callers listening to each other receive 90 audio streams in total. The dashboard uses receiver traffic to estimate whole-meeting hours until the overall threshold and the free allowance are reached. A lower video threshold may restrict video sooner.
 

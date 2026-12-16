@@ -1155,6 +1155,12 @@ body {
 }
 
 .more-menu-item {
+	display: block;
+	width: calc(100% - 12px);
+	text-align: start;
+	border: 0;
+	background: transparent;
+	font-family: inherit;
 	padding: 10px 20px;
 	cursor: pointer;
 	border-radius: 6px;
@@ -1164,7 +1170,7 @@ body {
 	transition: background-color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
 }
 
-.more-menu-item:hover {
+.more-menu-item:is(:hover,:focus-visible) {
 	background: var(--hover-bg);
 	transform: translateX(2px);
 }

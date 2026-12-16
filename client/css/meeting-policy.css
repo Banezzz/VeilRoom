@@ -76,7 +76,7 @@
 	border: 1px solid var(--border-primary);
 }
 .room-policy [value='apply'] {
-	background: var(--accent-600);
+	background: #be3c0d;
 	color: white;
 	border-color: transparent;
 }

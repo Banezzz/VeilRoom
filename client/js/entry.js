@@ -1,5 +1,6 @@
 import { getCurrentLanguage, setLanguage } from './util.i18n.js';
 import { toggleColorMode, resetColorModeToSystem } from './util.colorMode.js';
+import { readPreference, writePreference } from './util.storage.js';
 import { shortKind } from './online-invite.js';
 import { inviteKind } from './invite-codec.js';
 import { receiveInvitation } from './invitations.js';
@@ -33,6 +34,7 @@ function icon(name) {
 	return el;
 }
 function decorate() {
+	document.getElementById('back-btn')?.setAttribute('aria-label', t('关闭', 'Close'));
 	const theme = document.getElementById('door-theme');
 	if (!theme) return;
 	theme.dataset.icon = document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon';
@@ -207,8 +209,8 @@ export function installEntryForm(form) {
 			receiveInvitation(value, name.value.trim(), short);
 		} catch {
 			problem.textContent = t(
-				'请使用本站的完整邀请链接。',
-				'Use a complete invitation link from this site.'
+				'邀请链接不完整或格式错误，请重新复制本站链接。',
+				'Invalid invitation link. Copy the entire link from this site again.'
 			);
 		}
 		return true;
@@ -259,9 +261,9 @@ export function setupEntry() {
 		const lang = t('en', 'zh');
 		setLanguage(lang);
 		try {
-			const prefs = JSON.parse(localStorage.getItem('settings') || '{}');
+			const prefs = JSON.parse(readPreference('settings') || '{}');
 			prefs.language = lang;
-			localStorage.setItem('settings', JSON.stringify(prefs));
+			writePreference('settings', JSON.stringify(prefs));
 		} catch {
 			/* Session only. */
 		}

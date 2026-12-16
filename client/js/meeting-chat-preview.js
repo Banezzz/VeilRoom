@@ -97,9 +97,9 @@ export function chatPreview(chatArea, returnToStage, changed) {
 			const title = presenter.local ? tr('me') : presenter.name;
 			setText(name, title);
 			setText(fallback, Array.from(title)[0] || '?');
-			setText(status, tr(attached ? 'screen' : 'paused'));
+			setText(status, tr(presenter.sharePaused ? 'paused' : attached ? 'screen' : 'reconnecting'));
 			preview.classList.remove('is-speaking');
-			label(back, tr('meeting') + ' · ' + title);
+			label(back, [title, status.textContent, tr('meeting')].join(' '));
 			return;
 		}
 		const speaking = (p) => !!p && p.speaking && !p.muted && !p.listenOnly;
@@ -142,14 +142,14 @@ export function chatPreview(chatArea, returnToStage, changed) {
 						? 'connecting'
 						: speaking(peer)
 							? 'speaking'
-							: peer.muted
-								? 'muted'
-								: peer.listenOnly
-									? 'listener'
+							: peer.listenOnly
+								? 'listener'
+								: peer.muted
+									? 'muted'
 									: 'inMeeting'
 			)
 		);
-		label(back, tr('meeting') + ' · ' + title);
+		label(back, [title, status.textContent, tr('meeting')].join(' '));
 	}
 	// The dock moves when mobile composition ends. Keep the pointer target
 	// stable through click and leave keyboard navigation unchanged.

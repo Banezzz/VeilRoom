@@ -17,6 +17,7 @@ const translations = Array.from(document.querySelectorAll('[data-en]'), (el) => 
 ]);
 let chinese = navigator.language.startsWith('zh');
 let snapshot = null;
+const nodeDrafts = new Map();
 let accessCode = '';
 let request;
 let timer;
@@ -695,7 +696,10 @@ function render() {
 		);
 	if (!snapshot || !request) operations($('ops'), snapshot, t);
 	if (!snapshot || !request)
-		nodePanel($('node-panel'), snapshot, t, (edit) => load(undefined, edit));
+		nodePanel($('node-panel'), snapshot, t, (edit) => load(undefined, edit), nodeDrafts);
+	else
+		for (const button of $('node-panel').querySelectorAll('button:not([type="button"])'))
+			button.disabled = true;
 	const localOnly = snapshot?.mode === 'self-hosted' || snapshot?.cloudUnavailable === true;
 	$('cloud-report').hidden = localOnly;
 	$('notify').hidden = !('Notification' in window);
@@ -752,6 +756,7 @@ function schedule() {
 }
 
 function signOut() {
+	nodeDrafts.clear();
 	if ($('policy-dialog').open) $('policy-dialog').close();
 	currentLimit = undefined;
 	pendingLimit = undefined;

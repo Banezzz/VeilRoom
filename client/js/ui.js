@@ -23,9 +23,7 @@ import {
 import {
 	$id
 } from './util.dom.js';
-import {
-	closeSettingsPanel
-} from './util.settings.js';
+import { bindDrawers, closeMemberDrawer } from './navigation.js';
 import {
 	t, getCurrentLanguage
 } from './util.i18n.js';
@@ -38,7 +36,7 @@ import {
 
 // Module-level guard flags to prevent duplicate global event listeners
 // 模块级标志位，防止重复注册全局事件监听器
-let mobileGlobalListenersBound = false;
+
 let moreMenuGlobalListenerBound = false;
 let moreMenuAnimating = false;
 
@@ -69,12 +67,27 @@ function getConnectionStatusInfo(state) {
 	}
 }
 
+function roomStats(rd, state) {
+	const zh = getCurrentLanguage() === 'zh';
+	const peers = new Set((rd?.userList || []).map(user => user.clientId));
+	peers.delete(rd?.myId);
+	peers.delete(rd?.chat?.clientId);
+	const online = peers.size + 1;
+	const secured = state === 'connected'
+		? [...peers].filter(id => rd?.chat?.isPeerSecured?.(id)).length : 0;
+	const members = zh ? online + ' 人在线' : online + (online === 1 ? ' Member' : ' Members');
+	const info = getConnectionStatusInfo(state);
+	const label = zh ? `中继${info.label}${secured ? ' · 已加密 ' + secured : ''}`
+		: `Relay ${info.label.toLowerCase()}${secured ? ' · E2EE ' + secured : ''}`;
+	return { state: info.state, label, members };
+}
+
 // Update the live connection status badge in-place without re-rendering the header
 // 原地更新头部连接状态徽章，避免重绘整个标题栏
 export function updateConnectionStatusBadge(state) {
 	const badge = $id('connection-status-badge');
 	if (!badge) return;
-	const info = getConnectionStatusInfo(state);
+	const info = roomStats(roomsData[activeRoomIndex], state);
 	badge.className = `connection-status-badge status-${info.state}`;
 	badge.dataset.state = info.state;
 	const textEl = badge.querySelector('.connection-status-text');
@@ -131,7 +144,7 @@ function showFallbackCopy(text, prefix) {
 
 // Execute menu action with error handling
 // 执行菜单操作并处理错误
-async function executeMenuAction(action, closeMenuCallback) {
+async function executeMenuAction(action) {
 	try {
 		switch (action) {
 			case 'share':
@@ -152,8 +165,6 @@ async function executeMenuAction(action, closeMenuCallback) {
 	} catch (error) {
 		console.error('Menu action failed:', error);
 		window.addSystemMsg && window.addSystemMsg(t('action.action_failed', 'Action failed. Please try again.'));
-	} finally {
-		closeMenuCallback && closeMenuCallback();
 	}
 }
 
@@ -199,134 +210,48 @@ export function renderMainHeader() {
 	const headerEl = $id('main-header');
 	if (!headerEl) return;
 	const rd = roomsData[activeRoomIndex];
-	let roomName = rd ? rd.roomName : 'Room';
-	let onlineCount = rd && rd.userList ? rd.userList.length : 0;
-	if (rd && rd.userList && !rd.userList.some(u => u.clientId === rd.myId)) {
-		onlineCount += 1;
-	}
+	const zh = getCurrentLanguage() === 'zh';
+	const roomName = rd?.roomName || (zh ? '房间' : 'Room');
 	const safeRoomName = escapeHTML(roomName);
-	const statusInfo = getConnectionStatusInfo(rd ? rd.connectionState : 'connected');
+	const statusInfo = roomStats(rd, rd?.connectionState || 'connecting');
 	const safeStatusLabel = escapeHTML(statusInfo.label);
 
-	headerEl.innerHTML = `<button class="mobile-menu-btn" id="mobile-menu-btn" aria-label="Open Sidebar"><svg width="35px" height="35px" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><g id="SVGRepo_bgCarrier" stroke-width="0"></g><g id="SVGRepo_tracerCarrier" stroke-linecap="round" stroke-linejoin="round"></g><g id="SVGRepo_iconCarrier"><path fill-rule="evenodd" clip-rule="evenodd" d="M21.4498 10.275L11.9998 3.1875L2.5498 10.275L2.9998 11.625H3.7498V20.25H20.2498V11.625H20.9998L21.4498 10.275ZM5.2498 18.75V10.125L11.9998 5.0625L18.7498 10.125V18.75H14.9999V14.3333L14.2499 13.5833H9.74988L8.99988 14.3333V18.75H5.2498ZM10.4999 18.75H13.4999V15.0833H10.4999V18.75Z" fill="#808080"></path></g></svg></button><div class="main-header-center" id="main-header-center"><div class="main-header-flex"><div class="group-title group-title-bold">#${safeRoomName}</div><span class="main-header-members">${onlineCount} ${t('ui.members', 'members')}</span><span class="connection-status-badge status-${statusInfo.state}" id="connection-status-badge" data-state="${statusInfo.state}" role="status" aria-live="polite"><span class="connection-status-dot"></span><span class="connection-status-text">${safeStatusLabel}</span></span></div></div><div class="main-header-actions"><button class="more-btn" id="more-btn" aria-label="More Options"><svg width="35px" height="35px" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><g id="SVGRepo_bgCarrier" stroke-width="0"></g><g id="SVGRepo_tracerCarrier" stroke-linecap="round" stroke-linejoin="round"></g><g id="SVGRepo_iconCarrier"><circle cx="12" cy="6" r="1.5" fill="#808080"></circle><circle cx="12" cy="12" r="1.5" fill="#808080"></circle><circle cx="12" cy="18" r="1.5" fill="#808080"></circle></g></svg></button><button class="mobile-info-btn" id="mobile-info-btn" aria-label="Open Members"><svg width="35px" height="35px" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><g id="SVGRepo_bgCarrier" stroke-width="0"></g><g id="SVGRepo_tracerCarrier" stroke-linecap="round" stroke-linejoin="round"></g><g id="SVGRepo_iconCarrier"><path fill-rule="evenodd" clip-rule="evenodd" d="M16.0603 18.307C14.89 19.0619 13.4962 19.5 12 19.5C10.5038 19.5 9.10996 19.0619 7.93972 18.307C8.66519 16.7938 10.2115 15.75 12 15.75C13.7886 15.75 15.3349 16.794 16.0603 18.307ZM17.2545 17.3516C16.2326 15.5027 14.2632 14.25 12 14.25C9.73663 14.25 7.76733 15.5029 6.74545 17.3516C5.3596 15.9907 4.5 14.0958 4.5 12C4.5 7.85786 7.85786 4.5 12 4.5C16.1421 4.5 19.5 7.85786 19.5 12C19.5 14.0958 18.6404 15.9908 17.2545 17.3516ZM21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12ZM12 12C13.2426 12 14.25 10.9926 14.25 9.75C14.25 8.50736 13.2426 7.5 12 7.5C10.7574 7.5 9.75 8.50736 9.75 9.75C9.75 10.9926 10.7574 12 12 12ZM12 13.5C14.0711 13.5 15.75 11.8211 15.75 9.75C15.75 7.67893 14.0711 6 12 6C9.92893 6 8.25 7.67893 8.25 9.75C8.25 11.8211 9.92893 13.5 12 13.5Z" fill="#808080"></path></g></svg></button><div class="more-menu" id="more-menu"><div class="more-menu-item" data-action="share">${t('action.share', 'Share')}</div><div class="more-menu-item" data-action="privacy">${t("action.privacy","Privacy & security")}</div><div class="more-menu-item" data-action="clear">${t('action.clear_chat', 'Clear Chat & Cache')}</div><div class="more-menu-item" data-action="exit">${t('action.exit', 'Quit')}</div></div></div>`;
+	headerEl.innerHTML = `<button class="mobile-menu-btn" id="mobile-menu-btn" aria-label="${zh ? '打开侧栏' : 'Open Sidebar'}"><svg width="35px" height="35px" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><g id="SVGRepo_bgCarrier" stroke-width="0"></g><g id="SVGRepo_tracerCarrier" stroke-linecap="round" stroke-linejoin="round"></g><g id="SVGRepo_iconCarrier"><path fill-rule="evenodd" clip-rule="evenodd" d="M21.4498 10.275L11.9998 3.1875L2.5498 10.275L2.9998 11.625H3.7498V20.25H20.2498V11.625H20.9998L21.4498 10.275ZM5.2498 18.75V10.125L11.9998 5.0625L18.7498 10.125V18.75H14.9999V14.3333L14.2499 13.5833H9.74988L8.99988 14.3333V18.75H5.2498ZM10.4999 18.75H13.4999V15.0833H10.4999V18.75Z" fill="#808080"></path></g></svg></button><div class="main-header-center" id="main-header-center"><div class="main-header-flex"><button type="button" class="group-title group-title-bold" aria-haspopup="dialog" title="${safeRoomName}">#${safeRoomName}</button><span class="main-header-members" title="${zh ? '含自己' : 'Including you'}">${statusInfo.members}</span><span class="connection-status-badge status-${statusInfo.state}" id="connection-status-badge" data-state="${statusInfo.state}" role="status" aria-live="polite"><span class="connection-status-dot"></span><span class="connection-status-text">${safeStatusLabel}</span></span></div></div><div class="main-header-actions"><button class="more-btn" id="more-btn" aria-controls="more-menu" aria-expanded="false" aria-label="${zh ? '更多选项' : 'More Options'}"><svg width="35px" height="35px" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><g id="SVGRepo_bgCarrier" stroke-width="0"></g><g id="SVGRepo_tracerCarrier" stroke-linecap="round" stroke-linejoin="round"></g><g id="SVGRepo_iconCarrier"><circle cx="12" cy="6" r="1.5" fill="#808080"></circle><circle cx="12" cy="12" r="1.5" fill="#808080"></circle><circle cx="12" cy="18" r="1.5" fill="#808080"></circle></g></svg></button><button class="mobile-info-btn" id="mobile-info-btn" aria-label="${zh ? '打开成员列表' : 'Open Members'}"><svg width="35px" height="35px" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><g id="SVGRepo_bgCarrier" stroke-width="0"></g><g id="SVGRepo_tracerCarrier" stroke-linecap="round" stroke-linejoin="round"></g><g id="SVGRepo_iconCarrier"><path fill-rule="evenodd" clip-rule="evenodd" d="M16.0603 18.307C14.89 19.0619 13.4962 19.5 12 19.5C10.5038 19.5 9.10996 19.0619 7.93972 18.307C8.66519 16.7938 10.2115 15.75 12 15.75C13.7886 15.75 15.3349 16.794 16.0603 18.307ZM17.2545 17.3516C16.2326 15.5027 14.2632 14.25 12 14.25C9.73663 14.25 7.76733 15.5029 6.74545 17.3516C5.3596 15.9907 4.5 14.0958 4.5 12C4.5 7.85786 7.85786 4.5 12 4.5C16.1421 4.5 19.5 7.85786 19.5 12C19.5 14.0958 18.6404 15.9908 17.2545 17.3516ZM21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12ZM12 12C13.2426 12 14.25 10.9926 14.25 9.75C14.25 8.50736 13.2426 7.5 12 7.5C10.7574 7.5 9.75 8.50736 9.75 9.75C9.75 10.9926 10.7574 12 12 12ZM12 13.5C14.0711 13.5 15.75 11.8211 15.75 9.75C15.75 7.67893 14.0711 6 12 6C9.92893 6 8.25 7.67893 8.25 9.75C8.25 11.8211 9.92893 13.5 12 13.5Z" fill="#808080"></path></g></svg></button><div class="more-menu" id="more-menu"><button type="button" class="more-menu-item" data-action="share">${t('action.share', 'Share')}</button><button type="button" class="more-menu-item" data-action="privacy">${t("action.privacy","Privacy & security")}</button><button type="button" class="more-menu-item" data-action="clear">${t('action.clear_chat', 'Clear Chat & Cache')}</button><button type="button" class="more-menu-item" data-action="exit">${t('action.exit', 'Quit')}</button></div></div>`;
+	headerEl.querySelector('.group-title').onclick = () => showRoomName(roomName);
 	setupMoreBtnMenu();
 	setupMobileUIHandlers();
 }
 
-// Check if current viewport is mobile
-function isMobileViewport() {
-	return window.innerWidth <= 768;
-}
-
-// Update mobile header buttons and drawer visibility using current DOM elements
-function updateMobileBtnDisplay() {
-	const sidebar = document.getElementById('sidebar');
-	const rightbar = document.getElementById('rightbar');
-	const mobileMenuBtn = document.getElementById('mobile-menu-btn');
-	const mobileInfoBtn = document.getElementById('mobile-info-btn');
-	const sidebarMask = document.getElementById('mobile-sidebar-mask');
-	const rightbarMask = document.getElementById('mobile-rightbar-mask');
-
-	if (isMobileViewport()) {
-		if (mobileMenuBtn) mobileMenuBtn.style.display = 'flex';
-		if (mobileInfoBtn) mobileInfoBtn.style.display = 'flex';
-	} else {
-		if (mobileMenuBtn) mobileMenuBtn.style.display = 'none';
-		if (mobileInfoBtn) mobileInfoBtn.style.display = 'none';
-		if (sidebar) sidebar.classList.remove('mobile-open');
-		if (rightbar) rightbar.classList.remove('mobile-open');
-		if (sidebarMask) sidebarMask.classList.remove('active');
-		if (rightbarMask) rightbarMask.classList.remove('active');
-	}
-}
-
-// Global document click handler for closing sidebars (registered once)
-function handleGlobalSidebarClick(ev) {
-	const sidebar = document.getElementById('sidebar');
-	const rightbar = document.getElementById('rightbar');
-	const settingsSidebar = document.getElementById('settings-sidebar');
-	const mobileMenuBtn = document.getElementById('mobile-menu-btn');
-	const mobileInfoBtn = document.getElementById('mobile-info-btn');
-	const sidebarMask = document.getElementById('mobile-sidebar-mask');
-	const rightbarMask = document.getElementById('mobile-rightbar-mask');
-	const settingsBtn = $id('settings-btn');
-	const settingsBackBtn = $id('settings-back-btn');
-
-	const isSettingsButtonClick = settingsBtn && settingsBtn.contains(ev.target);
-	const isSettingsBackButtonClick = settingsBackBtn && settingsBackBtn.contains(ev.target);
-
-	if (settingsSidebar && (settingsSidebar.classList.contains('open') || settingsSidebar.classList.contains('mobile-open'))) {
-		if (!settingsSidebar.contains(ev.target) && !isSettingsButtonClick && !isSettingsBackButtonClick) {
-			closeSettingsPanel();
-		}
-	}
-
-	if (isMobileViewport()) {
-		if (sidebar && sidebar.classList.contains('mobile-open')) {
-			const isMenuBtnClick = mobileMenuBtn && mobileMenuBtn.contains(ev.target);
-			if (!sidebar.contains(ev.target) && !isMenuBtnClick) {
-				sidebar.classList.remove('mobile-open');
-				if (sidebarMask) sidebarMask.classList.remove('active');
-			}
-		}
-		if (rightbar && rightbar.classList.contains('mobile-open')) {
-			const isInfoBtnClick = mobileInfoBtn && mobileInfoBtn.contains(ev.target);
-			if (!rightbar.contains(ev.target) && !isInfoBtnClick) {
-				rightbar.classList.remove('mobile-open');
-				if (rightbarMask) rightbarMask.classList.remove('active');
-			}
-		}
-	}
-}
-
-// Setup mobile UI event handlers
-// 设置移动端 UI 事件处理
 export function setupMobileUIHandlers() {
-	const sidebar = document.getElementById('sidebar');
-	const rightbar = document.getElementById('rightbar');
-	const settingsSidebar = document.getElementById('settings-sidebar');
-	const mobileMenuBtn = document.getElementById('mobile-menu-btn');
-	const mobileInfoBtn = document.getElementById('mobile-info-btn');
-	const sidebarMask = document.getElementById('mobile-sidebar-mask');
-	const rightbarMask = document.getElementById('mobile-rightbar-mask');
-
-	updateMobileBtnDisplay();
-
-	if (mobileMenuBtn && sidebar && sidebarMask) {
-		mobileMenuBtn.onclick = function(e) {
-			e.stopPropagation();
-			sidebar.classList.add('mobile-open');
-			sidebarMask.classList.add('active');
-		};
-		sidebarMask.onclick = function() {
-			if (settingsSidebar && settingsSidebar.classList.contains('mobile-open')) {
-				closeSettingsPanel();
-			} else {
-				sidebar.classList.remove('mobile-open');
-				sidebarMask.classList.remove('active');
-			}
-		};
-	}
-
-	if (mobileInfoBtn && rightbar && rightbarMask) {
-		mobileInfoBtn.onclick = function(e) {
-			e.stopPropagation();
-			rightbar.classList.add('mobile-open');
-			rightbarMask.classList.add('active');
-		};
-		rightbarMask.onclick = function() {
-			rightbar.classList.remove('mobile-open');
-			rightbarMask.classList.remove('active');
-		};
-	}
-
-	// Register window/document listeners ONCE to prevent memory/handler leaks across re-renders
-	if (!mobileGlobalListenersBound) {
-		mobileGlobalListenersBound = true;
-		window.addEventListener('resize', updateMobileBtnDisplay);
-		document.addEventListener('click', handleGlobalSidebarClick);
-	}
+	bindDrawers();
 }
+
+function showRoomName(name) {
+	const dialog = document.createElement('dialog');
+	dialog.className = 'room-name-dialog';
+	dialog.setAttribute('aria-label', t('ui.node_name', 'Room Name'));
+	const title = document.createElement('strong');
+	title.textContent = name;
+	title.dir = 'auto';
+	const close = document.createElement('button');
+	close.textContent = t('security.close', 'Close');
+	close.onclick = () => dialog.close();
+	dialog.append(title, close);
+	dialog.addEventListener('close', () => dialog.remove(), { once: true });
+	document.body.append(dialog);
+	dialog.showModal();
+}
+
+function refreshSelfRole() {
+	const role = document.querySelector('#member-list .me .self-role');
+	if (!role) return;
+	const state = roomsData[activeRoomIndex]?.call?.state?.();
+	const zh = getCurrentLanguage() === 'zh';
+	role.textContent = state?.isOwner ? (zh ? '房主' : 'Host') : (zh ? '成员' : 'Member');
+}
+
+// Ownership can change independently of the chat roster.
+let roleObserver;
 
 // Render the user/member list
 // 渲染用户/成员列表
@@ -336,8 +261,14 @@ export function renderUserList(updateHeader = false) {
 	userListEl.innerHTML = '';
 	const rd = roomsData[activeRoomIndex];
 	if (!rd) return;
-	const me = rd.userList.find(u => u.clientId === rd.myId);
-	const others = rd.userList.filter(u => u.clientId !== rd.myId);
+	const selfId = rd.myId || rd.chat?.clientId;
+	const me = rd.userList.find(u => u.clientId === selfId) || { clientId: selfId, userName: rd.myUserName };
+	const others = rd.userList.filter(u => u.clientId !== selfId);
+	const zh = getCurrentLanguage() === 'zh';
+	const target = rd.privateChatTargetName;
+	document.querySelector('.input-message-input[role="textbox"]')?.setAttribute('aria-label',
+		target ? (zh ? '私聊 ' : 'Private message to ') + target : (zh ? '发送给全房间' : 'Message everyone'));
+	roleObserver?.disconnect();
 	if (others.length > 0) {
 		rd._emptyRoomNoticeShown = false;
 	}
@@ -348,7 +279,29 @@ export function renderUserList(updateHeader = false) {
 		tip.textContent = t('ui.start_private_chat', '选择用户开始私信');
 		userListEl.appendChild(tip);
 	}
-	if (me) userListEl.appendChild(createUserItem(me, true));
+	const self = createUserItem(me, true);
+	userListEl.appendChild(self);
+	if (!others.length) {
+		const role = document.createElement('span');
+		role.className = 'self-role';
+		self.querySelector('.member-info').append(role);
+		refreshSelfRole();
+		const host = $id('call-host-actions');
+		if (host) {
+			roleObserver ??= new MutationObserver(refreshSelfRole);
+			roleObserver.observe(host, { attributeFilter: ['hidden'] });
+		}
+		const invite = document.createElement('button');
+		invite.type = 'button';
+		invite.className = 'member-invite';
+		const empty = document.createElement('p');
+		empty.className = 'member-wait';
+		empty.textContent = zh ? '其他成员尚未加入' : 'Waiting for others to join';
+		userListEl.append(empty);
+		invite.textContent = zh ? '邀请成员' : 'Invite members';
+		invite.onclick = () => { closeMemberDrawer(); executeMenuAction('share'); };
+		userListEl.append(invite);
+	}
 	others.forEach(u => userListEl.appendChild(createUserItem(u, false)));
 	if (updateHeader) {
 		renderMainHeader()
@@ -413,7 +366,21 @@ export function createUserItem(user, isMe) {
 				});
 			});
 		}
-		div.onclick = () => togglePrivateChat(user.clientId, rawName);
+		const info = div.querySelector('.member-info');
+		info.tabIndex = 0;
+		info.setAttribute('role', 'button');
+		info.setAttribute('aria-pressed', String(!!isPrivateTarget));
+		info.setAttribute('aria-label', t('ui.private_message_to', 'Private message to') + ' ' + rawName);
+		info.onkeydown = (event) => {
+			if (event.key === 'Enter' || event.key === ' ') {
+				event.preventDefault();
+				info.click();
+			}
+		};
+		div.onclick = () => {
+			togglePrivateChat(user.clientId, rawName);
+			closeMemberDrawer();
+		};
 	}
 	return div;
 }
@@ -427,6 +394,9 @@ function openMoreMenu() {
 	menu.classList.remove('close');
 	menu.offsetHeight; // Force reflow for transition
 	menu.classList.add('open');
+	menu.removeAttribute('inert');
+	$id('more-btn')?.setAttribute('aria-expanded', 'true');
+	menu.querySelector('button')?.focus({preventScroll: true});
 }
 
 // Close the current 'more' menu
@@ -436,9 +406,11 @@ function closeMoreMenu() {
 	moreMenuAnimating = true;
 	menu.classList.remove('open');
 	menu.classList.add('close');
+	menu.setAttribute('inert', '');
+	$id('more-btn')?.setAttribute('aria-expanded', 'false');
 	setTimeout(() => {
 		const currentMenu = $id('more-menu');
-		if (currentMenu && currentMenu.classList.contains('close')) {
+		if (currentMenu === menu && currentMenu.classList.contains('close')) {
 			currentMenu.style.display = 'none';
 		}
 		moreMenuAnimating = false;
@@ -476,7 +448,9 @@ export function setupMoreBtnMenu() {
 		const item = e.target.closest('.more-menu-item');
 		if (item) {
 			const action = item.dataset.action;
-			executeMenuAction(action, closeMoreMenu);
+			closeMoreMenu();
+			btn.focus();
+			executeMenuAction(action);
 		}
 	};
 
@@ -805,9 +779,13 @@ export function generateLoginForm(isModal = false) {
 export function openLoginModal() {
 	const modal = document.createElement('div');
 	modal.className = 'login-modal';
-	modal.innerHTML = `<div class="login-modal-bg"></div><div class="login-modal-card"><button class="login-modal-close login-modal-close-abs">&times;</button><h1>${t('ui.enter_node', 'Enter a Room')}</h1><form id="login-form-modal">${generateLoginForm(true)}</form></div>`;
+	modal.innerHTML = `<div class="login-modal-bg"></div><div class="login-modal-card"><button class="login-modal-close login-modal-close-abs" aria-label="${t('security.close', 'Close')}">&times;</button><h1>${t('ui.enter_node', 'Enter a Room')}</h1><form id="login-form-modal">${generateLoginForm(true)}</form></div>`;
 	document.body.appendChild(modal);
 	modal.querySelector('.login-modal-close').onclick = () => modal.remove();
+	modal.addEventListener('keydown', event => {
+		if (event.key === 'Escape' && !event.isComposing && !document.querySelector('dialog[open]')) modal.remove();
+	});
+	modal.querySelector('input')?.focus();
 	setupLoginFormControls(modal, '-modal');
 	const form = modal.querySelector('#login-form-modal');
 	form.addEventListener('submit', loginFormHandler(modal));

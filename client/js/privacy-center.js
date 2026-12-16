@@ -1,5 +1,6 @@
+import { isMemoryOnly, readPreference, writePreference } from './util.storage.js';
 import { bindVerification, buildStatus } from './release-dialog.js';
-import { getCurrentLanguage } from './util.i18n.js';
+import { getCurrentLanguage, t as translate } from './util.i18n.js';
 import { emergencyExit } from './chat-expiry.js';
 import '../css/private-dialog.css';
 
@@ -15,7 +16,7 @@ function valid(values) {
 }
 function load() {
 	try {
-		const v = JSON.parse(localStorage.getItem(key));
+		const v = JSON.parse(readPreference(key));
 		if (valid(v)) return v;
 	} catch {
 		/* Preferences may be disabled. */
@@ -202,6 +203,7 @@ export function showPrivacy() {
 	view.className = 'private-dialog privacy-center';
 	view.innerHTML = `<header><h2>${t('隐私与安全', 'Privacy & security')}</h2><button type="button" class="dismiss" aria-label="${t('关闭', 'Close')}">×</button></header>
 		<div class="trust-overview"></div>
+		<p class="storage-warning warning" role="status" ${isMemoryOnly() ? '' : 'hidden'}>${translate('storage.memory_only')}</p>
 		<dl></dl><button type="button" class="verify-release"></button><p class="last-change" role="status"></p>
 		<p>${t('可在成员列表核对身份验证码。通话状态不包含入会前设备测试。本应用无法阻止对方自行录制。', 'Compare verification codes in People. Call indicators exclude preflight checks. Participants may still record independently.')}</p>
 		<details class="capture-status" open><summary>${t('当前采集与处理', 'Active capture and effects')}</summary><dl></dl></details>
@@ -247,11 +249,7 @@ export function showPrivacy() {
 			return;
 		}
 		keys = next;
-		try {
-			localStorage.setItem(key, JSON.stringify(keys));
-		} catch {
-			/* In-memory preferences still work. */
-		}
+		writePreference(key, JSON.stringify(keys));
 		view.close();
 	};
 	view.querySelector('.dismiss').onclick = () => view.close();

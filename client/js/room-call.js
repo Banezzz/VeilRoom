@@ -8,7 +8,7 @@ import { createCollaboration } from './meeting-tools-session.js';
 import { clearOnMeetingLeave, dismissChatNotifications } from './chat-expiry.js';
 import { showInvitations } from './invitations.js';
 import { createLocalAudio } from './local-audio.js';
-import { supportsMedia } from './call-media.js';
+import { supportsDisplayCapture, supportsMedia } from './call-media.js';
 import { getCurrentLanguage } from './util.i18n.js';
 import { meshConfig, meshPeer } from './call-mesh.js';
 // A room can outlive a deployment. Load its SFU code with the checked entry
@@ -31,6 +31,23 @@ const cameraConstraint = (id, facing) =>
 	facing ? { ...camera, facingMode: { exact: facing } } : constraint(camera, id);
 const mediaError = () =>
 	text('请检查设备、浏览器权限及 HTTPS 连接。', 'Check devices, browser permissions and HTTPS.');
+function displayError(name) {
+	switch (name) {
+		case 'NotSupportedError':
+			return text('此浏览器只能观看他人共享的屏幕。', 'This browser can only view shared screens.');
+		case 'AbortError':
+			return text('已取消选择共享来源。', 'Screen selection cancelled.');
+		case 'NotAllowedError':
+		case 'SecurityError':
+			// Some browsers use NotAllowedError for closing the picker as well.
+			return text(
+				'未授权屏幕共享。若未主动取消，请检查浏览器和系统权限。',
+				'Screen sharing was not granted. If you did not cancel, check browser and system permissions.'
+			);
+		default:
+			return text('无法捕获屏幕，请重新选择共享来源。', 'Cannot capture the screen. Choose a source again.');
+	}
+}
 const networkError = () =>
 	text(
 		'无法建立加密通话，请检查网络后重试。',
@@ -83,12 +100,14 @@ export function createRoomCall(room, render, available) {
 			s?.phase === 'active'
 				? [s.local, ...s.peers.values()].map((p) => {
 						const presenting = p.screen && presentingNow(p.id);
+						const sharePaused = p === s.local ? s.screenPaused || s.suspended : p.sharePaused;
 						return {
 							id: p.id,
 							local: p === s.local,
 							name: p.name,
 							stream: p.stream,
-							screenStream: presenting && !p.sharePaused ? p.screenStream : null,
+							screenStream: presenting && !sharePaused ? p.screenStream : null,
+							sharePaused: !!(presenting && sharePaused),
 							muted: p.muted,
 							speaking: !!p.speaking,
 							connected: p.connected,
@@ -146,6 +165,7 @@ export function createRoomCall(room, render, available) {
 				name: u.username || u.userName || u.name,
 			})),
 			supported,
+			displayCaptureSupported: supportsDisplayCapture(),
 			voiceSupported,
 			phase: s?.phase || 'idle',
 			tryingRelay: !!s?.tryingRelay,
@@ -185,6 +205,7 @@ export function createRoomCall(room, render, available) {
 			captionSupported: canCaption(),
 			listenOnly: !!s?.local?.listenOnly,
 			reconnecting: !!s?.reconnecting,
+			suspended: !!s?.suspended,
 			pinned: s?.pinned || null,
 			muteRequested: !!s?.muteRequested,
 		};
@@ -1550,10 +1571,16 @@ export function createRoomCall(room, render, available) {
 		if (s.local.screen && !replace) return stopShare(s, true);
 		if (!replace && s.busy?.kind === 'screen') {
 			cancelCapture(s, 'screen');
+			error = displayError('AbortError');
 			render();
 			return;
 		}
 		if (s.reconnecting || s.busy) return;
+		if (!supportsDisplayCapture()) {
+			error = displayError('NotSupportedError');
+			render();
+			return;
+		}
 		if (!owner() && !m.policy.allowShare) return;
 		if (!presentingNow(self()) && (m.presenters?.length || 0) >= (m.policy.multiShare ? 2 : 1)) {
 			error = messageFor('presenter');
@@ -1648,7 +1675,8 @@ export function createRoomCall(room, render, available) {
 			if (granted && s.screenStream === media) return fail(s, networkError());
 			if (granted && !s.local.screen)
 				controller.command('unshare', { meetingId: s.meetingId }).catch(() => {});
-			if (e.name !== 'AbortError') error = media ? messageFor(e.message) : mediaError();
+			if (!media || e.name === 'AbortError') error = displayError(e.name);
+			else error = messageFor(e.message);
 		} finally {
 			s.busy = null;
 			render();

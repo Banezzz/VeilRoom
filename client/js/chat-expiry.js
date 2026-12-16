@@ -1,4 +1,4 @@
-import { forgetActions, visibleBubble } from './chat-actions.js';
+import { clearDrafts, forgetActions, visibleBubble } from './chat-actions.js';
 import { roomsData, activeRoomIndex, renderRooms, exitRoom } from './room.js';
 import { clearRoomFileTransfers, forgetFileTransfer } from './util.file.js';
 import { getCurrentLanguage } from './util.i18n.js';
@@ -180,6 +180,7 @@ export function forgetMessage(msg) {
 
 export function clearRoomHistory(room) {
 	if (!room?.messages) return;
+	clearDrafts(room);
 	for (const msg of room.messages) forgetMessage(msg);
 	room.messages.length = 0;
 	room._emptyRoomNoticeShown = false;

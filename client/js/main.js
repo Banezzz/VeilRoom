@@ -1,4 +1,4 @@
-import { nextNote, storedNote } from './chat-actions.js';
+import { hasRecipients, nextNote, storedNote } from './chat-actions.js';
 // 导入 NodeCrypt 模块（加密功能模块）
 // Import the NodeCrypt module (used for encryption)
 import './NodeCrypt.js';
@@ -42,7 +42,7 @@ import {
 	initSettings,         // 初始化设置 / Initialize settings
 	notifyMessage         // 通知信息提示 / Display notification message
 } from './util.settings.js';
-import { t, updateStaticTexts } from './util.i18n.js';
+import { getCurrentLanguage, t, updateStaticTexts } from './util.i18n.js';
 
 // 从 util.theme.js 中导入主题功能函数
 // Import theme functions from util.theme.js
@@ -236,7 +236,6 @@ function startRoom() {
 	// Setup image paste functionality
 	const imagePasteHandler = setupImagePaste('.input-message-input');
 	window.addEventListener('nodecrypt:discard-draft', () => {
-		input?.replaceChildren();
 		imagePasteHandler?.clearImages();
 		autoGrowInput();
 	});
@@ -256,19 +255,12 @@ function startRoom() {
 	// Show a one-time notice per empty-room period when sending without online peers
 	// 房间内暂无其他在线成员时，每个空房周期提示一次消息不会离线留存
 	function maybeNotifyEmptyRoom(rd) {
-		if (!rd) return;
-		const hasPeers = Array.isArray(rd.userList) && (
-			rd.myId !== null && rd.myId !== undefined
-				? rd.userList.some(u => u.clientId !== rd.myId)
-				: rd.userList.length > 0
-		);
-		if (hasPeers) {
-			rd._emptyRoomNoticeShown = false;
-			return;
-		}
+		if (!rd || hasRecipients(rd) || rd.failedPeerIds.size) return;
 		if (!rd._emptyRoomNoticeShown) {
 			rd._emptyRoomNoticeShown = true;
-			addSystemMsg(t('system.empty_room_notice', 'No other online members in this room. Messages are not stored for offline users.'));
+			addSystemMsg(getCurrentLanguage() === 'zh'
+				? '暂无已验证成员。消息仅在本机可见，不会补发。'
+				: 'No authenticated members yet. Messages stay on this device and will not be forwarded later.');
 		}
 	}
 
@@ -277,6 +269,7 @@ function startRoom() {
 	function sendPrivatePayload(rd, msgType, data, isFile = false, targetOverride = null, note = null) {
 		const targetId = targetOverride ? targetOverride.targetId : rd.privateChatTargetId;
 		const targetName = targetOverride ? targetOverride.targetName : rd.privateChatTargetName;
+		if (rd.privateChatPaused && targetId === rd.privateChatTargetId) return false;
 		if (!targetId || typeof rd.chat.isPeerSecured !== 'function' || !rd.chat.isPeerSecured(targetId)) {
 			const failedPrefix = isFile
 				? t('system.private_file_failed', 'Cannot send private file to')
@@ -306,6 +299,7 @@ function startRoom() {
 			return false;
 		}
 
+		if (rd.privateChatPaused || input?.closest('[inert]')) return false;
 		if (typeof rd.chat.isOpen === 'function' && !rd.chat.isOpen()) {
 			addSystemMsg(t('system.not_connected', 'Not connected to room. Waiting to reconnect...'));
 			return false;
@@ -391,6 +385,13 @@ function startRoom() {
 	// Add click event for send button
 	const sendButton = document.querySelector('.send-message-btn');
 	if (sendButton) {
+		const labelSend = () => {
+			const label = getCurrentLanguage() === 'zh' ? '发送消息' : 'Send message';
+			sendButton.setAttribute('aria-label', label);
+			sendButton.title = label;
+		};
+		labelSend();
+		window.addEventListener('languageChange', labelSend);
 		sendButton.addEventListener('click', sendMessage);
 		if (sendButton.tagName !== 'BUTTON') {
 			sendButton.setAttribute('role','button');

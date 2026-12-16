@@ -23,7 +23,7 @@ function makeTile() {
 		<div class="call-caption">
 			<button type="button" class="call-connection">${icon('wifi')}</button>
 			<span class="call-levels" aria-hidden="true">${icon('wave')}</span>
-			<span class="call-mic-off" hidden>${icon('mic')}</span>
+			<span class="call-mic-off" role="img" hidden>${icon('mic')}</span>
 			<bdi class="call-name"></bdi>
 			<span class="call-state"></span>
 		</div>`;
@@ -324,7 +324,7 @@ export function createGallery(get, actions, onNetwork) {
 			next
 				? (next.local ? tr('me') : next.name) +
 						' · ' +
-						tr(next.local && state.screenPaused ? 'paused' : 'screen')
+						tr(next.sharePaused ? 'paused' : 'screen')
 				: ''
 		);
 		const mode =
@@ -423,7 +423,7 @@ export function createGallery(get, actions, onNetwork) {
 			else if (p.listenOnly) info.push(tr('listener'));
 			else if (p.muted) info.push(tr('muted'));
 			else if (p.speaking) info.push(tr('speaking'));
-			if (p.screen) info.push(tr('screen'));
+			if (p.screen) info.push(tr(p.sharePaused ? 'paused' : 'screen'));
 			setText(status, info.join(' · '));
 			const details = qualityText(p.quality);
 			quality.hidden = !details;

@@ -1,5 +1,6 @@
 ﻿// NodeCrypt core cryptographic client for secure chat (Full Post-Quantum E2EE v2 + Relay PQ v3)
 
+import { persistItem } from './util.storage.js';
 import {
 	CIPHER_SUITE_LABEL,
 	deriveRoomPasswordKey,
@@ -1268,16 +1269,10 @@ class NodeCrypt {
 	}
 
 	_persistServerKey(serverSigPub) {
-		this.logEvent('persistServerKey', 'Stored server ML-DSA-65 public key');
-		if (typeof localStorage !== 'undefined') {
-			try {
-				localStorage.removeItem(this.SERVER_KEY_STORAGE);
-				localStorage.setItem(this.SERVER_KEY_STORAGE, serverSigPub);
-			} catch {
-				/* ignore storage errors */
-			}
-		}
 		this.config.serverSigPub = serverSigPub;
+		if (persistItem(this.SERVER_KEY_STORAGE, serverSigPub)) {
+			this.logEvent('persistServerKey', 'Stored server ML-DSA-65 public key');
+		}
 	}
 }
 

@@ -1,0 +1,98 @@
+.chat-delivery-status {
+	flex-basis: 100%;
+	overflow-wrap: anywhere;
+	color: var(--text-primary);
+}
+.chat-delivery {
+	display: block;
+	font-size: 12px;
+	font-weight: 600;
+	margin-top: 4px;
+}
+.chat-input-area :is(.send-message-btn[aria-disabled='true'], .chat-attach-btn:disabled) {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+dialog.img-modal-bg {
+	width: 100%;
+	height: 100%;
+	max-width: none;
+	max-height: none;
+	padding: 0;
+	margin: 0;
+	border: none;
+	overflow: hidden;
+	overscroll-behavior: contain;
+}
+dialog.img-modal-bg::backdrop {
+	background: transparent;
+}
+.img-modal-bg .img-modal-content {
+	height: 100%;
+}
+.img-modal-bg .img-modal-content img {
+	max-width: 94vw;
+	max-height: 80dvh;
+	touch-action: none;
+}
+.img-modal-bg .img-modal-close {
+	top: calc(12px + env(safe-area-inset-top));
+	color: white;
+}
+.img-zoom {
+	position: absolute;
+	bottom: calc(12px + env(safe-area-inset-bottom));
+	display: flex;
+	background: rgb(0 0 0 / 75%);
+	border-radius: 12px;
+}
+.img-zoom button {
+	color: white;
+	border: none;
+	background: transparent;
+	font-size: 18px;
+	min-width: 48px;
+	min-height: 44px;
+	cursor: pointer;
+}
+.img-modal-bg button:focus-visible,
+#chat-area .bubble-img:focus-visible {
+	outline: 3px solid var(--accent-500);
+	outline-offset: 2px;
+}
+
+.note-bar .note-audience:enabled {
+	padding-inline: 8px;
+	background: #e0f4ec;
+	color: #125843;
+	font-weight: 650;
+}
+.audience-avatar {
+	display: inline-grid;
+	place-items: center;
+	border-radius: 50%;
+	width: 21px;
+	height: 21px;
+	margin-inline-end: 6px;
+	background: #17624f;
+	color: white;
+	vertical-align: middle;
+}
+[data-theme='dark'] .note-bar .note-audience:enabled {
+	background: #173e35;
+	color: #a8f0d9;
+}
+.note-bar.paused .note-audience:enabled {
+	background: #8c3419;
+	color: white;
+}
+.note-bar .chat-delivery-status {
+	line-height: 1.5;
+	padding: 5px 8px;
+	border-inline-start: 3px solid #e9652d;
+	background: var(--bg-secondary);
+	border-radius: 4px;
+}
+#chat-container .chat-input-area.private-mode .send-message-btn {
+	background: #17624f;
+}

@@ -19,7 +19,6 @@ import {
 	$id,
 	createElement,
 	on,
-	off,
 	addClass,
 	removeClass
 } from './util.dom.js';
@@ -27,7 +26,7 @@ import {
 	formatFileSize, updateFileProgress
 } from './util.file.js';
 import {
-	t
+	getCurrentLanguage, t
 } from './util.i18n.js';
 
 // Copy icon SVG for message bubbles
@@ -130,6 +129,7 @@ export function addMsg(text, isHistory = false, msgType = 'text', timestamp = nu
 		class: className
 	}, `<span class="bubble-content">${contentHtml}</span><span class="bubble-meta">${time}</span><button class="bubble-copy-btn" title="${copyBtnLabel}" aria-label="${copyBtnLabel}">${COPY_ICON_SVG}</button>`);
 	chatArea.appendChild(div);
+	prepareImages(div);
 	bindBubble(record, div);
 	if (className.includes('file-bubble') && window.fileTransfers?.get(text.fileId)?.retry) updateFileProgress(text.fileId);
 	bindActions(roomsData.at(activeRoomIndex), record, div);
@@ -226,6 +226,7 @@ export function addOtherMsg(msg, userName = '', _avatar = '', isHistory = false,
 	}
 	const follow = !isHistory && nearBottom(chatArea);
 	chatArea.appendChild(bubbleWrap);
+	prepareImages(bubbleWrap);
 	bindBubble(record, bubbleWrap);
 	bindActions(roomsData.at(activeRoomIndex), record, bubbleWrap);
 	if (!isHistory) afterMessage(chatArea, follow);
@@ -347,95 +348,120 @@ export function setupMessageCopy() {
 	});
 }
 
-// Setup image preview functionality
-// 设置图片预览功能
-export function setupImagePreview() {
-	on($id('chat-area'), 'click', function(e) {
-		const target = e.target;
-		if (target.tagName === 'IMG' && target.closest('.bubble-content')) {
-			showImageModal(target.src, target)
-		}
-	})
+const label = (zh, en) => getCurrentLanguage() === 'zh' ? zh : en;
+
+function prepareImages(node) {
+	for (const image of node.querySelectorAll('.bubble-img')) {
+		image.tabIndex = 0;
+		image.setAttribute('role', 'button');
+		image.setAttribute('aria-haspopup', 'dialog');
+		image.alt = label('预览图片', 'Preview image');
+		image.setAttribute('aria-label', image.alt);
+	}
 }
 
-// Show the image modal
-// 显示图片模态框
+export function setupImagePreview() {
+	const area = $id('chat-area');
+	const open = (event) => {
+		if (!event.target.matches('img.bubble-img')) return;
+		event.preventDefault();
+		showImageModal(event.target.src, event.target);
+	};
+	on(area, 'click', open);
+	on(area, 'keydown', event => {
+		if (!event.repeat && (event.key === 'Enter' || event.key === ' ')) open(event);
+	});
+}
+
 export function showImageModal(src, target) {
-	const modal = createElement('div', {
-		class: 'img-modal-bg'
-	}, `<div class="img-modal-blur"></div><div class="img-modal-content img-modal-content-overflow"><img class="img-modal-img"/><span class="img-modal-close">&times;</span></div>`);
-	document.body.appendChild(modal);
+	const opener = target || document.activeElement;
+	const modal = createElement('dialog', {
+		class: 'img-modal-bg',
+		'aria-label': label('图片预览', 'Image preview')
+	}, `<div class="img-modal-content img-modal-content-overflow">
+		<img class="img-modal-img" draggable="false">
+		<button type="button" class="img-modal-close" autofocus>×</button>
+		<div class="img-zoom"></div>
+	</div>`);
 	const img = $('img', modal);
 	img.src = src;
-	let scale = 1;
-	let isDragging = false;
-	let lastX = 0,
-		lastY = 0;
-	let offsetX = 0,
-		offsetY = 0;
-	img.ondragstart = function(e) {
-		e.preventDefault()
-	};
-	on(img, 'wheel', function(ev) {
-		ev.preventDefault();
-		scale += ev.deltaY < 0 ? 0.1 : -0.1;
-		scale = Math.max(0.2, Math.min(5, scale));
-		if (scale === 1) {
-			offsetX = 0;
-			offsetY = 0
-		}
-		updateTransform()
-	});
-
-	function updateTransform() {
-		img.style.transform = `translate(${offsetX}px,${offsetY}px)scale(${scale})`;
-		img.style.cursor = scale > 1 ? (isDragging ? 'grabbing' : 'grab') : 'zoom-in'
-	}
-	on(img, 'mousedown', function(ev) {
-		if (scale <= 1) return;
-		isDragging = true;
-		lastX = ev.clientX;
-		lastY = ev.clientY;
-		img.style.cursor = 'grabbing';
-		document.body.style.userSelect = 'none'
-	});
-
-	function onMouseMove(ev) {
-		if (!isDragging) return;
-		offsetX += ev.clientX - lastX;
-		offsetY += ev.clientY - lastY;
-		lastX = ev.clientX;
-		lastY = ev.clientY;
-		updateTransform()
-	}
-
-	function onMouseUp() {
-		if (isDragging) {
-			isDragging = false;
-			img.style.cursor = 'grab';
-			document.body.style.userSelect = ''
-		}
-	}
-	on(window, 'mousemove', onMouseMove);
-	on(window, 'mouseup', onMouseUp);
-	on(img, 'dblclick', function() {
-		scale = 1;
-		offsetX = 0;
-		offsetY = 0;
-		updateTransform()
-	});
+	img.alt = label('预览图片', 'Image preview');
+	const close = $('.img-modal-close', modal);
+	close.setAttribute('aria-label', label('关闭预览', 'Close preview'));
 	const cleanup = () => {
+		if (!modal.isConnected) return;
 		detach?.();
 		img.removeAttribute('src');
+		if (modal.open) modal.close();
 		modal.remove();
-		off(window, 'mousemove', onMouseMove);
-		off(window, 'mouseup', onMouseUp);
-		document.body.style.userSelect = ''
+		if (opener?.isConnected) opener.focus({ preventScroll: true });
 	};
 	const detach = target && bindPreview(target, cleanup);
-	on(modal, 'click', (e) => { if (e.target === modal) cleanup(); });
-	on($('.img-modal-close', modal), 'click', cleanup);
-	updateTransform()
+	on(close, 'click', cleanup);
+	on(modal, 'cancel', cleanup);
+	on(modal, 'close', cleanup);
+	on(modal, 'click', e => {
+		if (e.target === modal || e.target.classList.contains('img-modal-content')) cleanup();
+	});
+
+	let scale = 1, x = 0, y = 0;
+	const pointers = new Map();
+	function transform(value, dx = 0, dy = 0) {
+		scale = Math.min(5, Math.max(1, value));
+		const limitX = img.offsetWidth * (scale - 1) / 2;
+		const limitY = img.offsetHeight * (scale - 1) / 2;
+		x = Math.max(-limitX, Math.min(limitX, x + dx));
+		y = Math.max(-limitY, Math.min(limitY, y + dy));
+		img.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
+		img.style.cursor = scale > 1 ? 'grab' : 'zoom-in';
+	}
+	for (const [symbol, name, action] of [
+		['−', label('缩小', 'Zoom out'), () => transform(scale - 0.5)],
+		['1:1', label('重置缩放', 'Reset zoom'), () => transform(1)],
+		['+', label('放大', 'Zoom in'), () => transform(scale + 0.5)]
+	]) {
+		const button = createElement('button', { type: 'button', 'aria-label': name }, symbol);
+		on(button, 'click', action);
+		$('.img-zoom', modal).append(button);
+	}
+	on(modal, 'keydown', e => {
+		const actions = {
+			Escape: cleanup, '+': () => transform(scale + 0.5), '-': () => transform(scale - 0.5),
+			'0': () => transform(1), ArrowLeft: () => transform(scale, 40),
+			ArrowRight: () => transform(scale, -40), ArrowUp: () => transform(scale, 0, 40),
+			ArrowDown: () => transform(scale, 0, -40)
+		};
+		if (e.ctrlKey || e.metaKey || !Object.hasOwn(actions, e.key)) return;
+		e.preventDefault();
+		e.stopPropagation();
+		Reflect.get(actions, e.key)();
+	});
+	on(img, 'wheel', e => {
+		e.preventDefault();
+		transform(scale + (e.deltaY < 0 ? 0.2 : -0.2));
+	}, { passive: false });
+	on(img, 'dblclick', () => transform(scale > 1 ? 1 : 2));
+	on(img, 'pointerdown', e => {
+		if (e.button !== 0 || pointers.size >= 2) return;
+		img.setPointerCapture(e.pointerId);
+		pointers.set(e.pointerId, e);
+	});
+	on(img, 'pointermove', e => {
+		const last = pointers.get(e.pointerId);
+		if (!last) return;
+		const other = Array.from(pointers.values()).find(p => p !== last);
+		if (other) {
+			const distance = p => Math.hypot(p.clientX - other.clientX, p.clientY - other.clientY);
+			transform(scale * distance(e) / Math.max(1, distance(last)));
+		} else transform(scale, e.clientX - last.clientX, e.clientY - last.clientY);
+		pointers.set(e.pointerId, e);
+	});
+	for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+		on(img, type, e => pointers.delete(e.pointerId));
+	}
+	document.body.append(modal);
+	modal.showModal();
+	close.focus();
 }
 
 // Render file message content
