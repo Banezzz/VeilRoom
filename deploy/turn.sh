@@ -33,7 +33,7 @@ allowed-peer-ip=$ENTRY_ADDRESS
 total-quota=96
 user-quota=8
 bps-capacity=$TURN_BPS
-max-bps=1200000
+max-bps=300000
 max-allocate-lifetime=600
 relay-threads=2
 no-stdout-log

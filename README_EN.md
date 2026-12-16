@@ -1,4 +1,4 @@
-# VeilRoom 3.3.3
+# VeilRoom 3.3.4
 
 [简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author Banezzz](https://github.com/Banezzz)
 
@@ -36,7 +36,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 - **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
 - **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` supports `fflate` workers and same-origin media encryption workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
-## Security Architecture (v3.3.3)
+## Security Architecture (v3.3.4)
 
 VeilRoom separates end-to-end content protection from the encrypted client-to-relay channel. Both use `@noble/*` for hybrid key agreement.
 
@@ -132,6 +132,7 @@ Limits include the initiator and apply to the call only. In a ten-person call ea
 
 - An enabled probe can run again as quality degrades or periodically during the call. Live diagnostics include round-trip time, loss, jitter, resolution and probable bottlenecks. Automatic layouts follow the active speaker while respecting explicit pins.
 - Compatible self-hosted nodes receive two independently encrypted VP8 camera tracks, each with its own key and counter. Gallery tiles, document mode and constrained paths can select the smaller stream. Audio and presentations take priority over cameras.
+- During media-only outages, direct and relay peers retry ICE. SFU publishing can restart twice within the existing session allowance using new keys and session identities. Severe congestion can temporarily reduce the resolution of a large SFU presentation on automatic quality. Managed recovery retries a temporary TURN server failure once. Admission failures and quota refusals require attention.
 - Short managed-call interruptions suspend media for up to 20 seconds. Recovery requires admission to the same meeting. Direct calls need fresh consent. Reloading discards credentials and requires signing into the room again. A recent reload can reopen preflight for confirmation. A newly available microphone recovers muted. Camera restart requires confirmation.
 - With cascading enabled, different regions can subscribe to encrypted RTP across SFUs. Browser keys remain in the authenticated peer channels. Planned changes prepare parallel connections before participants commit together. Hard failures or insufficient capacity can interrupt calls.
 - Build verification also compares reported self-hosted media digests. This relies on honest server reporting and cannot attest host memory. The operator dashboard displays bridge traffic, forecasts and health alerts. Browser notifications require permission and an open dashboard.

@@ -68,6 +68,7 @@ function getConnectionStatusInfo(state) {
 }
 
 function roomStats(rd, state) {
+	if (navigator.onLine === false) state = 'disconnected';
 	const zh = getCurrentLanguage() === 'zh';
 	const peers = new Set((rd?.userList || []).map(user => user.clientId));
 	peers.delete(rd?.myId);

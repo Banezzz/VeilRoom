@@ -377,3 +377,42 @@ it('limits mobile video and reports real sent screen dimensions independently of
 		monitor.close();
 	}
 });
+
+it('reduces large automatic SFU screen frames under severe pressure and restores detail after recovery', async () => {
+	vi.useFakeTimers();
+	let rtt = 0.68;
+	const sender = {
+		track: { getSettings: () => ({ width: 1280, height: 720 }) },
+		getParameters: () => ({ encodings: [{}] }),
+		setParameters: vi.fn().mockResolvedValue(undefined),
+	};
+	const pc = {
+		connectionState: 'connected',
+		getStats: async () =>
+			snapshot({
+				id: 'pair',
+				type: 'candidate-pair',
+				state: 'succeeded',
+				nominated: true,
+				currentRoundTripTime: rtt,
+			}),
+	};
+	const outgoing = [{ role: 'screen', transceiver: { sender, mid: '2' } }];
+	const monitor = networkMonitor({ links: () => [{ pc, outgoing }] });
+	const scale = () => sender.setParameters.mock.lastCall[0].encodings[0].scaleResolutionDownBy;
+	try {
+		await vi.advanceTimersByTimeAsync(2500);
+		expect(scale()).toBe(1.5);
+		await monitor.setQuality('high', true);
+		expect(scale()).toBe(1);
+		await monitor.setQuality('auto', true);
+		expect(scale()).toBe(1.5);
+		rtt = 0.08;
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(scale()).toBe(1.5);
+		await vi.advanceTimersByTimeAsync(2500);
+		expect(scale()).toBe(1);
+	} finally {
+		monitor.close();
+	}
+});

@@ -110,6 +110,8 @@ docker compose --env-file /etc/veilroom/node.env -f deploy/edge.yml up -d --buil
 
 Configure the gateway site in the [Caddy example](../deploy/Caddyfile.example) with a valid certificate. Publish only the signed control endpoint. Disable logs containing headers or request bodies. Set `CAPACITY_MBPS`, `MAX_SESSIONS`, `LIMIT_GB` and `TURN_BPS` independently. The first three initialize new volumes. Use the dashboard for existing policy. TURN_BPS is the coturn capacity in bytes per second. This template uses authenticated TURN over TCP and UDP, without TURN TLS. Restrictive networks may need additional planning. Never allow anonymous relaying.
 
+The default TURN pool allows 6,000,000 bytes/s. The per-allocation cap is 300,000 bytes/s (about 2.4 Mbps), giving a nominal 20 reservations before other limits. A browser may gather several candidates per peer across interfaces and transports. High-bitrate video can reach the new cap sooner. Prefer SFU for larger groups. Monitor allocation errors (486) separately from credential leases and monthly transfer. Back up the configuration, drain one gateway at a time, verify zero active calls and relay allocations, restart only TURN and verify effective limits and relay operation.
+
 ## 3. Connect one controller
 
 **Workers.** Follow the [Worker guide](../README_EN.md#deployment). Use the project-local Wrangler and feed secret values via stdin. Start in an isolated environment.

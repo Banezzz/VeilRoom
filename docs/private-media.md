@@ -110,6 +110,8 @@ docker compose --env-file /etc/veilroom/node.env -f deploy/edge.yml up -d --buil
 
 在入口配置 [Caddy 示例](../deploy/Caddyfile.example) 的控制域名段，使用有效的 HTTPS 证书，禁用请求体及敏感头日志。仅对外提供签名控制路径。每个节点独立设置 `CAPACITY_MBPS`、`MAX_SESSIONS`、`LIMIT_GB` 和 `TURN_BPS`。前三项仅初始化新数据卷，已有卷的策略在面板修改。`TURN_BPS` 按 coturn 的字节每秒配置。默认不提供 TURN TLS，受限网络需要另行规划。不要开放匿名 TURN。
 
+默认 TURN 带宽池为每秒 6,000,000 字节，单个分配上限为每秒 300,000 字节（约 2.4 Mbps）。按带宽估算有 20 个预留位，实际还受其他限制。每个浏览器可因多网卡、UDP 和 TCP 占用多个分配，网状通话还需要为各对成员建连，因此不能直接推算为 20 人。高码率视频可能更早触及单路上限，多人会议优先选择 SFU。请分开观察分配错误 486、凭据租约数和月流量。升级已有部署时先备份配置，逐台暂停新接入，确认没有活跃通话和中继分配后仅重启该节点的 TURN，核对生效配置及中继路径再继续。
+
 ## 3. 连接控制层
 
 **Workers**：沿用 [原部署](../README.md#部署方式)。使用项目 Wrangler 的 `secret put` 从标准输入注入，避免将密钥写进命令行、配置和构建产物。先配置非生产环境。

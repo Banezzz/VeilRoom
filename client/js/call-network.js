@@ -296,6 +296,14 @@ export function networkMonitor({ links, onQuality, onPublishing, onPressure, mes
 						capVideo(settings, role, budget, outgoing);
 						Object.assign(params.encodings[0], settings);
 						if (role === 'screen') {
+							// A high-resolution key frame can take seconds to deliver
+							// on a lossy SFU uplink. Preserve detail on smaller captures
+							// and restore the native size after sustained recovery.
+							if (!mesh && level === 2 && quality === 'auto') {
+								const size = sender.track.getSettings?.();
+								if (size?.width >= 1280 && size.height >= 720)
+									params.encodings[0].scaleResolutionDownBy = 1.5;
+							}
 							params.degradationPreference =
 								!documentMode && sender.track.contentHint === 'motion'
 									? 'maintain-framerate'
