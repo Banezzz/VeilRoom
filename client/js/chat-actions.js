@@ -1,6 +1,7 @@
 import { getCurrentLanguage } from './util.i18n.js';
 import { roomsData, activeRoomIndex, togglePrivateChat } from './room.js';
 import '../css/chat-actions.css';
+import '../css/chat-feedback.css';
 
 const active = () => (activeRoomIndex < 0 ? null : roomsData.at(activeRoomIndex));
 const tr = (zh, en) => (getCurrentLanguage() === 'zh' ? zh : en);
@@ -20,7 +21,7 @@ const bodyText = (m) => {
 };
 const summary = (msg) => (author(msg) || '') + ' · ' + String(bodyText(msg)).slice(0, 96);
 function context(room) {
-	if (!contexts.has(room)) contexts.set(room, { unread: new Set() });
+	if (!contexts.has(room)) contexts.set(room, { unread: new Set(), drafts: new Map() });
 	return contexts.get(room);
 }
 function find(room, key) {
@@ -54,10 +55,20 @@ export function nextNote(room) {
 		note.reply = keyOf(original);
 	return note;
 }
+export function hasRecipients(room) {
+	return room.userList.some(({ clientId }) =>
+		clientId !== room.myId && (room.chat?.isPeerSecured?.(clientId) ?? true)
+	);
+}
+
 export function storedNote(room, record, note, peer, name) {
 	record.author = record.type === 'me' ? room.chat?.clientId || room.myId : peer;
 	record.peer = privateMsg(record) ? peer : null;
 	record.peerName = record.peer ? name : null;
+	if (record.type === 'me' && !privateMsg(record)) {
+		if (!hasRecipients(room)) record.delivery = 'local';
+		else if (room.failedPeerIds?.size) record.delivery = 'limited';
+	}
 	if (record.type === 'me') record.note = note;
 	else record.note = incomingNote(room, peer, note)?.note;
 	const original = find(room, record.note?.reply);
@@ -214,7 +225,7 @@ function openActions(room, msg) {
 	const ctx = context(room);
 	d.record = msg;
 	const enabled =
-		keyOf(msg) && (!privateMsg(msg) || (msg.peer && room.chat?.isPeerSecured?.(msg.peer)));
+		!room.privateChatPaused && keyOf(msg) && (!privateMsg(msg) || (msg.peer && room.chat?.isPeerSecured?.(msg.peer)));
 	if (enabled) {
 		const row = document.createElement('div');
 		row.className = 'note-emojis';
@@ -230,7 +241,7 @@ function openActions(room, msg) {
 			tr('引用回复', 'Reply'),
 			() => {
 				closePanel();
-				if (!room.messages?.includes(msg) || room !== active()) return;
+				if (room.privateChatPaused || !room.messages?.includes(msg) || room !== active()) return;
 				if (msg.peer !== room.privateChatTargetId) {
 					if (msg.peer && !room.chat?.isPeerSecured?.(msg.peer)) return;
 					togglePrivateChat(msg.peer || room.privateChatTargetId, msg.peerName);
@@ -360,16 +371,31 @@ function refreshBar() {
 	if (ctx.reply && (ctx.reply.peer || null) !== (peer || null)) ctx.reply = null;
 	const search = button(tr('搜索与附件', 'Search & media'), openLibrary, 'note-search');
 	const audience = button(
-		peer
-			? tr('私聊 · ', 'Private · ') + room.privateChatTargetName + ' ×'
-			: tr('全房间', 'Everyone'),
+		room.privateChatPaused ? tr('返回群聊', 'Back to group') :
+			peer ? tr('私聊 · ', 'Private · ') + room.privateChatTargetName + ' ×'
+				: tr('全房间', 'Everyone'),
 		() => {
 			if (peer) togglePrivateChat(peer);
 		},
 		'note-audience'
 	);
 	audience.disabled = !peer;
-	if (peer) audience.setAttribute('aria-label', tr('结束私聊', 'End private chat'));
+	if (peer && !room.privateChatPaused) {
+		const avatar = document.createElement('span');
+		avatar.className = 'audience-avatar';
+		avatar.setAttribute('aria-hidden', 'true');
+		avatar.textContent = Array.from(room.privateChatTargetName || '?')[0];
+		audience.prepend(avatar);
+		audience.title = tr('结束与以下成员的私聊 · ', 'End private chat with ') + room.privateChatTargetName;
+	}
+	const send = document.querySelector('.send-message-btn');
+	if (send) {
+		const action = room.privateChatPaused ? tr('私聊已暂停', 'Private sending paused')
+			: peer ? tr('私信给 ', 'Send privately to ') + room.privateChatTargetName
+			: tr('发送给全房间', 'Send to everyone');
+		send.setAttribute('aria-label', action);
+		send.title = action;
+	}
 	bar.append(audience, search);
 	const pending = ctx.unread.size;
 	const badge = document.getElementById('call-unread');
@@ -388,6 +414,27 @@ function refreshBar() {
 				'note-unread'
 			)
 		);
+	const paused = Boolean(room.privateChatPaused);
+	bar.classList.toggle('paused', paused);
+	const attach = document.querySelector('.chat-attach-btn');
+	if (attach) attach.disabled = paused;
+	document.querySelector('.send-message-btn')?.setAttribute('aria-disabled', String(paused));
+	if (paused || room.failedPeerIds?.size) {
+		const status = document.createElement('div');
+		status.className = 'chat-delivery-status';
+		status.setAttribute('role', 'status');
+		if (paused) {
+			status.textContent = room.privateChatTargetName + tr(
+				' 已离线，私聊发送已暂停。返回群聊前请复制需要保留的草稿。',
+				' disconnected. Sending paused. Copy the draft before returning to the group.'
+			);
+		} else {
+			status.textContent = tr('部分成员验证失败，密码可能不匹配。', 'Member authentication failed. Check the room password. ') +
+				(hasRecipients(room) ? tr('仅可发给已验证成员。', 'Only authenticated members can receive messages.')
+					: tr('消息仅在本机可见。', 'Messages stay on this device.'));
+		}
+		bar.append(status);
+	}
 	for (const kind of ['pin', 'reply']) {
 		const msg = Reflect.get(ctx, kind);
 		if (!msg) continue;
@@ -429,12 +476,38 @@ export function updateComposer() {
 	refreshBar();
 	checkVisibleMessages();
 }
-export function changeScope() {
-	closePanel();
+// The mounted editor owns the live draft. Only text travels between scopes.
+export function changeScope(discard = false) {
 	const room = active();
+	const input = document.querySelector('.input-message-input');
+	if (room && input && !discard) {
+		const drafts = context(room).drafts;
+		if (input.innerText) drafts.set(room.privateChatTargetId, input.innerText);
+		else drafts.delete(room.privateChatTargetId);
+	}
+	resetEditor(room);
+}
+
+function resetEditor(room) {
+	closePanel();
 	if (room) context(room).reply = null;
 	document.querySelector('.file-upload-close')?.click();
+	document.querySelector('.input-message-input')?.replaceChildren();
 	window.dispatchEvent(new Event('nodecrypt:discard-draft'));
+}
+
+export function restoreDraft(room) {
+	const input = document.querySelector('.input-message-input');
+	if (!input) return;
+	const { drafts } = context(room);
+	input.textContent = drafts.get(room.privateChatTargetId) ?? '';
+	drafts.delete(room.privateChatTargetId);
+	input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+export function clearDrafts(room) {
+	context(room).drafts.clear();
+	if (room === active()) resetEditor(room);
 }
 export function bindActions(room, msg, node) {
 	if (!msg || !room || msg.type === 'system') return;
@@ -443,6 +516,14 @@ export function bindActions(room, msg, node) {
 	const more = button('•••', () => openActions(room, msg), 'note-more');
 	more.setAttribute('aria-label', tr('消息操作', 'Message actions'));
 	const meta = bubble.querySelector('.bubble-meta');
+	if (msg.delivery) {
+		const badge = document.createElement('small');
+		badge.className = 'chat-delivery';
+		badge.textContent = msg.delivery === 'local'
+			? tr('仅本机 · 未送达', 'Local only · Not delivered')
+			: tr('仅发给已验证成员', 'Authenticated members only');
+		bubble.querySelector('.bubble-content')?.after(badge);
+	}
 	if (privateMsg(msg)) {
 		const scope = document.createElement('span');
 		scope.className = 'note-private';

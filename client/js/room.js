@@ -1,5 +1,5 @@
 import { stopSharing } from './online-invite.js';
-import { receiveReaction, storedNote, changeScope, trackUnread, roomUnreadCount } from './chat-actions.js';
+import { receiveReaction, storedNote, changeScope, restoreDraft, trackUnread, roomUnreadCount } from './chat-actions.js';
 import {
 	trackMessage,
 	rememberExpiry,
@@ -32,7 +32,7 @@ import {
 	$id,
 	createElement
 } from './util.dom.js';
-import { t } from './util.i18n.js';
+import { getCurrentLanguage, t } from './util.i18n.js';
 import {
 	handleFileMessage,
 	interruptFileReceipts,
@@ -189,6 +189,8 @@ export function getNewRoomData() {
 		prevUserList: [],
 		knownUserIds: new Set(),
 		get unreadCount() { return roomUnreadCount(this); },
+		failedPeerIds: new Set(),
+		privateChatPaused: false,
 		privateChatTargetId: null,
 		privateChatTargetName: null
 	};
@@ -198,13 +200,15 @@ export function getNewRoomData() {
 // 切换到指定索引的房间
 export function switchRoom(index) {
 	if (index < 0 || index >= roomsData.length) return;
-	if (activeRoomIndex !== index) {
+	const changed = activeRoomIndex !== index;
+	if (changed) {
 		changeScope();
 		roomsData[activeRoomIndex]?.call?.leave();
 	}
 	activeRoomIndex = index;
 	renderCall();
 	const rd = roomsData[index];
+	if (changed) restoreDraft(rd);
 	const sidebarUsername = document.getElementById('sidebar-username');
 	if (sidebarUsername) sidebarUsername.textContent = rd.myUserName;
 	setSidebarAvatar(rd.myUserName);
@@ -284,6 +288,9 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 	const callbacks = {
 		onServerClosed: (info) => {
 			stopSharing(newRd);
+			newRd.failedPeerIds.clear();
+			if (newRd.privateChatTargetId) pausePrivateChat(newRd);
+			if (getRoomIndex() === activeRoomIndex) updateChatInputStyle();
 			interruptFileReceipts(newRd.roomId);
 			const hasCredentials = Boolean(chatInst && chatInst.credentials);
 			const isReconnecting = info && typeof info.reconnecting === 'boolean'
@@ -327,7 +334,9 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 				onResult?.(true);
 				onResult = null;
 			}
-			appendRoomSystemMsg(newRd, t('system.secured', 'connection secured'));
+			appendRoomSystemMsg(newRd, getCurrentLanguage() === 'zh'
+				? '已连接中继，等待成员验证。'
+				: 'Connected to the relay. Waiting for member authentication.');
 		},
 		onClientSecured: (user) => handleClientSecured(getRoomIndex(), user),
 		onClientList: (list, selfId) => handleClientList(getRoomIndex(), list, selfId),
@@ -340,7 +349,9 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 			newRd.call.update(message);
 			refreshInvitation(newRd);
 		},
-		onClientDecryptFailed: () => {
+		onClientDecryptFailed: ({ clientId }) => {
+			newRd.failedPeerIds.add(clientId);
+			if (getRoomIndex() === activeRoomIndex) updateChatInputStyle();
 			appendRoomSystemMsg(
 				newRd,
 				t(
@@ -367,6 +378,11 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 export function handleClientList(idx, list, selfId) {
 	const rd = roomsData[idx];
 	if (!rd) return;
+	// The public roster contains only authenticated peers. The relay channel
+	// also contains pending peers and removes them when their socket leaves.
+	for (const id of rd.failedPeerIds) {
+		if (rd.chat?.channel && !Object.hasOwn(rd.chat.channel, id)) rd.failedPeerIds.delete(id);
+	}
 	const oldUserIds = new Set((rd.userList || []).map(u => u.clientId));
 	const newUserIds = new Set(list.map(u => u.clientId));
 	for (const oldId of oldUserIds) {
@@ -396,6 +412,7 @@ export function handleClientList(idx, list, selfId) {
 		rd.call?.render();
 	}
 	if (activeRoomIndex === idx) {
+		updateChatInputStyle();
 		renderUserList(false);
 		renderMainHeader();
 	}
@@ -422,12 +439,19 @@ export function handleClientSecured(idx, user) {
 	};
 	rd.userMap[mergedUser.clientId] = mergedUser;
 	const existingUserIndex = rd.userList.findIndex(u => u.clientId === mergedUser.clientId);
+	rd.failedPeerIds.delete(user.clientId);
 	if (existingUserIndex === -1) {
 		rd.userList.push(mergedUser);
+		rd._emptyRoomNoticeShown = false;
+		const name = user.username || user.userName || user.name || t('ui.anonymous', 'Anonymous');
+		appendRoomSystemMsg(rd, getCurrentLanguage() === 'zh'
+			? `已与 ${name} 建立端到端加密连接。`
+			: `End-to-end encryption established with ${name}.`);
 	} else {
 		rd.userList[existingUserIndex] = mergedUser;
 	}
 	if (activeRoomIndex === idx) {
+		updateChatInputStyle();
 		renderUserList(false);
 		renderMainHeader();
 	}
@@ -440,7 +464,6 @@ export function handleClientSecured(idx, user) {
 		rd.knownUserIds.add(mergedUser.clientId);
 		const name = mergedUser.userName || mergedUser.username || mergedUser.name || t('ui.anonymous', 'Anonymous');
 		const msg = `${name} ${t('system.joined', 'joined the conversation')}`;
-		appendRoomSystemMsg(rd, msg);
 		if (window.notifyMessage) {
 			window.notifyMessage(rd.roomName, 'system', msg);
 		}
@@ -454,14 +477,8 @@ export function handleClientLeft(idx, clientId) {
 	if (!rd) return;
 	interruptFileReceipts(rd.roomId, clientId);
 	rd.call?.drop(clientId);
-	if (rd.privateChatTargetId === clientId) {
-		if (idx === activeRoomIndex) changeScope();
-		rd.privateChatTargetId = null;
-		rd.privateChatTargetName = null;
-		if (activeRoomIndex === idx) {
-			updateChatInputStyle()
-		}
-	}
+	rd.failedPeerIds.delete(clientId);
+	if (rd.privateChatTargetId === clientId) pausePrivateChat(rd);
 	const user = rd.userMap[clientId];
 	const name = user ? (user.userName || user.username || user.name || 'Anonymous') : 'Anonymous';
 	const msg = `${name} ${t('system.left', 'left the conversation')}`;
@@ -469,6 +486,7 @@ export function handleClientLeft(idx, clientId) {
 	rd.userList = rd.userList.filter(u => u.clientId !== clientId);
 	delete rd.userMap[clientId];
 	if (activeRoomIndex === idx) {
+		updateChatInputStyle();
 		renderUserList(false);
 		renderMainHeader()
 	}
@@ -568,19 +586,26 @@ export function handleClientMessage(idx, msg) {
 	}
 }
 
+function pausePrivateChat(rd) {
+	rd.privateChatPaused = true;
+	if (roomsData[activeRoomIndex] === rd) document.querySelector('.file-upload-close')?.click();
+}
+
 // Toggle private chat with a user
 // 切换与某用户的私聊
 export function togglePrivateChat(targetId, targetName) {
 	const rd = roomsData[activeRoomIndex];
-	if (!rd) return;
-	changeScope();
+	if (!rd || (rd.privateChatPaused && targetId !== rd.privateChatTargetId)) return;
+	changeScope(rd.privateChatPaused);
 	if (rd.privateChatTargetId === targetId) {
+		rd.privateChatPaused = false;
 		rd.privateChatTargetId = null;
 		rd.privateChatTargetName = null
 	} else {
 		rd.privateChatTargetId = targetId;
 		rd.privateChatTargetName = targetName
 	}
+	restoreDraft(rd);
 	renderUserList();
 	updateChatInputStyle()
 }
@@ -591,7 +616,6 @@ export function togglePrivateChat(targetId, targetName) {
 export function exitRoom(discardAll = false) {
 	if (activeRoomIndex >= 0 && roomsData[activeRoomIndex]) {
 		const rd = roomsData[activeRoomIndex];
-		changeScope();
 		stopSharing(rd);
 		rd.call?.depart();
 
@@ -624,7 +648,9 @@ export function exitRoom(discardAll = false) {
 		rd.privateChatTargetName = null;
 
 		// 4. Remove room from array
+		rd.failedPeerIds.clear();
 		roomsData.splice(activeRoomIndex, 1);
+		activeRoomIndex = -1;
 		if (discardAll) {
 			activeRoomIndex = roomsData.length - 1;
 			return roomsData.length > 0;
