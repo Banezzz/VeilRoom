@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MeetingDirectory } from '../../shared/meeting.js';
 import { createRoomCall } from '../../client/js/room-call.js';
+import * as mesh from '../../client/js/call-mesh.js';
 import { createSFU } from '../../client/js/call-sfu.js';
 vi.mock('../../client/js/call-sfu.js', () => ({ createSFU: vi.fn() }));
 import { supportsMedia } from '../../client/js/call-media.js';
@@ -310,6 +311,45 @@ describe('room call privacy boundaries', () => {
 			expect(second.getTracks().every((t) => t.enabled)).toBe(true);
 		} finally {
 			call.actions.leave();
+		}
+	});
+
+	it('allows one server-authorized replacement after retiring a working relay pair and never selects direct ICE', async () => {
+		const create = vi.spyOn(mesh, 'meshPeer').mockImplementation(() => ({
+			close: vi.fn(),
+			setQuality: vi.fn(),
+			setVisible: vi.fn(),
+		}));
+		const { call, api, join } = example({ connection: 'relay' });
+		api.mockResolvedValue({ ok: true, json: async () => ({ iceServers: [{}] }) });
+		try {
+			await call.actions.join({ mode: 'relay', accessCode: 'deployment-only', listenOnly: true });
+			join('bob');
+			const greet = () =>
+				call.receive('bob', {
+					...hello(),
+					mode: 'relay',
+					meetingId: call.state().meeting.meetingId,
+				});
+			greet();
+			const first = create.mock.calls[0][0];
+			await first.onRelayUnavailable();
+			expect(api).toHaveBeenCalledTimes(1);
+			first.onState(true);
+			call.drop('bob');
+			greet();
+			const second = create.mock.calls[1][0];
+			await second.onRelayUnavailable();
+			const replacement = create.mock.calls[2][0];
+			expect(replacement.localSession).not.toBe(second.localSession);
+			await replacement.onRelayUnavailable();
+			expect(api).toHaveBeenCalledTimes(2);
+			expect(
+				create.mock.calls.every(([options]) => options.config.iceTransportPolicy === 'relay')
+			).toBe(true);
+		} finally {
+			call.actions.leave();
+			create.mockRestore();
 		}
 	});
 

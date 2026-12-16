@@ -395,6 +395,10 @@ export function createRoomCall(room, render, available) {
 			leave(messageFor('stale'), false);
 			return;
 		}
+		// A replacement guest socket may authenticate before the old presenter
+		// seat disappears. Wait for the authoritative roster within the same
+		// suspension deadline, without taking another participant's share slot.
+		if (s.local.screen && s.savedId !== self() && next.presenters.includes(s.savedId)) return;
 		if (!next.admitted.includes(self())) return;
 		s.restoring = true;
 		try {
