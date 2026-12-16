@@ -1114,6 +1114,10 @@ export function createRoomCall(room, render, available) {
 					resetReceipts(s);
 					s.selected = null;
 					for (const p of s.peers.values()) {
+						// A rebuilt publisher has a new session and fresh track keys.
+						// Advance the per-peer signal identity too, so peers discard
+						// their old subscriptions before the replacement announcement.
+						p.localSession = s.nonce;
 						p.connected = false;
 						p.acknowledged = null;
 						p.observation?.cancel();

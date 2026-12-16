@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MeetingDirectory } from '../../shared/meeting.js';
 import { createRoomCall } from '../../client/js/room-call.js';
+import { createSFU } from '../../client/js/call-sfu.js';
+vi.mock('../../client/js/call-sfu.js', () => ({ createSFU: vi.fn() }));
 import { supportsMedia } from '../../client/js/call-media.js';
 
 vi.mock('../../client/js/call-media.js', async (importOriginal) => ({
@@ -306,6 +308,46 @@ describe('room call privacy boundaries', () => {
 			expect(second.getTracks().every((t) => !t.enabled)).toBe(true);
 			call.actions.sharePause();
 			expect(second.getTracks().every((t) => t.enabled)).toBe(true);
+		} finally {
+			call.actions.leave();
+		}
+	});
+
+	it('announces a new SFU publishing session to existing peers before accepting fresh tracks', async () => {
+		vi.useFakeTimers();
+		const { call, chat, join } = example({ connection: 'sfu' });
+		const receive = vi.fn();
+		vi.mocked(createSFU)
+			.mockClear()
+			.mockImplementation(async ({ send }) => ({
+				add(id) {
+					send(id, { tracks: [] });
+				},
+				setVisible() {},
+				setQuality() {},
+				close() {},
+				receive,
+			}));
+		try {
+			await call.actions.join({ mode: 'sfu', accessCode: 'deployment-only', listenOnly: true });
+			expect(call.state().phase).toBe('active');
+			join('bob');
+			const peer = { ...hello(), mode: 'sfu', meetingId: call.state().meeting.meetingId };
+			call.receive('bob', peer);
+			const latest = () =>
+				chat.sendCallSignal.mock.calls
+					.map(([, msg]) => msg)
+					.filter((m) => m.type === 'hello')
+					.at(-1).session;
+			const old = latest();
+			createSFU.mock.calls[0][0].onError({ retryable: true });
+			await vi.advanceTimersByTimeAsync(1300);
+			const next = latest();
+			expect(next).not.toBe(old);
+			call.receive('bob', { ...peer, type: 'sfu', target: old });
+			expect(receive).not.toHaveBeenCalled();
+			call.receive('bob', { ...peer, type: 'sfu', target: next });
+			expect(receive).toHaveBeenCalledTimes(1);
 		} finally {
 			call.actions.leave();
 		}
