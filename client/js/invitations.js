@@ -72,6 +72,7 @@ export function showInvitations(rd) {
 				</select>
 			</label>
 			<p id="invite-availability"></p>
+			<p id="invite-sharing" role="status" hidden>${t('屏幕共享期间仅可复制，已隐藏网址和二维码。请勿粘贴到共享画面中。', 'Copy only while presenting. The URL and QR code are hidden. Paste outside the shared screen.')}</p>
 			<canvas></canvas><input readonly aria-label="${t('邀请链接', 'Invite link')}" id="invite-url">
 		<button class="primary" id="copy-invite">${t('复制链接', 'Copy link')}</button></div>
 		<p role="status"></p>`);
@@ -105,11 +106,21 @@ export function showInvitations(rd) {
 	document.addEventListener('visibilitychange', onVisibility);
 	window.addEventListener('pagehide', conceal);
 	window.addEventListener('beforeprint', conceal);
+	const sharing = el.querySelector('#invite-sharing');
+	const presenting = () => {
+		const state = call.state();
+		return state.screen || state.pendingStart === 'screen';
+	};
+	const selectedUrl = () =>
+		location.origin + (short && format.value === 'short' ? '/#i=' + short : '/#invite=' + full);
 	const displayLink = () => {
 		if (document.hidden || !reveal.hidden) return conceal();
 		const compact = !!short && format.value === 'short';
-		const value = location.origin + (compact ? '/#i=' + short : '/#invite=' + full);
-		link.value = value;
+		const value = selectedUrl();
+		const copyOnly = !!presenting();
+		sharing.hidden = !copyOnly;
+		link.hidden = canvas.hidden = copyOnly;
+		link.value = copyOnly ? '' : value;
 		output.hidden = false;
 		availability.textContent = compact
 			? t(
@@ -127,6 +138,7 @@ export function showInvitations(rd) {
 			'The link grants access. Keep the QR code private.'
 		);
 		canvas.width = 0;
+		if (copyOnly) return;
 		QR.toCanvas(canvas, value, { errorCorrectionLevel: 'M', margin: 4, scale: 5 }).catch(() => {
 			if (el.open && link.value === value)
 				status.textContent = t(
@@ -173,6 +185,8 @@ export function showInvitations(rd) {
 			);
 			return;
 		}
+		if (full && !output.hidden && presenting() && !link.hidden) displayLink();
+		if (full && !output.hidden && !presenting() && link.hidden) conceal();
 		if (stopped && stopped === short && full) {
 			short = '';
 			format.value = 'full';
@@ -302,9 +316,11 @@ export function showInvitations(rd) {
 	};
 	el.querySelector('#copy-invite').onclick = async () => {
 		refresh();
-		if (output.hidden || !link.value) return;
+		if (output.hidden || !full) return;
 		const requested = revision;
-		const value = link.value;
+		const value = selectedUrl();
+		const current = () =>
+			el.open && requested === revision && !output.hidden && selectedUrl() === value;
 		try {
 			// Rich-text destinations can show a short, recognizable invitation.
 			// Keep the complete URL for plain-text apps and the join form.
@@ -321,14 +337,21 @@ export function showInvitations(rd) {
 						}),
 					]);
 				} catch {
-					if (!el.open || requested !== revision || link.value !== value) return;
+					if (!current()) return;
 					await navigator.clipboard.writeText(value);
 				}
 			} else await navigator.clipboard.writeText(value);
-			if (!el.open || requested !== revision || link.value !== value) return;
+			if (!current()) return;
 			status.textContent = t('邀请链接已复制。', 'Link copied.');
 		} catch {
-			if (!el.open || requested !== revision || link.value !== value) return;
+			if (!current()) return;
+			if (link.hidden || presenting()) {
+				status.textContent = t(
+					'无法复制。请先停止共享再查看邀请。',
+					'Could not copy. Stop presenting to view the invitation.'
+				);
+				return;
+			}
 			link.select();
 			status.textContent = t('请手动复制链接。', 'Copy the selected link.');
 		}

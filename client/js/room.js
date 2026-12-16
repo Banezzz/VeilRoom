@@ -272,6 +272,7 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 	newRd.invitation = invitation;
 	newRd.call = createRoomCall(newRd, () => {
 		if (roomsData[activeRoomIndex] === newRd) renderCall();
+		refreshInvitation(newRd);
 	}, callServices);
 	newRd.connectionState = 'connecting';
 	roomsData.push(newRd);

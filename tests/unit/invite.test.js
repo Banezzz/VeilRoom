@@ -312,3 +312,31 @@ it('conceals the QR and URL inside the dialog until explicitly revealed, without
 		dialog.remove();
 	}
 });
+
+it('does not paint invitation credentials when screen capture is active or pending', async () => {
+	const state = { isOwner: false, meeting: null, screen: true };
+	const room = { roomName: 'Lab', password: '', call: { state: () => state } };
+	showInvitations(room);
+	const dialog = document.querySelector('.invite-sheet[open]');
+	try {
+		await dialog.querySelector('form').onsubmit({ preventDefault() {} });
+		const link = dialog.querySelector('#invite-url');
+		const canvas = dialog.querySelector('canvas');
+		expect(link.hidden).toBe(true);
+		expect(link.value).toBe('');
+		expect(canvas.width).toBe(0);
+		expect(dialog.querySelector('#invite-sharing').hidden).toBe(false);
+		state.screen = false;
+		refreshInvitation(room);
+		expect(link.value).toBe('');
+		dialog.querySelector('#invite-reveal').click();
+		expect(link.value.length).toBeGreaterThan(0);
+		state.pendingStart = 'screen';
+		refreshInvitation(room);
+		expect(link.value).toBe('');
+		expect(canvas.width).toBe(0);
+	} finally {
+		dialog.close();
+		dialog.remove();
+	}
+});
