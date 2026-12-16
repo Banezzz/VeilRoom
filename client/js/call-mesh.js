@@ -47,6 +47,7 @@ export function meshPeer({
 	canReceiveScreen = () => true,
 	onState,
 	onFailure,
+	onRelayUnavailable,
 	onQuality,
 	onPublishing,
 }) {
@@ -236,9 +237,27 @@ export function meshPeer({
 			fail(error);
 		}
 	};
+	// A multi-interface browser can exhaust a relay credential while an
+	// earlier pair is being retired. A partial gather can still work.
+	let allocated = false, limited = false;
+	const checkAllocation = () => {
+		if (!closed && limited && !allocated && pc.iceGatheringState === 'complete') {
+			limited = false;
+			onRelayUnavailable?.();
+		}
+	};
+	if (config.iceTransportPolicy === 'relay') {
+		pc.onicecandidateerror = event => {
+			if (event.errorCode !== 486) return;
+			limited = true;
+			checkAllocation();
+		};
+		pc.onicegatheringstatechange = checkAllocation;
+	}
 	pc.onicecandidate = ({ candidate }) => {
 		if (!candidate || closed) return;
 		if (config.iceTransportPolicy === 'relay' && candidate.type !== 'relay') return;
+		if (candidate.type === 'relay') allocated = true;
 		const data = { candidate: candidate.toJSON(), generation };
 		if (sentDescription) send(data);
 		else pending.push(data);

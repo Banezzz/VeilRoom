@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-VeilRoom (`v3.3.4`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
+VeilRoom (`v3.3.5`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
 
 ## Project identity and compatibility
 
@@ -68,7 +68,7 @@ SERVER (two deployment options)
   └── server/server.js  # Node.js 22 ESM WebSocket server (ws@^8, imports ../shared/relay-crypto-core.js)
 ```
 
-### Security Model (Full-Stack Post-Quantum v3.3.4)
+### Security Model (Full-Stack Post-Quantum v3.3.5)
 
 VeilRoom strictly separates peer-to-peer content encryption from relay signaling, using audited `@noble/*` pure-JS cryptography on both layers:
 
@@ -106,6 +106,7 @@ VeilRoom strictly separates peer-to-peer content encryption from relay signaling
 | Native dialogs isolate background input. Pending photos preserve order and editing a node cannot pause alerts. | `scripts/verify-ux.mjs`, `tests/unit/node-panel.test.js` |
 | Recovery must rotate per-peer SFU sessions, reject stale messages and keep the same admission limits. | `tests/unit/room-call.test.js` |
 | Replace a closing WebSocket on network return, preserve a connecting one and restore SFU screen detail after sustained recovery. | `tests/unit/crypto.pq.test.js`, `tests/unit/call-network.test.js` |
+| Suppress stale receipts until the presentation roster returns. Keep TURN replacements relay-only and bounded by the existing ticket. | `tests/unit/media-health.test.js`, `tests/unit/room-call.test.js` |
 
 ### Key Design Principles
 

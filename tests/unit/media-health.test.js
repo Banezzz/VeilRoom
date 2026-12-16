@@ -106,3 +106,19 @@ it('surfaces a connected but silent direct audio link even without video or RTP 
 		clock.mockRestore();
 	}
 });
+
+it('clears old screen receipts while the meeting roster is unavailable on reconnect', () => {
+	const panel = document.createElement('section');
+	panel.innerHTML =
+		'<div id="call-share-bar"><div id="call-delivery">Frame confirmed 1/1</div></div>';
+	const session = {
+		local: { screen: true },
+		suspended: true,
+		peers: new Map(),
+		abort: new AbortController(),
+	};
+	renderMediaHealth(panel, session, null, {});
+	const feedback = panel.querySelector('#call-delivery');
+	expect(feedback.hidden).toBe(true);
+	expect(feedback.textContent).toBe('');
+});

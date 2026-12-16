@@ -172,7 +172,7 @@ function delivery(panel, session, meeting, actions) {
 		row.id = 'call-delivery';
 		bar.append(row);
 	}
-	if (!session.local.screen) {
+	if (!session.local.screen || session.suspended || !meeting) {
 		if (row.childNodes.length) row.replaceChildren();
 		row.hidden = true;
 		return;
@@ -269,7 +269,7 @@ export function renderMediaHealth(panel, session, meeting, actions) {
 	}
 	delivery(panel, session, meeting, actions);
 	const shared = panel.querySelector('#call-presentation');
-	if (!shared) return;
+	if (!shared || !meeting || session.suspended) return;
 	const screen = shared.querySelector('video'),
 		audio = shared.querySelector('audio');
 	let screenMessage = '';
