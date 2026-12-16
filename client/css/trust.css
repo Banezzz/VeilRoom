@@ -223,3 +223,84 @@ dialog.safety-number-modal::backdrop {
 .privacy-center .capture-status[hidden] {
 	display: none;
 }
+
+#chat-container .main-header .group-title {
+	background: none;
+	border: 0;
+	text-align: left;
+	cursor: pointer;
+	min-width: 0;
+	padding: 0;
+	margin: 0;
+}
+#chat-container .main-header-center {
+	container-type: inline-size;
+}
+@container (max-width: 490px) {
+	#chat-container .main-header-flex {
+		display: grid;
+		grid-template-columns: auto 1fr;
+		align-items: center;
+		gap: 3px 6px;
+	}
+	#chat-container .main-header .group-title {
+		grid-column: 1 / -1;
+	}
+	#chat-container .main-header :is(.main-header-members,.connection-status-badge) {
+		margin: 0;
+		font: 500 11px/1.35 var(--font-sans);
+	}
+	#chat-container .main-header .connection-status-badge {
+		justify-self: start;
+		padding: 0;
+		white-space: normal;
+		background: none;
+		border: 0;
+	}
+	#chat-container .main-header .connection-status-dot {display: none}
+}
+#chat-container .main-header {gap: 8px}
+#chat-container .drawer-close, .room-name-dialog button, .member-invite {
+	border: 1px solid var(--border-primary);
+	border-radius: 10px;
+	background: var(--bg-elevated);
+	color: var(--text-primary);
+	cursor: pointer;
+	min-height: 40px;
+	padding: 0 14px;
+}
+.room-name-dialog {
+	color: var(--text-primary);
+	background: var(--bg-elevated);
+	border: 1px solid var(--border-primary);
+	border-radius: 16px;
+	margin: auto;
+	padding: 22px;
+	max-width: min(440px, 90vw);
+}
+.room-name-dialog::backdrop { background: #101116aa }
+.room-name-dialog strong { display: block; overflow-wrap: anywhere; margin-bottom: 18px; user-select: text }
+#chat-container .drawer-close {
+	margin-left: auto;
+	min-width: 40px;
+	padding: 0;
+	font-size: 22px;
+	flex-shrink: 0;
+}
+#member-list .self-role, #member-list .member-wait {
+	font-size: 13px;
+	color: var(--text-secondary);
+}
+#member-list .member-wait {text-align:center; margin:24px 8px 12px}
+#member-list .member-invite {display:block; margin:0 auto}
+#chat-container .sidebar-security-btn {color: var(--text-secondary)}
+@media(min-width:769px) {
+	#chat-container :is(.drawer-close,.mobile-menu-btn,.mobile-info-btn) {display:none}
+}
+@media(max-width:768px) {
+	#chat-container .main-header {min-height: 60px; padding: 5px 8px}
+	#chat-container .main[inert] {isolation:isolate;z-index:0}
+	/* The inert composer must retain line breaks when switching draft scopes. */
+	#chat-container .main[inert] .chat-input-area {opacity:0;pointer-events:none}
+	#chat-container .rightbar-group {display:flex;align-items:center}
+}
