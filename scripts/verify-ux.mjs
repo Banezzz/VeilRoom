@@ -202,6 +202,18 @@ async function stats() {
 	);
 	await p.clock.install();
 	await p.goto(url.origin + '/stats');
+	await p.evaluate(() => {
+		window.alertCount = 0;
+		window.Notification = class {
+			static permission = 'granted';
+			static async requestPermission() {
+				return 'granted';
+			}
+			constructor() {
+				window.alertCount++;
+			}
+		};
+	});
 	await p.fill('#code', 'fixture-only');
 	await p.click('#login-button');
 	const fields = p.locator('#node-panel .node-policy input');
@@ -220,7 +232,14 @@ async function stats() {
 		() => document.querySelectorAll('#node-panel .node-policy input')[1]?.value === '25'
 	);
 	assert.equal(await fields.first().inputValue(), '3');
+	await p.click('#notify');
+	await p.waitForFunction(() => window.alertCount === 1);
 	await p.click('#language');
+	assert.equal(
+		await p.evaluate(() => window.alertCount),
+		1,
+		'Changing language must not repeat the same alert'
+	);
 	assert.equal(await fields.first().inputValue(), '3');
 	await p.click('#lock');
 	await p.fill('#code', 'fixture-only');

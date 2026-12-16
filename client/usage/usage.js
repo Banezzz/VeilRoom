@@ -441,35 +441,44 @@ function renderTotals() {
 		spike ||
 		used >= data.stopGB * 0.8 ||
 		projected >= data.stopGB;
-	const alert = data.blocked
-		? t('已暂停新的云端会议连接。', 'New cloud connections paused.')
+	// Keep the deduplication identity independent of the displayed language.
+	const condition = data.blocked
+		? 'paused'
 		: data.videoBlocked
-			? t(
-					'云端视频和共享暂停新建，纯语音仍可用。',
-					'Cloud video and sharing paused. Voice-only calls remain available.'
-				)
+			? 'videoPaused'
 			: spike
-				? t(
-						'今日流量超过此前日均的两倍，请核对用量。',
-						'Traffic today exceeds twice the previous daily average.'
-					)
+				? 'spike'
 				: videoWarning
-					? t(
-							'已达到视频和共享保护线的 80% 或预计本期将触发保护。',
-							'Usage reached 80% of the video and sharing limit or is projected to cross it.'
-						)
+					? 'videoWarning'
 					: warning
-						? t(
-								'已达到保护线的 80% 或预计本期将触发保护。',
-								'Usage reached 80% of the limit or is projected to cross it.'
-							)
+						? 'warning'
 						: '';
+	const messages = {
+		paused: t('已暂停新的云端会议连接。', 'New cloud connections paused.'),
+		videoPaused: t(
+			'云端视频和共享暂停新建，纯语音仍可用。',
+			'Cloud video and sharing paused. Voice-only calls remain available.'
+		),
+		spike: t(
+			'今日流量超过此前日均的两倍，请核对用量。',
+			'Traffic today exceeds twice the previous daily average.'
+		),
+		videoWarning: t(
+			'已达到视频和共享保护线的 80% 或预计本期将触发保护。',
+			'Usage reached 80% of the video and sharing limit or is projected to cross it.'
+		),
+		warning: t(
+			'已达到保护线的 80% 或预计本期将触发保护。',
+			'Usage reached 80% of the limit or is projected to cross it.'
+		),
+	};
+	const alert = condition && Reflect.get(messages, condition);
 	set('alert-summary', alert);
 	if (
 		notify &&
 		!failure &&
 		alert &&
-		alert !== previousAlert &&
+		condition !== previousAlert &&
 		Notification.permission === 'granted'
 	) {
 		try {
@@ -479,7 +488,7 @@ function renderTotals() {
 			denied = true;
 		}
 	}
-	if (!failure) previousAlert = alert;
+	if (!failure) previousAlert = condition;
 	const eta =
 		average > 0 && projected >= data.includedGB && remaining > 0
 			? dateAt(Math.min(end - 1, at + (remaining / average) * DAY))
@@ -704,11 +713,9 @@ function render() {
 	$('cloud-report').hidden = localOnly;
 	$('notify').hidden = !('Notification' in window);
 	if (!request && snapshot) {
-		const alerts = failure
-			? [t('用量监测中断', 'Usage monitoring unavailable')]
-			: incidents(snapshot.nodes, t);
-		if (snapshot.cloudUnavailable) alerts.push(t('云端用量无法核验', 'Cloud usage unavailable'));
-		const key = alerts.join('|');
+		const alerts = failure ? ['monitor-offline'] : incidents(snapshot.nodes, (_zh, en) => en);
+		if (snapshot.cloudUnavailable) alerts.push('cloud-offline');
+		const key = alerts.sort().join('|');
 		if (notify && key && key !== priorIncidents && Notification.permission === 'granted') {
 			try {
 				new Notification('VeilRoom', {
