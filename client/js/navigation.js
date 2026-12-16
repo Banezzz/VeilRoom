@@ -46,6 +46,7 @@ function sync() {
 	byId('mobile-rightbar-mask')?.classList.toggle('active', !!current && current === right);
 	byId('mobile-menu-btn')?.setAttribute('aria-expanded', String(!!current && current !== right));
 	byId('mobile-info-btn')?.setAttribute('aria-expanded', String(!!current && current === right));
+	if (previous && !current) window.dispatchEvent(new Event('veilroom:drawer-closed'));
 	if (current === previous || overlay()) return;
 	if (current) {
 		current.querySelector('.drawer-close, #settings-back-btn')?.focus({ preventScroll: true });

@@ -5,7 +5,7 @@ import {
 	on,
 	createElement
 } from './util.dom.js';
-import { t as i18nT } from './util.i18n.js';
+import { getCurrentLanguage, t as i18nT } from './util.i18n.js';
 
 // Maximum data URL size (chars) so double-encrypted WebSocket frames stay well under the 512 KB Worker cap
 export const MAX_IMAGE_DATA_URL_CHARS = 180 * 1024;
@@ -26,59 +26,59 @@ function encodeCanvasDataUrl(canvas, quality) {
 
 // Process and adaptively compress image file within MAX_IMAGE_DATA_URL_CHARS
 // 处理并自适应压缩图片文件，使其控制在传输预算内
-export async function processImage(file, callback, maxChars = MAX_IMAGE_DATA_URL_CHARS) {
+export async function processImage(file, callback, maxChars = MAX_IMAGE_DATA_URL_CHARS, fail = () => {}) {
 	const img = new Image();
 	img.onload = function() {
-		const maxW = 1280;
-		const maxH = 1280;
-		let w = img.naturalWidth || img.width;
-		let h = img.naturalHeight || img.height;
+		try {
+			const maxW = 1280;
+			const maxH = 1280;
+			let w = img.naturalWidth || img.width;
+			let h = img.naturalHeight || img.height;
 
-		if (w > maxW || h > maxH) {
-			const scale = Math.min(maxW / w, maxH / h);
-			w = Math.max(1, Math.round(w * scale));
-			h = Math.max(1, Math.round(h * scale));
-		}
+			if (w > maxW || h > maxH) {
+				const scale = Math.min(maxW / w, maxH / h);
+				w = Math.max(1, Math.round(w * scale));
+				h = Math.max(1, Math.round(h * scale));
+			}
 
-		const canvas = createElement('canvas');
-		const ctx = canvas.getContext('2d');
-		let dataUrl = '';
+			const canvas = createElement('canvas');
+			const ctx = canvas.getContext('2d');
+			let dataUrl = '';
 
-		for (let attempt = 0; attempt < IMAGE_MAX_SCALE_ATTEMPTS; attempt++) {
-			canvas.width = w;
-			canvas.height = h;
-			ctx.clearRect(0, 0, w, h);
-			ctx.drawImage(img, 0, 0, w, h);
+			for (let attempt = 0; attempt < IMAGE_MAX_SCALE_ATTEMPTS; attempt++) {
+				canvas.width = w;
+				canvas.height = h;
+				ctx.clearRect(0, 0, w, h);
+				ctx.drawImage(img, 0, 0, w, h);
 
-			for (const quality of IMAGE_QUALITY_STEPS) {
-				dataUrl = encodeCanvasDataUrl(canvas, quality);
-				if (dataUrl.length <= maxChars) {
-					callback(dataUrl);
-					return;
+				for (const quality of IMAGE_QUALITY_STEPS) {
+					dataUrl = encodeCanvasDataUrl(canvas, quality);
+					if (dataUrl.length <= maxChars) {
+						callback(dataUrl);
+						return;
+					}
 				}
+
+				if (Math.max(w, h) <= IMAGE_MIN_DIMENSION) {
+					break;
+				}
+				w = Math.max(1, Math.round(w * IMAGE_SCALE_STEP));
+				h = Math.max(1, Math.round(h * IMAGE_SCALE_STEP));
 			}
 
-			if (Math.max(w, h) <= IMAGE_MIN_DIMENSION) {
-				break;
-			}
-			w = Math.max(1, Math.round(w * IMAGE_SCALE_STEP));
-			h = Math.max(1, Math.round(h * IMAGE_SCALE_STEP));
+			fail();
+		} catch {
+			fail();
 		}
-
-		callback(dataUrl);
 	};
-	img.onerror = function() {
-		console.error('Failed to decode image for processing');
-	};
+	img.onerror = fail;
 
 	const reader = new FileReader();
 	reader.onload = function(e) {
 		img.src = e.target.result;
 	};
-	reader.onerror = function() {
-		console.error('Failed to read image file');
-	};
-	reader.readAsDataURL(file);
+	reader.onerror = reader.onabort = fail;
+	try { reader.readAsDataURL(file); } catch { fail(); }
 }
 
 // Notify image size error cleanly
@@ -105,6 +105,7 @@ function createImagePreview(dataUrl) {
 	
 	const removeBtn = createElement('button', {
 		class: 'input-image-remove-btn',
+		'aria-label': getCurrentLanguage() === 'zh' ? '移除图片' : 'Remove image',
 		type: 'button'
 	}, '×');
 	
@@ -168,19 +169,35 @@ export function setupImagePaste(inputSelector) {
 				}
 
 				const draft = generation;
+				// Reserve the position on paste, not on completion of asynchronous decode.
+				const slot = { dataUrl: null, previewElement: document.createElement('span') };
+				slot.previewElement.className = 'image-pending';
+				slot.previewElement.setAttribute('role', 'status');
+				slot.previewElement.textContent = getCurrentLanguage() === 'zh' ? '正在处理图片…' : 'Preparing image…';
+				imagePreviewContainer.appendChild(slot.previewElement);
+				currentImageDatas.push(slot);
+				updatePlaceholderVisibility();
+				const remove = () => {
+					slot.previewElement.remove();
+					currentImageDatas = currentImageDatas.filter(img => img !== slot);
+					updatePlaceholderVisibility();
+				};
+				const fail = () => {
+					if (generation !== draft) return;
+					remove();
+					window.addSystemMsg?.(getCurrentLanguage() === 'zh'
+						? '图片处理失败，未发送。请重新粘贴或改用文件发送。'
+						: 'Image processing failed. Paste again or send as a file.');
+				};
 				processImage(file, (dataUrl) => {
 					if (generation !== draft) return;
 					const { preview, removeBtn } = createImagePreview(dataUrl);
-					imagePreviewContainer.appendChild(preview);
-					currentImageDatas.push({ dataUrl, previewElement: preview });
-
-					on(removeBtn, 'click', () => {
-						preview.remove();
-						currentImageDatas = currentImageDatas.filter(img => img.previewElement !== preview);
-						updatePlaceholderVisibility();
-					});
+					slot.previewElement.replaceWith(preview);
+					slot.previewElement = preview;
+					slot.dataUrl = dataUrl;
+					on(removeBtn, 'click', remove);
 					updatePlaceholderVisibility();
-				});
+				}, MAX_IMAGE_DATA_URL_CHARS, fail);
 				imageProcessed = true;
 			}
 		}
@@ -189,6 +206,11 @@ export function setupImagePaste(inputSelector) {
 		}
 	});
 	return {
+		hasPending: () => currentImageDatas.some(img => !img.dataUrl),
+		removeSent: count => {
+			for (const img of currentImageDatas.splice(0, count)) img.previewElement.remove();
+			updatePlaceholderVisibility();
+		},
 		getCurrentImages: () => currentImageDatas.map(img => img.dataUrl), // 返回所有图片数据
 		clearImages: () => {
 			generation++;

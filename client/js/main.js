@@ -288,6 +288,12 @@ function startRoom() {
 	// 发送消息的统一函数
 	// Unified function to send messages
 	function sendMessage() {
+		if (imagePasteHandler?.hasPending()) {
+			addSystemMsg(getCurrentLanguage() === 'zh'
+				? '图片仍在处理中，完成后请再次发送。'
+				: 'Images are still being prepared. Send again when ready.');
+			return false;
+		}
 		const text = input.innerText.trim(); // 获取输入的文本 / Get input text
 		const images = imagePasteHandler ? imagePasteHandler.getCurrentImages() : []; // 获取所有图片
 
@@ -343,10 +349,8 @@ function startRoom() {
 					maybeNotifyEmptyRoom(rd);
 					anySent = true;
 				}
-			}
-
-			if (allSent && imagePasteHandler) {
-				imagePasteHandler.clearImages();
+				// A later chunk can fail. A retry must include only the unsent images.
+				imagePasteHandler.removeSent(messageContent.images.length);
 			}
 		} else if (text) {
 			const note = nextNote(rd);
