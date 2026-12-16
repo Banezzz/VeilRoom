@@ -1,4 +1,4 @@
-import { allowChatNotification, rememberNotification } from './chat-expiry.js';
+import { allowChatNotification, dismissChatNotifications, rememberNotification } from './chat-expiry.js';
 // Import DOM utility functions
 // 导入 DOM 工具函数
 import {
@@ -18,7 +18,8 @@ import { getCurrentColorMode, applyColorMode } from './util.colorMode.js';
 
 // Import i18n utilities
 // 导入国际化工具函数
-import { t, setLanguage, initI18n } from './util.i18n.js';
+import { readPreference, writePreference, isMemoryOnly } from './util.storage.js';
+import { t, setLanguage, getCurrentLanguage, initI18n } from './util.i18n.js';
 
 // ============================================================================
 // Constants / 常量定义
@@ -45,6 +46,7 @@ const SOUND_END_GAIN = 0.0001;              // Sound end volume
 // 默认设置
 const DEFAULT_SETTINGS = {
 	notify: false,
+	notifyPreview: false,
 	sound: false,
 	theme: 'linen',
 	colorMode: null // null means follow system preference
@@ -58,7 +60,7 @@ const DEFAULT_SETTINGS = {
  * @returns {Object} Settings object with defaults applied
  */
 function loadSettings() {
-	let s = localStorage.getItem('settings');
+	let s = readPreference('settings');
 	try {
 		s = s ? JSON.parse(s) : {}
 	} catch {
@@ -66,30 +68,33 @@ function loadSettings() {
 	}
 	return {
 		...DEFAULT_SETTINGS,
-		...s
+		...s,
+		notify: s?.notify === true,
+		notifyPreview: s?.notify === true && s?.notifyPreview === true
 	}
 }
 
-/**
- * Save settings to localStorage
- * 保存设置到 localStorage
- * @param {Object} settings - Settings object to save
- */
-function saveSettings(settings) {
-	const {
-		notify,
-		sound,
-		theme,
-		language,
-		colorMode
-	} = settings;
-	localStorage.setItem('settings', JSON.stringify({
-		notify,
-		sound,
-		theme,
-		language,
-		colorMode
-	}))
+// Merge only changed fields so a stale panel cannot restore revoked consent.
+function saveSettings(changes) {
+	const settings = { ...loadSettings(), ...changes };
+	if (!settings.notify) settings.notifyPreview = false;
+	writePreference('settings', JSON.stringify(settings));
+}
+
+function showStorageWarning() {
+	if (!isMemoryOnly()) return;
+	const form = $id('login-form');
+	if (form && !$id('login-storage-warning')) {
+		const message = document.createElement('p');
+		message.id = 'login-storage-warning';
+		message.className = 'storage-warning settings-item-description';
+		message.setAttribute('role', 'status');
+		form.after(message);
+	}
+	for (const message of $$('.storage-warning')) {
+		message.textContent = t('storage.memory_only');
+		message.hidden = false;
+	}
 }
 
 /**
@@ -127,18 +132,20 @@ function setupSettingsPanel() {
 	if (!settingsSidebar || !settingsContent) return;
 
 	const settings = loadSettings();
-	
+	settings.language = getCurrentLanguage();
+
 	// Update settings title
 	// 更新设置标题
 	if (settingsTitle) {
 		settingsTitle.textContent = t('settings.title', 'Settings');
 	}// Create settings content HTML
 	settingsContent.innerHTML = `
+		<p class="storage-warning" role="status" hidden></p>
 		<div class="settings-section">
 			<div class="settings-section-title">${t('settings.notification', 'Notification Settings')}</div>
 			<div class="settings-item">
 				<div class="settings-item-label">
-					<div>${t('settings.desktop_notifications', 'Desktop Notifications')}</div>
+					<label for="settings-notify">${t('settings.desktop_notifications', 'Desktop Notifications')}</label>
 				</div>
 				<label class="switch">
 					<input type="checkbox" id="settings-notify" ${settings.notify ? 'checked' : ''}>
@@ -147,7 +154,17 @@ function setupSettingsPanel() {
 			</div>
 			<div class="settings-item">
 				<div class="settings-item-label">
-					<div>${t('settings.sound_notifications', 'Sound Notifications')}</div>
+					<label for="settings-notify-preview">${t('settings.notification_preview')}</label>
+					<div class="settings-item-description" id="notification-risk">${t('settings.notification_risk')}</div>
+				</div>
+				<label class="switch">
+					<input type="checkbox" id="settings-notify-preview" aria-describedby="notification-risk" ${settings.notifyPreview ? 'checked' : ''} ${settings.notify ? '' : 'disabled'}>
+					<span class="slider"></span>
+				</label>
+			</div>
+			<div class="settings-item">
+				<div class="settings-item-label">
+					<label for="settings-sound">${t('settings.sound_notifications', 'Sound Notifications')}</label>
 				</div>
 				<label class="switch">
 					<input type="checkbox" id="settings-sound" ${settings.sound ? 'checked' : ''}>
@@ -193,7 +210,10 @@ function setupSettingsPanel() {
 				`).join('')}
 			</div>
 		</div>
-	`;	const notifyCheckbox = $('#settings-notify', settingsContent);
+	`;
+	showStorageWarning();
+	const previewCheckbox = $('#settings-notify-preview', settingsContent);
+	const notifyCheckbox = $('#settings-notify', settingsContent);
 	const soundCheckbox = $('#settings-sound', settingsContent);
 	const languageSelect = $('#settings-language', settingsContent);
 	const darkModeCheckbox = $('#settings-dark-mode', settingsContent);
@@ -202,78 +222,68 @@ function setupSettingsPanel() {
 	// 深色模式切换事件处理
 	on(darkModeCheckbox, 'change', e => {
 		const newMode = e.target.checked ? 'dark' : 'light';
-		settings.colorMode = newMode;
 		applyColorMode(newMode);
-		saveSettings(settings);
+		saveSettings({ colorMode: newMode });
 	});
 
 	// Language select event handler
 	// 语言选择事件处理
 	on(languageSelect, 'change', e => {
 		const newLanguage = e.target.value;
-		settings.language = newLanguage;
-		
+
+
 		// Set language immediately
 		// 立即设置语言
 		setLanguage(newLanguage);
-		
+
 		// Save settings
 		// 保存设置
-		saveSettings(settings);
-		applySettings(settings);
-		
+		saveSettings({ language: newLanguage });
+
 		// Refresh the settings panel to show updated translations
 		// 刷新设置面板以显示更新的翻译
 		setTimeout(() => {
 			setupSettingsPanel();
 		}, 100);
 	});
-	
-	on(notifyCheckbox, 'change', e => {
-		const checked = e.target.checked;
-		if (checked) {
-			if (!('Notification' in window)) {
-				alert('Notifications are not supported by your browser.');
-				e.target.checked = false;
-				return
-			}
-			askNotificationPermission(permission => {
-				if (permission === 'granted') {
-					settings.notify = true;
-					settings.sound = false;
-					if (soundCheckbox) soundCheckbox.checked = false;
-					saveSettings(settings);
-					applySettings(settings);					// 防止重复通知，添加一个标志位
-					if (!settingsSidebar._notificationShown) {
-						new Notification('Notifications enabled', {
-							body: 'You will receive alerts here.'
-						});
-						settingsSidebar._notificationShown = true; // 设置标志位
-					}
-				} else {
-					settings.notify = false;
-					e.target.checked = false;
-					saveSettings(settings);
-					applySettings(settings);
-					alert('Please allow notifications in your browser settings.')
-				}
-			})
-		} else {
-			settings.notify = false;
-			saveSettings(settings);
-			applySettings(settings);			// 重置标志位
-			if (settingsSidebar._notificationShown) {
-				settingsSidebar._notificationShown = false;
-			}
+
+	function disableDesktop() {
+		notifyCheckbox.checked = false;
+		previewCheckbox.checked = false;
+		previewCheckbox.disabled = true;
+		saveSettings({ notify: false, sound: soundCheckbox.checked });
+		dismissChatNotifications();
+	}
+
+	on(notifyCheckbox, 'change', () => {
+		if (!notifyCheckbox.checked) return disableDesktop();
+		if (!window.Notification) {
+			disableDesktop();
+			alert(t('notification.not_supported'));
+			return;
 		}
-	});	on(soundCheckbox, 'change', e => {
-		settings.sound = e.target.checked;
-		if (settings.sound) {
-			settings.notify = false;
-			if (notifyCheckbox) notifyCheckbox.checked = false;
-		}
-		saveSettings(settings);
-		applySettings(settings)
+		askNotificationPermission(permission => {
+			if (!notifyCheckbox.isConnected || !notifyCheckbox.checked) return;
+			if (permission !== 'granted') {
+				disableDesktop();
+				alert(t('notification.allow_browser'));
+				return;
+			}
+			soundCheckbox.checked = false;
+			previewCheckbox.disabled = false;
+			previewCheckbox.checked = false;
+			saveSettings({ notify: true, notifyPreview: false, sound: false });
+			showNotification(t('notification.enabled'), t('notification.alert_here'));
+		});
+	});
+	on(previewCheckbox, 'change', () => {
+		if (previewCheckbox.disabled) return;
+		saveSettings({ notifyPreview: previewCheckbox.checked });
+		if (!previewCheckbox.checked) dismissChatNotifications();
+	});
+	on(soundCheckbox, 'change', () => {
+		if (soundCheckbox.checked) disableDesktop();
+		else saveSettings({ sound: false });
 	});
 	// Theme selection event handlers
 	// 主题选择事件处理
@@ -298,7 +308,7 @@ function setupSettingsPanel() {
 					// Apply theme and save settings
 					settings.theme = themeId;
 					applyTheme(themeId);
-					saveSettings(settings);
+					saveSettings({ theme: themeId });
 				}
 			}
 		};
@@ -320,7 +330,7 @@ function setupSettingsPanel() {
 		// 鼠标拖拽滚动
 		let dragStartTime = 0;
 		let hasDragged = false;
-		
+
 		on(themeSelector, 'mousedown', e => {
 			isDragging = true;
 			hasDragged = false;
@@ -341,7 +351,7 @@ function setupSettingsPanel() {
 			if (moved > MOUSE_DRAG_THRESHOLD) {
 				hasDragged = true;
 			}
-			
+
 			themeSelector.scrollLeft = scrollLeft - walk;
 		});
 
@@ -374,7 +384,7 @@ function setupSettingsPanel() {
 			if (Math.abs(walk) > TOUCH_SWIPE_THRESHOLD) {
 				touchHasMoved = true;
 			}
-			
+
 			themeSelector.scrollLeft = touchScrollLeft + walk;
 		});
 
@@ -436,9 +446,9 @@ function openSettingsPanel() {
 	const settingsSidebar = $id('settings-sidebar');
 	const sidebar = $id('sidebar');
 	const sidebarMask = $id('mobile-sidebar-mask');
-	
+
 	if (!settingsSidebar || !sidebar) return;
-	
+
 	if (isMobile()) {
 		// Mobile: hide main sidebar and show settings sidebar with mask
 		sidebar.classList.remove('mobile-open');
@@ -456,7 +466,7 @@ function openSettingsPanel() {
 		settingsSidebar.classList.add('open');
 		// Keep main sidebar visible - settings sidebar is an overlay
 	}
-	
+
 	// Setup settings content
 	setupSettingsPanel();
 }
@@ -509,16 +519,22 @@ function closeSettingsPanel() {
 function initSettings() {
 	const settings = loadSettings();
 	applySettings(settings);
-	
+	showStorageWarning();
+	window.addEventListener('veilroom:memory-only', showStorageWarning);
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', showStorageWarning, { once: true });
+	}
+
 	// Apply theme from settings
 	// 从设置中应用主题
 	if (settings.theme) {
 		applyTheme(settings.theme);
 	}
-	
+
 	// Listen for language change events to update UI
 	// 监听语言变更事件以更新UI
 	window.addEventListener('languageChange', () => {
+		showStorageWarning();
 		// Update settings title if settings panel is open
 		// 如果设置面板已打开，更新设置标题
 		const settingsTitle = $id('settings-title');
@@ -561,38 +577,34 @@ function playSoundNotification() {
 	}
 }
 
-/**
- * Show desktop notification
- * 显示桌面通知
- * @param {string} roomName - Room name to display
- * @param {string} text - Notification text content
- * @param {string} msgType - Message type ('text', 'image', 'private text', 'private image')
- * @param {string} sender - Sender name
- */
-function showDesktopNotification(roomName, text, msgType, sender) {
-	if (!('Notification' in window) || Notification.permission !== 'granted') return;
-	let body;
-	const senderPrefix = sender ? `${sender}:` : '';	if (msgType === 'image' || msgType === 'private image') {
-		body = `${senderPrefix}${t('notification.image', '[image]')}`;
-		if (msgType === 'private image') {
-			body = `${t('notification.private', '(Private)')}${body}`
-		}
-	} else if (msgType === 'text' || msgType === 'private text') {
-		body = `${senderPrefix}${truncateText(text)}`;
-		if (msgType === 'private text') {
-			body = `${t('notification.private', '(Private)')}${body}`
-		}
-	} else {
-		body = truncateText(text)
+function showNotification(title, body) {
+	try {
+		return new Notification(title, { body });
+	} catch {
+		// Some browsers expose permissions but do not support the constructor.
+		return null;
 	}
-	rememberNotification(new Notification(`#${roomName}`, { body }));
+}
+
+function showDesktopNotification(roomName, text, msgType, sender, preview) {
+	if (window.Notification?.permission !== 'granted') return;
+	let title = 'VeilRoom';
+	let body = t('notification.generic');
+	// Explicitly allow only public message types. Private and unknown types stay generic.
+	if (preview && ['text', 'image', 'file'].includes(msgType)) {
+		title = `#${roomName}`;
+		const content = msgType === 'image' ? t('notification.image') : truncateText(String(text ?? ''));
+		body = sender ? `${sender}: ${content}` : content;
+	}
+	const notification = showNotification(title, body);
+	if (notification) rememberNotification(notification);
 }
 
 /**
  * Notify message entry point - shows desktop or sound notification based on settings
  * 通知消息主入口 - 根据设置显示桌面通知或声音通知
  * @param {string} roomName - Room name
- * @param {string} msgType - Message type ('text', 'image', 'private text', 'private image')
+ * @param {string} msgType - Message type, including private variants
  * @param {string} text - Message text content
  * @param {string} sender - Sender name
  */
@@ -600,7 +612,7 @@ export function notifyMessage(roomName, msgType, text, sender) {
 	if (!allowChatNotification(roomName)) return;
 	const settings = loadSettings();
 	if (settings.notify) {
-		showDesktopNotification(roomName, text, msgType, sender)
+		showDesktopNotification(roomName, text, msgType, sender, settings.notifyPreview)
 	} else if (settings.sound) {
 		playSoundNotification()
 	}

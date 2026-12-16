@@ -1,3 +1,5 @@
+import { readPreference, writePreference } from './util.storage.js';
+
 // Color mode (dark/light) utility functions
 // 颜色模式（深色/浅色）工具函数
 
@@ -9,8 +11,8 @@ const COLOR_MODE_KEY = 'nodecrypt-color-mode';
  * @returns {'light' | 'dark'} The current color mode
  */
 export function getCurrentColorMode() {
-	// Check localStorage first
-	const saved = localStorage.getItem(COLOR_MODE_KEY);
+	// Check preferences first
+	const saved = readPreference(COLOR_MODE_KEY);
 	if (saved === 'dark' || saved === 'light') {
 		return saved;
 	}
@@ -38,8 +40,8 @@ export function applyColorMode(mode) {
 	// Set the data-theme attribute on the root element
 	document.documentElement.setAttribute('data-theme', mode);
 
-	// Save to localStorage
-	localStorage.setItem(COLOR_MODE_KEY, mode);
+	// Save to preferences
+	writePreference(COLOR_MODE_KEY, mode);
 
 	// Update any toggle switches in the UI
 	const toggles = document.querySelectorAll('[data-color-mode-toggle]');
@@ -81,7 +83,7 @@ export function initColorMode() {
 
 		// Only follow system preference if user hasn't explicitly set a preference
 		const handleChange = () => {
-			const saved = localStorage.getItem(COLOR_MODE_KEY);
+			const saved = readPreference(COLOR_MODE_KEY);
 			if (!saved) {
 				resetColorModeToSystem();
 			}
@@ -103,11 +105,11 @@ export function initColorMode() {
  */
 export function resetColorModeToSystem() {
 	// Remove saved preference first
-	localStorage.removeItem(COLOR_MODE_KEY);
+	writePreference(COLOR_MODE_KEY, null);
 
 	if (typeof window !== 'undefined' && window.matchMedia) {
 		const mode = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-		// Apply mode but don't save to localStorage (applyColorMode saves by default)
+		// Apply mode but don't save to preferences (applyColorMode saves by default)
 		document.documentElement.setAttribute('data-theme', mode);
 		// Dispatch event for other components to react
 		window.dispatchEvent(new CustomEvent('colorModeChange', { detail: { mode } }));
@@ -123,7 +125,7 @@ export function resetColorModeToSystem() {
  * @returns {boolean}
  */
 export function isFollowingSystemPreference() {
-	const saved = localStorage.getItem(COLOR_MODE_KEY);
+	const saved = readPreference(COLOR_MODE_KEY);
 	return !saved;
 }
 
