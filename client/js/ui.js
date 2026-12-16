@@ -984,6 +984,8 @@ window.addEventListener('regenerateLoginForm', () => {
 	const loginFormContainer = document.getElementById('login-form');
 	if (!loginFormContainer) return;
 
+	const paste = loginFormContainer.querySelector('.invite-paste');
+	const invitation = paste?.value || '';
 	const prevUser = document.getElementById('userName');
 	const prevRoom = document.getElementById('roomName');
 	const prevPwd = document.getElementById('password');
@@ -1034,6 +1036,11 @@ window.addEventListener('regenerateLoginForm', () => {
 	}
 
 	setupLoginFormControls(loginFormContainer, '');
+	if (invitation && loginFormContainer.dataset.mode === 'join') {
+		const next = loginFormContainer.querySelector('.invite-paste');
+		next.value = invitation;
+		next.dispatchEvent(new Event('input'));
+	}
 });
 
 export function initFlipCard() {

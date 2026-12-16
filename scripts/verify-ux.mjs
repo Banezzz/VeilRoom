@@ -264,6 +264,11 @@ try {
 	assert(!new URL(locked.url()).hash);
 	await locked.click('.invite-sheet button');
 	await locked.waitForSelector('#userName');
+	await locked.click('[data-tab=join]');
+	await locked.fill('.invite-paste', url.origin + '/#i=abc');
+	await locked.click('#door-lang');
+	assert.equal(await locked.inputValue('.invite-paste'), url.origin + '/#i=abc');
+	assert(await locked.isHidden('#roomName'));
 	await locked.close();
 	console.log('PASS storage unavailable and malformed invitation');
 	phase = 'invite protection';

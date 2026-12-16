@@ -231,7 +231,7 @@ export function installEntryForm(form) {
 	divider.textContent = t('或填写房间信息', 'Or enter room details');
 	form.prepend(link, problem, divider);
 	form.onOpenInvitation = open;
-	form.addEventListener('input', () => form.cancelEntry?.());
+	form.oninput = () => form.cancelEntry?.();
 	setMode(form, form.dataset.mode || 'create');
 }
 export function prepareEntry(form) {
