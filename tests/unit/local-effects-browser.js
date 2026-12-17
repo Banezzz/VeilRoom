@@ -74,9 +74,9 @@ try {
 	});
 	await page.goto(origin + '/');
 	await page.mouse.click(40, 40);
-	await page.evaluate(async (audioOnly) => {
+	await page.evaluate(async () => {
 		const { createLocalAudio } = await import('/js/local-audio.js');
-		const { blurredCamera } = await import('/js/local-effects.js');
+		const { blurredCamera, canBlur } = await import('/js/local-effects.js');
 		const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 		const require = (ok, msg) => {
 			if (!ok) throw new Error(msg);
@@ -155,7 +155,7 @@ try {
 		require(raw.readyState === 'ended' && device.track.readyState === 'ended', 'Capture leaked');
 		await ctx.close();
 		console.log('Local reminders, mute, unmute and cleanup passed');
-		if (audioOnly) return;
+		require(canBlur(), 'Segmentation unavailable');
 		const src = document.createElement('canvas');
 		src.width = 640;
 		src.height = 360;
@@ -204,7 +204,7 @@ try {
 		await wait(600);
 		const strong = pixel()[0];
 		console.log('Blur center at two levels', light, strong);
-		require(light > strong + 20 && strong > 15, 'Blur levels not distinguishable');
+		require(light < 254 && light > strong + 20 && strong > 15, 'Blur levels not distinguishable');
 		blur.close();
 		const bg = await blurredCamera(input, filterAbort.signal, fail, {
 			background: picture,
@@ -233,7 +233,7 @@ try {
 		require(stopped &&
 			shield.track.readyState === 'ended', 'Capture failure exposed a fallback track');
 		console.log('Segmentation, replacement, framing and effect teardown passed');
-	}, engine !== 'chromium');
+	});
 	assert.deepEqual(errors, []);
 } finally {
 	await browser?.close();

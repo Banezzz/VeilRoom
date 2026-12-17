@@ -114,3 +114,28 @@ describe('anonymous live media mix', () => {
 		expect(await read()).toEqual({ audio: 0, camera: 0, screen: 0 });
 	});
 });
+
+it('does not offer background effects when offscreen WebGL contexts are blocked', async () => {
+	vi.stubGlobal('createImageBitmap', vi.fn());
+	vi.stubGlobal('Worker', vi.fn());
+	vi.stubGlobal(
+		'HTMLCanvasElement',
+		class {
+			captureStream() {}
+		}
+	);
+	vi.stubGlobal(
+		'OffscreenCanvas',
+		class {
+			getContext() {
+				return null;
+			}
+		}
+	);
+	try {
+		const { canBlur } = await import('../../client/js/local-effects.js');
+		expect(canBlur()).toBe(false);
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});

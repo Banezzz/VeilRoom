@@ -38,6 +38,49 @@ function framePeople(bounds) {
 	crop.y = clamp(follow(crop.y, y), crop.size / 2, 1 - crop.size / 2);
 }
 
+// WebKit can echo a blur() filter string while drawing an unfiltered bitmap.
+// Perform three box passes on each axis at quarter resolution instead. Each
+// pass transposes its output so both axes can use the same sliding window.
+const backdrop = new OffscreenCanvas(1, 1);
+const pixels = backdrop.getContext('2d', { willReadFrequently: true });
+let scratch;
+function blurRows(source, target, width, height, radius) {
+	const size = radius * 2 + 1;
+	for (let y = 0; y < height; y++) {
+		const row = y * width;
+		for (let channel = 0; channel < 3; channel++) {
+			const start = row * 4 + channel;
+			let sum = 0;
+			for (let i = -radius; i <= radius; i++) sum += source[start + 4 * clamp(i, 0, width - 1)];
+			for (let x = 0; x < width; x++) {
+				target[(x * height + y) * 4 + channel] = sum / size;
+				sum +=
+					source[start + 4 * Math.min(width - 1, x + radius + 1)] -
+					source[start + 4 * Math.max(0, x - radius)];
+			}
+		}
+	}
+}
+
+function blurBackground(frame) {
+	const w = Math.max(1, Math.round(frame.width / 4));
+	const h = Math.max(1, Math.round(frame.height / 4));
+	if (backdrop.width !== w || backdrop.height !== h) {
+		backdrop.width = w;
+		backdrop.height = h;
+	}
+	pixels.drawImage(frame, 0, 0, w, h);
+	const image = pixels.getImageData(0, 0, w, h);
+	if (scratch?.length !== image.data.length) scratch = new Uint8ClampedArray(image.data.length);
+	const radius = settings.blurLevel === 'light' ? 2 : 5;
+	for (let i = 0; i < 3; i++) {
+		blurRows(image.data, scratch, w, h, radius);
+		blurRows(scratch, image.data, h, w, radius);
+	}
+	pixels.putImageData(image, 0, 0);
+	return backdrop;
+}
+
 function drawFrame(frame, result) {
 	const mask = result.confidenceMasks[0];
 	if (alpha.width !== mask.width || alpha.height !== mask.height) {
@@ -72,21 +115,20 @@ function drawFrame(frame, result) {
 	const draw = output.getContext('2d');
 	const sx = crop.x - crop.size / 2,
 		sy = crop.y - crop.size / 2;
-	function place(source, pad = 0) {
+	function place(source) {
 		draw.drawImage(
 			source,
 			sx * source.width,
 			sy * source.height,
 			crop.size * source.width,
 			crop.size * source.height,
-			-pad,
-			-pad,
-			w + 2 * pad,
-			h + 2 * pad
+			0,
+			0,
+			w,
+			h
 		);
 	}
 	draw.globalCompositeOperation = 'copy';
-	draw.filter = 'none';
 	if (settings.blur || settings.background) {
 		place(alpha);
 		draw.globalCompositeOperation = 'source-in';
@@ -103,12 +145,7 @@ function drawFrame(frame, result) {
 				bg.height * scale
 			);
 		} else {
-			if (!('filter' in draw)) throw new Error('Canvas filters unavailable');
-			const radius = settings.blurLevel === 'light' ? 8 : 20;
-			const filter = 'blur(' + radius + 'px)';
-			draw.filter = filter;
-			if (draw.filter !== filter) throw new Error('Unsupported filter');
-			place(frame, radius * 2);
+			place(blurBackground(frame));
 		}
 	} else if (settings.autoFrame) place(frame);
 	else throw new Error('Missing camera effect');

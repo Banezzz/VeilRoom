@@ -1,11 +1,28 @@
 const effectsBase = typeof __VEILROOM_EFFECTS__ === 'string' ? __VEILROOM_EFFECTS__ : '/effects/';
 
+// Even with CPU inference, MediaPipe needs a WebGL context for its graph.
+// Probe once per page, release immediately and never query renderer details.
+let segmentation;
+function canSegment() {
+	if (segmentation !== undefined) return segmentation;
+	try {
+		const canvas = new OffscreenCanvas(1, 1);
+		const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+		segmentation = !!gl;
+		gl?.getExtension('WEBGL_lose_context')?.loseContext();
+	} catch {
+		segmentation = false;
+	}
+	return segmentation;
+}
+
 export const canBlur = () =>
 	Boolean(
 		globalThis.Worker &&
 		globalThis.createImageBitmap &&
 		globalThis.OffscreenCanvas &&
-		globalThis.HTMLCanvasElement?.prototype.captureStream
+		globalThis.HTMLCanvasElement?.prototype.captureStream &&
+		canSegment()
 	);
 
 export function validBackground(file) {
