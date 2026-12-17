@@ -1,0 +1,116 @@
+# A media cluster with one to ten nodes
+
+[简体中文](cluster.md) · [Node operations](../deploy/cluster/NODE.md) · [Split gateways and hybrid fallback](private-media.en.md)
+
+Use this workflow for a new deployment. One controller manages chat, room permissions, routes and reporting. Each Linux host runs an independent public gateway, TURN, a UDP forwarder, metering and a local SFU. SFUs can relay encrypted media over authenticated HTTPS when needed. Adding nodes does not raise meeting size limits.
+
+The generated controller uses self-hosted media even when hosted on Workers. It does not enable billable Realtime fallback. Budget separately for hosting, traffic, DNS and Worker usage. For existing customized installations preserve deployed credentials and use the [advanced guide](private-media.en.md).
+
+## 1. Create a private inventory
+
+Use a clean release checkout, Git, Node.js 22 and an SSH client on the management machine. Each host needs the same release, its own public IPv4 and direct DNS hostname, Bash, Python 3.9+ and Docker Compose v2. Keep private files outside Git. Replace 3 with any integer from 1 through 10.
+
+```bash
+npm ci
+umask 077
+base="$HOME/veilroom-private"
+mkdir -p "$base"
+inv="$base/inventory.json"
+cluster="$base/first"
+npm run cluster -- init "$inv" 3
+```
+
+Edit the JSON, replacing every example address. Do not enter passwords.
+
+| Field | Meaning |
+|---|---|
+| controller / name | worker or docker, plus a dedicated Worker name or Docker project identifier. Check the target before overwriting a service |
+| site | Canonical HTTPS room origin without a path, port or trailing slash. Configure DNS and domain binding separately |
+| access | restricted requires a site call code. public lets anyone initiate managed calls and consume resources |
+| mesh | Defaults to true with multiple nodes. Measures reciprocal paths for SFU cascading. Set false to skip SSH and select one node per meeting |
+| id / host / ingress | Sequential IDs n1 through n10, distinct control hostnames without scheme, public IPv4 addresses. Participants can see ingress addresses |
+| ssh | Trusted SSH alias or user@host. Verify host keys and configure non-interactive login first. The measurement account only needs Python, with no Docker access |
+| https | caddy for automatic certificates or external for an existing reverse proxy |
+| limitGB | UTC calendar month admission guard in GB, default 500. Zero disables the guard. The provider may meter different traffic |
+| uplinkMbps | Optional sustained egress budget available for meetings, in Mbps |
+| capacityMbps / maxSessions | Optional new admission threshold and session plus credential limit. The latter defaults to 32, range 1–64 |
+| turnBps / turnMaxBps | TURN pool and single allocation cap in **bytes per second**, defaults 6000000 and 300000 |
+
+Given an uplink budget, initial admission is 75% rounded down with a minimum of 1 Mbps. TURN uses 80% converted to bytes per second, capped at 60000000. The per-allocation recommendation divides the pool by 96, normally between 300000 and 600000 and never above the pool. Explicit settings win. For example, a 240 Mbps budget can use 180 Mbps admission and an explicitly larger TURN pool of 60000000 with 600000 per allocation. A configured pool does not guarantee throughput or represent a user count. Admission and monthly settings initialize new volumes only. Manage ongoing limits in /stats.
+
+```bash
+npm run cluster -- prepare "$inv" "$cluster"
+```
+
+The output contains separate n1, n2, n3 and control directories. Directory permissions are 0700 and original secrets and settings use 0600. Existing output is never replaced. Back up the complete bundle privately. Transfer only the matching node directory to each host over a trusted channel. Keep control, the inventory and other nodes' credentials off media hosts. Preserve ownership and modes.
+
+## 2. Install each node and register startup
+
+Allow TCP and UDP 3478, UDP 51000–51126 and UDP 52000–52127. HTTPS uses TCP 443. The bundled Caddy also needs TCP 80. Keep 8090 on loopback, and TCP 8091 and UDP 51127 private. External proxies must forward only POST /v1/control to 127.0.0.1:8090. Disable logging, caching, response buffering and short timeouts for that path. See the [example](../deploy/Caddyfile.example). Verify nftables support, swap, core dumps and upstream log policies.
+
+Run from the release root on each host. Adjust the ID and keep the installed directory at a stable path.
+
+```bash
+n="$HOME/veilroom/n1"
+bash deploy/cluster/node.sh check "$n"
+bash deploy/cluster/node.sh install "$n"
+bash deploy/cluster/node.sh status "$n"
+```
+
+Choose one systemd scope. For user mode prefer [rootless Docker](https://docs.docker.com/engine/security/rootless/) with verified UDP forwarding and nftables. Ask the administrator to enable lingering if necessary. Use an existing low-port reverse proxy when needed. Membership in the [rootful docker group](https://docs.docker.com/engine/install/linux-postinstall/) effectively grants host root. The scripts never invoke sudo, change firewall rules or grant privileges.
+
+```bash
+bash deploy/cluster/node.sh unit-user "$n"
+systemctl --user status veilroom-n1.service
+```
+
+For a system service an administrator should install and register from a trusted root-owned checkout, using a protected root-owned package such as /opt/veilroom/n1 and the unit-system command. Never run a user-writable script as root. Docker supervises the containers and systemd handles boot reconciliation and retry. An active (exited) unit reports a successful boot check. Use status for live health. See the [node manual](../deploy/cluster/NODE.md).
+
+## 3. Measure and review
+
+On the management machine sign in to Wrangler and set CLOUDFLARE_ACCOUNT_ID before planning a Worker deployment. Plans without this variable only allow export. Docker controllers use the local Docker context. Publication binds to the selected account or engine.
+
+```bash
+npm run cluster -- status "$cluster"
+npm run cluster -- plan "$cluster"
+```
+
+The read-only checks cover signed identity and version, TURN, SFU, metering and admission readiness. With mesh enabled, SSH runs a fixed Python probe on each host. Each direction uses three TCP handshake measurements to the destination HTTPS endpoint, with at least two authenticated samples required. The median becomes the proposed route cost. Ten nodes require at most 270 handshakes over 90 directions. The test never sends long-term secrets to other nodes or saturates uplinks. Trust the measurement hosts and avoid proxy or CDN distortion. An incomplete matrix blocks approval. Repair connectivity or explicitly disable mesh.
+
+Review the controller target, permissions, live capacity, monthly limits, weights and proposed links. Equal starting weights allow browser path measurements, loss, load and capacity to guide placement. Cascading needs at least three participants and sufficient predicted benefit. The controller does not infer throughput from latency or increase spending limits on its own.
+
+Replace PLAN_ID with the 16-character approval ID shown by plan. The proposal is bound to the checkout, configuration, credentials, target and measurements. It expires after 30 minutes. Changes to keys, code or live policy require a new plan.
+
+```bash
+id=PLAN_ID
+npm run cluster -- show "$cluster" "$id"
+```
+
+## 4. Choose one approved action
+
+Check for live meetings and active chats. Back up the previous controller, configuration and images. Applying a plan sets the target's media pool, access mode, ticket and operator credentials. Node health alone cannot detect all direct meetings. TURN credentials can remain outstanding for 55 minutes.
+
+```bash
+npm run cluster -- apply "$cluster" --approve "$id"
+```
+
+The Worker path runs a Wrangler dry run, then deploys with a private secrets file and preserves unrelated variables. Set up your domain and protect /stats and descendants separately. The repository disables workers.dev by default. Docker builds deploy/standalone.yml and publishes on 127.0.0.1:8080. Provide an HTTPS and WebSocket proxy. Docker restarts that controller at boot. Cloudflare runs the Worker. Neither path restarts media nodes.
+
+For manual review or another pipeline, use export instead. Both actions consume the plan once the release directory exists. Create a new plan after a failure.
+
+```bash
+npm run cluster -- export "$cluster" --approve "$id"
+```
+
+The control/release-ID directory contains sensitive pool and worker.json files. Keep control/operator private for site administration. control/calls is the restricted host code. Check /api/calls/release, node health in /stats and a real two-browser TURN and SFU session including presentation and teardown.
+
+## Expansion and rollback
+
+Append new nodes to the same inventory without changing existing identities or settings. Transfer only new packages and install the new nodes. Run plan on the expanded directory and review it again.
+
+```bash
+next="$base/expanded"
+npm run cluster -- prepare "$inv" "$next" --from "$cluster"
+```
+
+Rerun plan to update link measurements. Upgrade a single idle node at a time after checking spare capacity. Use the [node manual](../deploy/cluster/NODE.md) to perform upgrade or rollback. Keep controller deployment records. Restore a verified Worker version or rebuild Docker with the previous release and matching keys. Preserve current counters and volumes. For separated gateways and Cloudflare fallback, see [advanced deployments](private-media.en.md).

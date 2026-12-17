@@ -1,6 +1,6 @@
 {
   "name": "veilroom-server",
-  "version": "3.3.9",
+  "version": "3.4.0",
   "type": "module",
   "description": "VeilRoom standalone WebSocket relay",
   "main": "server.js",
