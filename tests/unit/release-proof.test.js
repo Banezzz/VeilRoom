@@ -163,3 +163,28 @@ it('checks the live embedded program and stylesheet without requesting retired e
 	await serve({ entry: { script: 'invalid' } });
 	expect(await verifyRelease(build, origin)).toMatchObject({ state: 'invalid' });
 });
+
+it('accepts identical shared assets with an older deployment marker only after a digest match', async () => {
+	const fetcher = await serve();
+	const normal = fetcher.getMockImplementation();
+	fetcher.mockImplementation(async (url) => {
+		const response = await normal(url);
+		if (url.includes('/assets/')) response.headers.set('X-VeilRoom-Build', 'd'.repeat(40));
+		return response;
+	});
+	expect(await verifyRelease(build, origin)).toMatchObject({ state: 'match', latest: true });
+	expect(fetcher.mock.calls.filter(([u]) => u.includes('/assets/'))).toHaveLength(2);
+});
+
+it('retries changed bytes even at the expected length when a stale location answers', async () => {
+	const fetcher = await serve();
+	const normal = fetcher.getMockImplementation();
+	let attempts = 0;
+	fetcher.mockImplementation(async (url) => {
+		if (url.endsWith('/assets/app.js') && attempts++ === 0)
+			return new Response('export []', { headers: { 'X-VeilRoom-Build': 'a'.repeat(40) } });
+		return normal(url);
+	});
+	expect(await verifyRelease(build, origin)).toMatchObject({ state: 'match' });
+	expect(attempts).toBe(2);
+});
