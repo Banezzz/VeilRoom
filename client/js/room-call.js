@@ -1513,12 +1513,14 @@ export function createRoomCall(room, render, available) {
 				if (signal.aborted) return stop(next);
 			} else raw = s.camera;
 			const previous = s.stream.getVideoTracks()[0];
-			// Never leave an already published raw sender running while a privacy
-			// filter loads. Only the original private source feeds the local effect worker.
-			if (needsEffect(s) && previous && !s.effect && source !== 'on') {
+			// Auto-framing also produces an effect track, but it can show the
+			// entire background. Retire it before awaiting the new filter so
+			// recovery cannot restore it under the newly selected privacy mode.
+			if (source === 'effects' && previous && needsEffect(s)) {
 				previous.stop();
 				s.stream.removeTrack(previous);
-				s.camera = raw;
+				s.effect?.close();
+				s.effect = null;
 				s.local.video = false;
 				broadcast(s);
 				await fanout(s, 'setVideo', null);
