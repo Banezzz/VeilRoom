@@ -1,3 +1,4 @@
+import { mapPool } from './pool.js';
 import { control, edgeSDP, probeOffer } from '../shared/media-gateway.js';
 
 // Measurements are advisory. Only the server maps an answer slot to a configured node.
@@ -22,20 +23,19 @@ export async function startProbes(nodes, ticket, lease, offers, save) {
 	lease.probeAt = Date.now();
 	delete lease.probeSlots;
 	save();
-	const answers = await Promise.all(
-		nodes.map(async (n, i) => {
-			try {
-				const d = await control(
-					n,
-					{ op: 'probe', hello: offers[i], expires: ticket.expires },
-					2300
-				);
-				return edgeSDP(d, n.ingress, 51000, 51126);
-			} catch {
-				return null;
-			}
-		})
-	);
+	const answers = await mapPool(nodes, 2300, async (n, i, timeout) => {
+		if (!timeout) return null;
+		try {
+			const d = await control(
+				n,
+				{ op: 'probe', hello: offers[i], expires: ticket.expires },
+				timeout
+			);
+			return edgeSDP(d, n.ingress, 51000, 51126);
+		} catch {
+			return null;
+		}
+	});
 	lease.probeSlots = nodes.map((n, i) => (answers[i] ? n.id : null));
 	save();
 	return answers;

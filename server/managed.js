@@ -8,7 +8,7 @@ import { meetingAccess, handleCallRequest } from '../worker/calls.js';
 import {
 	groupUpgrade,
 	providers,
-	inspectNode,
+	inspectPool,
 	eligible,
 	releaseSeat,
 } from '../worker/providers.js';
@@ -75,14 +75,14 @@ export function managedBackend(clients, send) {
 		);
 		if (!active.length) return;
 		const pool = providers(env).nodes;
-		const common = await Promise.all(pool.map((n) => inspectNode(n)));
+		const common = await inspectPool(pool);
 		for (const [channel, r] of active) {
 			if (meetings.planActive(r)) continue;
 			const split = routeSet(r),
 				before = r.meta.meetingId;
 			const list =
 				split.size > 1
-					? await Promise.all(pool.map((n) => inspectNode(n, undefined, false, before)))
+					? await inspectPool(pool, { scope: before })
 					: common;
 			if (meetings.rooms.get(channel) !== r || r.meta.meetingId !== before) continue;
 			const maintenance = maintenanceTarget(r, list);

@@ -3,7 +3,7 @@ import { bridgeTracks } from './topology.js';
 import { LEASE_MS } from '../shared/meeting.js';
 import { probeNodes, startProbes, saveMeasurements } from './probes.js';
 import { routeSnapshot } from './activity.js';
-import { providers, inspectNode, selectRoute, nodeRequest, eligible } from './providers.js';
+import { providers, inspectNode, inspectPool, selectRoute, nodeRequest, eligible } from './providers.js';
 import { liveTraffic, budgetSnapshot } from './traffic.js';
 import { monitoringEnabled } from './usage.js';
 import { Buffer } from 'node:buffer';
@@ -362,16 +362,14 @@ async function handleUsage(request, env, editing = false) {
 		const activity = await routeSnapshot(env);
 		if (providers(env).mode === 'self-hosted') {
 			if (editing) return fail(405);
-			const nodes = await Promise.all(
-				providers(env).nodes.map((n) => inspectNode(n, undefined, true))
-			);
+			const nodes = await inspectPool(providers(env).nodes, { details: true });
 			return json({ mode: 'self-hosted', nodes, activity });
 		}
 		const pool = providers(env);
 		const [usage, traffic, nodes] = await Promise.all([
 			budgetSnapshot(env, editing ? body.stopGB : undefined).catch(() => null),
 			liveTraffic(env),
-			Promise.all(pool.nodes.map((n) => inspectNode(n, undefined, true))),
+			inspectPool(pool.nodes, { details: true, concurrency: 4 }),
 		]);
 		if (!usage) {
 			if (!editing && nodes.length)
@@ -443,7 +441,7 @@ export async function handleCallRequest(request, env, url, room) {
 		}
 		return json({
 			mode,
-			nodes: await Promise.all(nodes.map((n) => inspectNode(n, undefined, true))),
+			nodes: await inspectPool(nodes, { details: true }),
 		});
 	}
 	if (['/stats/api/usage', '/stats/api/policy'].includes(url.pathname)) {
@@ -455,7 +453,7 @@ export async function handleCallRequest(request, env, url, room) {
 		if (prev && Date.now() - prev.at < 30000) return json(prev);
 		if (!(await withinLimit(env, 'reportProof'))) return fail(429);
 		const nodes = providers(env).nodes;
-		const states = await Promise.all(nodes.map((n) => inspectNode(n)));
+		const states = await inspectPool(nodes);
 		const result = {
 			digest: MEDIA_DIGEST,
 			total: nodes.length,
