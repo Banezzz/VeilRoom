@@ -60,21 +60,21 @@ export function breakdown(data, now = Date.now()) {
 	const cloud =
 		data.mode === 'self-hosted' ? 0 : data.site ? data.site.turnBytes + data.site.sfuBytes : null;
 	const own = local ? turn + sfu : null;
-	const total = own != null && cloud != null ? own + cloud : null;
+	const total = !data.nodePage && own != null && cloud != null ? own + cloud : null;
 	const over = data.account
 		? (data.account.turnBytes + data.account.sfuBytes) / gb - data.includedGB
 		: 0;
 	const saved =
-		own != null && data.account
+		!data.nodePage && own != null && data.account
 			? data.pricePerGB * (Math.max(0, over + own / gb) - Math.max(0, over))
 			: null;
 	return { first, turn, sfu, cloud, own, total, partial, saved };
 }
 let period = 24;
-function chart(root, nodes, t) {
+function chart(root, nodes, t, scoped) {
 	const box = item(root, 'div', null, 'ops-chart');
 	const header = item(box, 'div', null, 'row');
-	item(header, 'strong', t('自建出站趋势', 'Self-hosted egress'));
+	item(header, 'strong', scoped(t('自建出站趋势', 'Self-hosted egress')));
 	const buttons = item(header, 'div', null, 'segments');
 	const plot = item(box, 'div');
 	const readout = item(box, 'small');
@@ -160,11 +160,22 @@ export function operations(root, data, t) {
 	root.hidden = !data?.nodes?.length;
 	if (root.hidden) return;
 	const nodes = data.nodes;
+	const paged = !!data.nodePage;
+	const scoped = (label) => (paged ? t('本页 · ', 'Page · ') + label : label);
 	const { turn, sfu, cloud, own, total, saved, partial, first } = breakdown(data);
 	const pct = (v) => (total && v != null ? pretty((v / total) * 100) + '%' : '—');
 	const act = data.activity;
 	const routes = act?.routes || [];
 	item(root, 'h2', t('本周期媒体流量', 'Media egress this cycle'));
+	if (paged)
+		item(
+			root,
+			'p',
+			t(
+				'自建流量、趋势、告警和自动刷新仅覆盖当前页。实时会议、切换记录和云端用量覆盖全站。翻页保留未提交的节点修改。',
+				'Self-hosted egress, trends, alerts and refreshes cover only this page. Live calls, switches and cloud usage are site-wide. Unsaved node edits survive page changes.'
+			)
+		);
 	const alerts = incidents(nodes, t);
 	if (alerts.length) {
 		const el = item(root, 'p', alerts.join(' · '), 'ops-warning');
@@ -173,15 +184,23 @@ export function operations(root, data, t) {
 	const days = Object.entries(act?.days || {})
 		.filter(([d]) => Number(d) >= first)
 		.map(([, r]) => r);
-	indicators(root, [
-		[t('自建占比', 'Self-hosted share'), pct(own)],
-		[t('自建出站', 'Self-hosted'), bytes(own)],
-		['Cloudflare', bytes(cloud)],
-		[
-			t('预计避免超额费', 'Estimated overage avoided'),
-			saved == null ? '—' : '$' + saved.toFixed(2),
-		],
-	]);
+	indicators(
+		root,
+		paged
+			? [
+					[scoped(t('自建出站', 'Self-hosted')), bytes(own)],
+					[t('全站 Cloudflare', 'Site Cloudflare'), bytes(cloud)],
+				]
+			: [
+					[t('自建占比', 'Self-hosted share'), pct(own)],
+					[t('自建出站', 'Self-hosted'), bytes(own)],
+					['Cloudflare', bytes(cloud)],
+					[
+						t('预计避免超额费', 'Estimated overage avoided'),
+						saved == null ? '—' : '$' + saved.toFixed(2),
+					],
+				]
+	);
 	const live = (path, kind) =>
 		routes.filter(
 			(r) => r.kind === kind && (path === 'own' ? r.path.startsWith('n') : r.path === path)
@@ -199,14 +218,14 @@ export function operations(root, data, t) {
 		[
 			t('实际路径', 'Path'),
 			t('出站', 'Egress'),
-			t('占比', 'Share'),
-			t('当前会议', 'Live calls'),
-			t('参会人数', 'People'),
+			...(paged ? [] : [t('占比', 'Share')]),
+			paged ? t('全站会议', 'Site calls') : t('当前会议', 'Live calls'),
+			paged ? t('全站人数', 'Site people') : t('参会人数', 'People'),
 		],
 		values.map(([label, v, path, kind]) => [
 			label,
-			bytes(v),
-			pct(v),
+			paged && path === 'own' ? scoped(bytes(v)) : bytes(v),
+			...(paged ? [] : [pct(v)]),
 			count(path, kind, 'rooms'),
 			count(path, kind, 'people'),
 		])
@@ -214,10 +233,15 @@ export function operations(root, data, t) {
 	item(
 		root,
 		'p',
-		t(
-			'自建按公网媒体端口计数，含传输开销，不重复加隧道。云端取本站 Analytics，可能延迟。节省额按账号当前额度模拟。',
-			'Self-hosted counters include transport overhead and exclude duplicate tunnel hops. Site Analytics can lag. Savings use the account allowance.'
-		)
+		paged
+			? t(
+					'跨页浏览时不估算全站自建占比和节省金额。云端用量取本站 Analytics，可能延迟。',
+					'Site-wide savings and self-hosted share are hidden in paged views. Site Analytics can lag.'
+				)
+			: t(
+					'自建按公网媒体端口计数，含传输开销，不重复加隧道。云端取本站 Analytics，可能延迟。节省额按账号当前额度模拟。',
+					'Self-hosted counters include transport overhead and exclude duplicate tunnel hops. Site Analytics can lag. Savings use the account allowance.'
+				)
 	);
 	if (partial || cloud == null)
 		item(
@@ -267,13 +291,19 @@ export function operations(root, data, t) {
 		);
 	if (data.siteDaily?.length) {
 		const details = item(root, 'details');
-		item(details, 'summary', t('逐日对账 · 本站 UTC', 'Daily reconciliation · site UTC'));
+		item(
+			details,
+			'summary',
+			paged
+				? t('本页节点与全站云端流量 · UTC', 'Page nodes and site cloud traffic · UTC')
+				: t('逐日对账 · 本站 UTC', 'Daily reconciliation · site UTC')
+		);
 		table(
 			details,
 			[
 				t('日期', 'Date'),
-				t('自建 TURN', 'Local TURN'),
-				t('自建 SFU', 'Local SFU'),
+				scoped(t('自建 TURN', 'Local TURN')),
+				scoped(t('自建 SFU', 'Local SFU')),
 				'Cloudflare TURN',
 				'Cloudflare SFU',
 			],
@@ -291,7 +321,7 @@ export function operations(root, data, t) {
 			})
 		);
 	}
-	item(root, 'h2', t('服务器资源与出站', 'Resources and infrastructure'));
+	item(root, 'h2', scoped(t('服务器资源与出站', 'Resources and infrastructure')));
 	const utc = new Date(),
 		today = Math.floor(utc.getTime() / DAY),
 		start = today - utc.getUTCDate() + 1;
@@ -359,7 +389,7 @@ export function operations(root, data, t) {
 			'UTC. Dedicated nodes use service interfaces. Combined nodes count public media ports. Do not add infrastructure hops to delivery totals.'
 		)
 	);
-	item(root, 'h2', t('节点运行版本与月末预测', 'Node builds and month-end forecast'));
+	item(root, 'h2', scoped(t('节点运行版本与月末预测', 'Node builds and month-end forecast')));
 	const estimates = nodes
 		.filter((n) => n.ok)
 		.map((n) => {
@@ -395,15 +425,17 @@ export function operations(root, data, t) {
 	item(
 		root,
 		'small',
-		t('当前级联会议 ', 'Cascaded meetings ') +
+		(paged
+			? t('全站级联会议 ', 'Site cascaded meetings ')
+			: t('当前级联会议 ', 'Cascaded meetings ')) +
 			(act?.cascaded ?? '—') +
 			t(
 				' · 级联流量单列，不重复计入参会端交付量。预测结合近 7 天和近 24 小时。* 完整样本不足三天。',
 				' · Bridge traffic excludes duplicate delivery. Forecasts use recent days and hours. * Fewer than three full days.'
 			)
 	);
-	chart(root, nodes, t);
-	item(root, 'h2', t('线路健康与可用容量', 'Health and spare capacity'));
+	chart(root, nodes, t, scoped);
+	item(root, 'h2', scoped(t('线路健康与可用容量', 'Health and spare capacity')));
 	const rows = nodes
 		.filter((n) => n.ok)
 		.map((n) => {
