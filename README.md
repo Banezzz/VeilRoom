@@ -1,12 +1,12 @@
-# VeilRoom 3.4.0
+# VeilRoom 3.5.0
 
 [English](README_EN.md) · [打开 VeilRoom](https://privacy.curvlabs.xyz/) · [作者 Banezzz](https://github.com/Banezzz)
 
 VeilRoom 是可自托管的端到端加密聊天室和会议应用。打开浏览器就能用昵称加入房间，收发消息、图片和文件，或发起语音、视频和屏幕共享。无需注册，服务器不保存聊天记录，新成员只能看到加入后的内容。聊天和会议共用混合后量子密钥协商（X25519 + ML-KEM-768），浏览器用 AES-256-GCM 加密消息和音视频帧。
 
-[核验版本](#verify-build) · [房间通话](#房间通话) · [限时邀请](#邀请与消息保留) · [隐私与兼容性](#加密隐私与兼容性) · [部署](#部署方式) · [1–10 节点安装](docs/cluster.md) · [高级组网](docs/private-media.md) · [升级](#已有部署升级) · [用量管理](#费用与用量) · [开发与验证](#本地开发与验证)
+[核验版本](#verify-build) · [房间通话](#房间通话) · [限时邀请](#邀请与消息保留) · [隐私与兼容性](#加密隐私与兼容性) · [部署](#部署方式) · [全球节点部署](docs/cluster.md) · [高级组网](docs/private-media.md) · [升级](#已有部署升级) · [用量管理](#费用与用量) · [开发与验证](#本地开发与验证)
 
-**部署媒体集群**　从[标准安装指南](docs/cluster.md)开始。用一份私有清单生成独立节点包，选择 systemd 用户级或系统级启动，自动测量双向链路。审核计划并确认后，再发布到 Worker 或 Docker。
+**部署媒体集群**　[标准安装指南](docs/cluster.md)支持 1–1,000 台节点，新节点控制端口默认 41443。超过 10 台时按区域选出最多 4 个浏览器测速目标。旧节点可先导入并对比变更，导入目录只允许导出。用一份私有清单生成独立节点包，选择 systemd 用户级或系统级启动，自动测量双向链路。审核计划并确认后，再发布到 Worker 或 Docker。
 
 ## 第一次使用
 
@@ -38,7 +38,7 @@ VeilRoom 是可自托管的端到端加密聊天室和会议应用。打开浏�
 - **实时连接状态与清空聊天与缓存**：房间顶栏实时展示连接状态（已连接 / 连接中 / 重连中 / 已断开），菜单提供一键「清空聊天与缓存」，立即清除当前房间内存消息与本地文件传输缓存。
 - **严格 CSP 与安全响应头**：Cloudflare Worker 统一注入严格 `Content-Security-Policy`（`script-src` 禁止 `'unsafe-inline'` 与 `blob:`，`worker-src 'self' blob:` 支持 `fflate` 异步压缩和同源媒体加密 Worker）、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Permissions-Policy`、`Strict-Transport-Security`，并强制校验 WebSocket `Origin` 及 `DOMPurify` HTML 净化。
 
-## 安全架构（v3.4.0）
+## 安全架构（v3.5.0）
 
 VeilRoom 将端到端内容加密与客户端到中继的信令加密分开。两层混合密钥协商都使用 `@noble/*`。
 

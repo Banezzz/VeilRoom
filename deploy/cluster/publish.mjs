@@ -52,6 +52,7 @@ function dockerEnv() {
 }
 
 export function destination(ctx) {
+	if (ctx.legacy) return null;
 	if (ctx.inventory.controller === 'worker') {
 		const account = process.env.CLOUDFLARE_ACCOUNT_ID;
 		if (!account) return null;
@@ -95,6 +96,10 @@ function worker(ctx, folder, dry) {
 
 export async function publish(ctx, id, commit, exportOnly = false) {
 	const { plan, env } = review(ctx, id, commit);
+	requireThat(
+		!ctx.legacy || exportOnly,
+		'Imported controllers are export-only. No host or controller was changed.'
+	);
 	if (!exportOnly)
 		requireThat(
 			plan.destination && plan.destination === destination(ctx),

@@ -1,9 +1,18 @@
+import { candidates, globalPool, regionFor } from './directory.js';
+import { GLOBAL_PROBES } from '../shared/media-pool.js';
 import { MEDIA_DIGEST } from '../shared/media-release.js';
 import { bridgeTracks } from './topology.js';
 import { LEASE_MS } from '../shared/meeting.js';
 import { probeNodes, startProbes, saveMeasurements } from './probes.js';
 import { routeSnapshot } from './activity.js';
-import { providers, inspectNode, inspectPool, selectRoute, nodeRequest, eligible } from './providers.js';
+import {
+	providers,
+	inspectNode,
+	inspectPool,
+	selectRoute,
+	nodeRequest,
+	eligible,
+} from './providers.js';
 import { liveTraffic, budgetSnapshot } from './traffic.js';
 import { monitoringEnabled } from './usage.js';
 import { Buffer } from 'node:buffer';
@@ -342,45 +351,62 @@ function configuredMonitor(env) {
 	return validCode(env, env.CALL_USAGE_CODE) && env.CALL_USAGE_CODE !== env.CALL_ACCESS_CODE;
 }
 
+// Scope expensive signed reads to a single operator-selected window. Only
+// authenticated configuration can name or address a node.
+const PAGE_SIZE = 10;
+const validPage = (n) => Number.isSafeInteger(n) && n > 0 && n <= 100;
+async function operatorPage(pool, requested = 1, concurrency = 5) {
+	const total = pool.length;
+	// A running dashboard can outlive a reduction in the pool size.
+	const number = Math.min(requested, Math.max(1, Math.ceil(total / PAGE_SIZE)));
+	const page = pool.slice((number - 1) * PAGE_SIZE, number * PAGE_SIZE);
+	const nodes = await inspectPool(page, { details: true, concurrency });
+	for (const [i, n] of page.entries()) {
+		if (typeof n.region === 'string' && /^[a-z][a-z0-9-]{0,23}$/.test(n.region))
+			nodes[i].region = n.region;
+	}
+	return { nodes, ...(total > PAGE_SIZE ? { nodePage: { number, size: PAGE_SIZE, total } } : {}) };
+}
+
 async function handleUsage(request, env, editing = false) {
 	if (request.method !== 'POST') return fail(405);
 	const code = env.CALL_USAGE_CODE;
 	if (!configuredMonitor(env)) return fail(404);
 	if (!authorized(request, code)) return fail(401);
-	const body = await readBody(request, editing ? 96 : 0);
+	const body = await readBody(request, editing ? 96 : 32);
+	const keys = editing ? ['stopGB'] : [];
+	if (!fields(body, ...keys) && !(fields(body, ...keys, 'page') && validPage(body.page)))
+		return fail(400);
 	if (
-		editing
-			? !fields(body, 'stopGB') ||
-				!Number.isInteger(body.stopGB) ||
-				body.stopGB < 0 ||
-				body.stopGB > Number(env.CALL_STOP_GB ?? 950)
-			: !fields(body)
+		editing &&
+		(!Number.isInteger(body.stopGB) ||
+			body.stopGB < 0 ||
+			body.stopGB > Number(env.CALL_STOP_GB ?? 950))
 	)
 		return fail(400);
 	try {
 		if (!(await withinLimit(env, 'report'))) return fail(429);
 		const activity = await routeSnapshot(env);
-		if (providers(env).mode === 'self-hosted') {
-			if (editing) return fail(405);
-			const nodes = await inspectPool(providers(env).nodes, { details: true });
-			return json({ mode: 'self-hosted', nodes, activity });
-		}
 		const pool = providers(env);
-		const [usage, traffic, nodes] = await Promise.all([
+		if (pool.mode === 'self-hosted') {
+			if (editing) return fail(405);
+			return json({ mode: pool.mode, ...(await operatorPage(pool.nodes, body.page)), activity });
+		}
+		const [usage, traffic, page] = await Promise.all([
 			budgetSnapshot(env, editing ? body.stopGB : undefined).catch(() => null),
 			liveTraffic(env),
-			inspectPool(pool.nodes, { details: true, concurrency: 4 }),
+			operatorPage(pool.nodes, body.page, 4),
 		]);
 		if (!usage) {
-			if (!editing && nodes.length)
-				return json({ mode: pool.mode, nodes, activity, cloudUnavailable: true });
+			if (!editing && page.nodes.length)
+				return json({ mode: pool.mode, ...page, activity, cloudUnavailable: true });
 			return fail(503);
 		}
 		return json({
 			...usage,
 			traffic,
 			activity,
-			...(nodes.length ? { mode: pool.mode, nodes } : {}),
+			...(page.nodes.length ? { mode: pool.mode, ...page } : {}),
 		});
 	} catch {
 		return fail(503);
@@ -399,6 +425,10 @@ export async function handleCallRequest(request, env, url, room) {
 		if (!(await withinLimit(env, 'report'))) return fail(429);
 		const { nodes, mode } = providers(env);
 		const edit = await readBody(request, 256);
+		if (fields(edit, 'page')) {
+			if (!validPage(edit.page)) return fail(400);
+			return json({ mode, ...(await operatorPage(nodes, edit.page)) });
+		}
 		if (fields(edit, 'id', 'origin', 'state', 'limitGB') && edit.origin === true) {
 			const node = nodes.find((n) => n.id === edit.id);
 			if (
@@ -439,10 +469,10 @@ export async function handleCallRequest(request, env, url, room) {
 			);
 			if (!result.ok) return fail(503);
 		}
-		return json({
-			mode,
-			nodes: await inspectPool(nodes, { details: true }),
-		});
+		// Locate the edited node on the server rather than trusting a client cursor.
+		const index = nodes.findIndex((n) => n.id === edit.id);
+		const page = Math.floor(Math.max(0, index) / PAGE_SIZE) + 1;
+		return json({ mode, ...(await operatorPage(nodes, page)) });
 	}
 	if (['/stats/api/usage', '/stats/api/policy'].includes(url.pathname)) {
 		return handleUsage(request, env, url.pathname.endsWith('/policy'));
@@ -452,11 +482,19 @@ export async function handleCallRequest(request, env, url, room) {
 		const prev = proofs.get(env);
 		if (prev && Date.now() - prev.at < 30000) return json(prev);
 		if (!(await withinLimit(env, 'reportProof'))) return fail(429);
-		const nodes = providers(env).nodes;
+		const directory = providers(env);
+		const first = (Math.floor(Date.now() / 30000) * PAGE_SIZE) % (directory.nodes.length || 1);
+		const nodes = globalPool(directory)
+			? Array.from(
+					{ length: PAGE_SIZE },
+					(_, i) => directory.nodes[(first + i) % directory.nodes.length]
+				)
+			: directory.nodes;
 		const states = await inspectPool(nodes);
 		const result = {
 			digest: MEDIA_DIGEST,
 			total: nodes.length,
+			...(globalPool(directory) ? { configured: directory.nodes.length } : {}),
 			matching: states.filter((n) => n.verified && n.ok).length,
 			at: Date.now(),
 		};
@@ -467,7 +505,11 @@ export async function handleCallRequest(request, env, url, room) {
 	if (url.pathname === '/api/calls') {
 		if (['low', 'standard', 'high', 'auto'].includes(env.CALL_DEFAULT_QUALITY))
 			available.quality = env.CALL_DEFAULT_QUALITY;
-		const count = probeNodes(providers(env).nodes).length;
+		const directory = providers(env);
+		const count =
+			directory.probing === false
+				? 0
+				: probeNodes(candidates(directory, { limit: GLOBAL_PROBES })).length;
 		if (count) available.probes = count;
 		return request.method === 'GET' ? json(available) : fail(405);
 	}
@@ -508,12 +550,16 @@ export async function handleCallRequest(request, env, url, room) {
 			if (!fields(body, 'values') || room.activePermit(ticket) !== lease) return fail(400);
 			if (action === 'probe') {
 				if (!(await withinLimit(env, 'probe'))) return fail(429);
-				const answers = await startProbes(
-					probeNodes(providers(env).nodes),
-					ticket,
-					lease,
-					body.values,
-					() => room.savePermit(ticket)
+				const directory = providers(env);
+				if (directory.probing === false) return fail(403);
+				const selected = candidates(directory, {
+					region: regionFor(directory, request.cf),
+					meeting: ticket.meetingId,
+					pinned: [room.mediaMeta(ticket)?.mediaRoute],
+					limit: GLOBAL_PROBES,
+				});
+				const answers = await startProbes(probeNodes(selected), ticket, lease, body.values, () =>
+					room.savePermit(ticket)
 				);
 				if (!answers || room.activePermit(ticket) !== lease) return fail(403);
 				return json({ answers });
@@ -540,7 +586,8 @@ export async function handleCallRequest(request, env, url, room) {
 			env,
 			room,
 			ticket,
-			ticket.mode.endsWith('sfu') ? cloud.sfu : cloud.relay
+			ticket.mode.endsWith('sfu') ? cloud.sfu : cloud.relay,
+			regionFor(cfg, request.cf)
 		);
 		if (!routeId || room.activePermit(ticket) !== lease) return fail(503);
 		const node = cfg.nodes.find((n) => n.id === routeId);

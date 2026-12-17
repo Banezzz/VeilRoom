@@ -33,11 +33,11 @@ it('needs no SSH for a single node and refuses unsafe input before remote execut
 	const nodes = pool(2);
 	nodes[1].control = 'https://user:password@example.invalid';
 	await expect(measureLinks(nodes, { n1: 'first', n2: 'second' })).rejects.toThrow('Invalid');
-	await expect(measureLinks(pool(11), {})).rejects.toThrow('Invalid');
+	await expect(measureLinks(pool(1001), {})).rejects.toThrow('Invalid');
 	expect(spawn).not.toHaveBeenCalled();
 });
 
-it('runs a ten-node probe over local HTTPS, verifies responses, and removes asymmetric links', async () => {
+it('probes flat and sparse pools over local HTTPS and removes invalid or asymmetric links', async () => {
 	const dir = mkdtempSync(join(tmpdir(), 'veilroom-probe-'));
 	const tlsKey = join(dir, 'key.pem'),
 		cert = join(dir, 'cert.pem');
@@ -139,7 +139,7 @@ ssl.create_default_context = lambda: create_context(cafile=${JSON.stringify(cert
 				expect(nodes.every((n) => !data.includes(n.key))).toBe(true);
 				const requests = JSON.parse(data);
 				const source = args.at(-2).split('@')[1];
-				expect(requests).toHaveLength(27);
+				expect(requests).toHaveLength(nodes.length === 10 ? 27 : 18);
 				expect(requests.some((t) => new URL(t.url).hostname.startsWith(source + '.'))).toBe(false);
 				return end(data);
 			};
@@ -159,6 +159,24 @@ ssl.create_default_context = lambda: create_context(cafile=${JSON.stringify(cert
 				expect(Number.isInteger(ms) && ms > 0 && ms <= 2000).toBe(true);
 			}
 		}
+		// Repeat the same signed HTTPS exchange after crossing the flat-pool
+		// limit. The private address and invalid certificate remain excluded.
+		for (const node of pool(12).slice(10)) {
+			nodes.push({ ...node, control: node.control + ':' + port });
+			hosts[node.id] = 'tester@' + node.id;
+		}
+		nodes.forEach((node, i) => {
+			node.region = i < 6 ? 'west' : 'east';
+		});
+		hits.splice(0, hits.length, ...Array(12).fill(0));
+		const sparse = await measureLinks(nodes, hosts);
+		expect(systemCalls).toBe(22);
+		expect(invalid).toBe(0);
+		expect(hits).toEqual([18, 18, 18, 18, 18, 18, 18, 0, 0, 18, 18, 18]);
+		expect(seen.size).toBe(216 + 180);
+		expect(sparse.n1.n2).toBeGreaterThan(0);
+		expect(sparse.n11.n12).toBeGreaterThan(0);
+		for (const id of ['n3', 'n4', 'n5', 'n6', 'n7', 'n8', 'n9']) expect(sparse[id]).toEqual({});
 	} finally {
 		server?.close();
 		rmSync(dir, { recursive: true, force: true });
@@ -194,4 +212,65 @@ it('uses the median, counts each nonce once and needs two valid samples per dire
 	expect(await measureLinks(nodes, hosts)).toEqual({ n1: { n2: 15 }, n2: { n1: 14 } });
 	fail = true;
 	expect(await measureLinks(nodes, hosts)).toEqual({ n1: {}, n2: {} });
+});
+
+it('sends only bounded signed jobs on sparse edges and drops both directions of a failed source', async () => {
+	const nodes = pool(120).map((n, i) => ({
+		...n,
+		region: 'r' + (i % 10),
+		control: n.control + ':41443',
+		key: (i + 1).toString(16).padStart(64, '0'),
+	}));
+	const hosts = Object.fromEntries(nodes.map((n) => [n.id, n.id]));
+	const byUri = new Map(nodes.map((n) => [n.control + '/v1/control', n]));
+	const seen = new Set();
+	let active = 0,
+		peak = 0,
+		attempts = 0;
+	vi.mocked(spawn).mockImplementation((file, args) => {
+		active++;
+		peak = Math.max(peak, active);
+		const source = args.at(-2);
+		const child = Object.assign(new EventEmitter(), {
+			stdin: new PassThrough(),
+			stdout: new PassThrough(),
+		});
+		child.stdin.on('data', (data) => {
+			const jobs = JSON.parse(data);
+			expect(jobs.length).toBeLessThanOrEqual(18);
+			attempts += jobs.length;
+			for (const [i, { url, body, signature }] of jobs.entries()) {
+				const target = byUri.get(url);
+				expect(target.id).not.toBe(source);
+				const { nonce, payload } = JSON.parse(body);
+				expect(payload).toEqual({ op: 'health' });
+				expect(signature).toBe(mac(target.key, body));
+				expect(seen.has(nonce)).toBe(false);
+				seen.add(nonce);
+				if (source === 'n7') continue;
+				const res = JSON.stringify({
+					ingress: target.ingress,
+					sfu: true,
+					bridge: { failed: false },
+				});
+				const digest = mac(target.key, 'reply:' + nonce + ':' + res);
+				child.stdout.write(JSON.stringify([i, 40, digest, res]) + '\n');
+			}
+			setImmediate(() => {
+				active--;
+				child.stdout.end();
+				child.emit('close', 0);
+			});
+		});
+		return child;
+	});
+	const links = await measureLinks(nodes, hosts);
+	expect(peak).toBeLessThanOrEqual(8);
+	expect(peak).toBeGreaterThan(1);
+	expect(attempts).toBe(120 * 6 * 3);
+	expect(links.n7).toEqual({});
+	expect(Object.values(links).every((peers) => !peers.n7)).toBe(true);
+	expect(Object.values(links).reduce((sum, row) => sum + Object.keys(row).length, 0)).toBe(
+		120 * 6 - 12
+	);
 });

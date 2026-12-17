@@ -1,10 +1,18 @@
+# Install only the relevant site block. On a dedicated media host include
+# this global block so the control endpoint needs no redirect port.
+{
+	auto_https disable_redirects
+}
+
 # On the control host only. Configure separate operator authentication upstream.
 room.example.com {
     reverse_proxy 127.0.0.1:8080
 }
 
 # On each independent ingress only. Do not publish a DNS record for the origin.
-control.example.com {
+# Use an existing certificate, for example one renewed via DNS-01.
+https://control.example.com:41443 {
+	tls /etc/veilroom/tls.crt /etc/veilroom/tls.key
 	@control {
 		path /v1/control
 		method POST

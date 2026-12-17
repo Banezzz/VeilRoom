@@ -1,4 +1,5 @@
-import { MAX_MEDIA_NODES } from '../shared/media-pool.js';
+import { readDirectory, candidates, globalPool } from './directory.js';
+import { MAX_MEDIA_NODES, MAX_GLOBAL_NODES } from '../shared/media-pool.js';
 import { mapPool } from './pool.js';
 import { MEDIA_DIGEST } from '../shared/media-release.js';
 import { control, edgeSDP } from '../shared/media-gateway.js';
@@ -9,21 +10,31 @@ const localAliases = new Set(
 	Array.from({ length: MAX_MEDIA_NODES }, (_, i) => 'media-edge-' + (i + 1))
 );
 const denied = { mode: 'direct', nodes: [] };
+const validated = new WeakMap();
 export function providers(env) {
 	const mode = env.MEDIA_PROVIDER ?? 'cloudflare';
 	if (mode === 'cloudflare') return { mode, nodes: [] };
 	if (!['self-hosted', 'hybrid'].includes(mode)) return denied;
 	try {
-		const nodes = JSON.parse(env.MEDIA_NODES);
+		const directory = readDirectory(env);
+		const { nodes } = directory;
 		if (
 			!Array.isArray(nodes) ||
 			!nodes.length ||
-			nodes.length > MAX_MEDIA_NODES ||
+			nodes.length > MAX_GLOBAL_NODES ||
 			env.MEDIA_TICKET_KEY === env.CALL_USAGE_CODE ||
 			env.MEDIA_TICKET_KEY === env.CALL_ACCESS_CODE ||
 			!secret.test(env.MEDIA_TICKET_KEY)
 		)
 			return denied;
+		const previous = validated.get(nodes);
+		if (
+			previous &&
+			previous.usage === env.CALL_USAGE_CODE &&
+			previous.access === env.CALL_ACCESS_CODE &&
+			previous.origin === env.PUBLIC_ORIGIN
+		)
+			return { mode, ...directory };
 		const ids = new Set(),
 			keys = new Set([env.MEDIA_TICKET_KEY, env.CALL_ACCESS_CODE, env.CALL_USAGE_CODE]);
 		for (const n of nodes) {
@@ -55,7 +66,13 @@ export function providers(env) {
 			ids.add(n.ingress);
 			keys.add(n.key);
 		}
-		return { mode, nodes };
+		if (directory.regions)
+			validated.set(nodes, {
+				usage: env.CALL_USAGE_CODE,
+				access: env.CALL_ACCESS_CODE,
+				origin: env.PUBLIC_ORIGIN,
+			});
+		return { mode, ...directory };
 	} catch {
 		return denied;
 	}
@@ -279,12 +296,35 @@ export function eligible(n, kind, current = false) {
 				pathLoad(n, kind) < 1))
 	);
 }
-export async function chooseRoute(env, mode, cloudReady, meetingId = '', skip, seats = 1, group) {
+export async function chooseRoute(
+	env,
+	mode,
+	cloudReady,
+	meetingId = '',
+	skip,
+	seats = 1,
+	group,
+	region
+) {
 	const config = providers(env);
 	const kind = mode.endsWith('sfu') ? 'sfu' : 'turn';
-	const reports = await inspectPool(config.nodes.filter((n) => n[kind]));
+	const shortlist = candidates(config, {
+		region,
+		kind,
+		meeting: meetingId,
+		skip,
+		scores: group?.costs,
+		limit: 8,
+	});
+	const reports = await inspectPool(shortlist.filter((n) => n[kind]));
 	const seed = Number.parseInt(meetingId.slice(0, 8), 16) || 0;
-	const best = bestRoute(reports, kind, seed, skip, group, seats);
+	const nearby =
+		globalPool(config) && region && !group
+			? reports.filter((n) => config.byId.get(n.id)?.region === region)
+			: [];
+	const best =
+		bestRoute(nearby, kind, seed, skip, group, seats) ||
+		bestRoute(reports, kind, seed, skip, group, seats);
 	if (best) return best;
 	if (
 		config.mode === 'hybrid' &&
@@ -308,7 +348,7 @@ export async function chooseRoute(env, mode, cloudReady, meetingId = '', skip, s
 }
 
 // Pin once in the authoritative room. Never read a provider or route from a browser.
-export async function selectRoute(env, room, ticket, cloudReady) {
+export async function selectRoute(env, room, ticket, cloudReady, region) {
 	const cfg = providers(env);
 	if (!cfg.nodes.length) return cfg.mode === 'cloudflare' ? 'cloud' : null;
 	const meta = room.mediaMeta(ticket);
@@ -321,7 +361,8 @@ export async function selectRoute(env, room, ticket, cloudReady) {
 		ticket.meetingId,
 		undefined,
 		1,
-		room.clientScores?.(ticket)
+		room.clientScores?.(ticket),
+		region
 	);
 	if (meta.meetingId !== ticket.meetingId || !room.activePermit(ticket)) return null;
 	if (!meta.mediaRoute && !route) room.noRoute?.(ticket);

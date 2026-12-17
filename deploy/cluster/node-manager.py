@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -50,9 +51,12 @@ def read_package(folder):
     env.setdefault("HTTPS_MODE", "caddy")
     ranges = {"TURN_BPS": (1, 2147483647), "TURN_MAX_BPS": (1, 2147483647),
               "CAPACITY_MBPS": (1, 100000), "MAX_SESSIONS": (1, 64), "LIMIT_GB": (0, 1000000)}
+    # Omit the key on legacy bundles so their existing snapshots still compare equal.
+    if "CONTROL_PORT" in env:
+        ranges["CONTROL_PORT"] = (1, 65535)
     require(set(env) == set(ranges) | {"NODE_ID", "CONTROL_HOST", "ENTRY_ADDRESS",
             "ORIGIN_PRIVATE_ADDR", "HTTPS_MODE"}, "Unexpected or missing node.env fields")
-    require(re.fullmatch(r"n([1-9]|10)", env["NODE_ID"]), "Invalid node ID")
+    require(re.fullmatch(r"n[1-9][0-9]{0,3}", env["NODE_ID"]), "Invalid node ID")
     require(env["ORIGIN_PRIVATE_ADDR"] == "local-sfu", "Expected local SFU")
     require(env["HTTPS_MODE"] in ("external", "caddy"), "Unknown HTTPS mode")
     host = env["CONTROL_HOST"]
@@ -65,6 +69,10 @@ def read_package(folder):
         require(re.fullmatch(r"0|[1-9][0-9]{0,9}", env[k]) and low <= int(env[k]) <= high,
                 f"Invalid {k}")
     require(int(env["TURN_BPS"]) >= int(env["TURN_MAX_BPS"]), "Allocation exceeds bandwidth pool")
+    port = int(env.get("CONTROL_PORT", 443))
+    require(port == 443 or (port >= 1024 and port not in {3478, 8090, 8091}
+            and not 51000 <= port <= 51127 and not 52000 <= port <= 52127),
+            "Reserved or privileged control port")
     keys = {}
     for name in KEYS:
         path = folder / "secrets" / name
@@ -86,7 +94,41 @@ def docker(*args, env=None):
     return result.stdout.strip()
 
 
-def stage(folder, project, env, keys):
+def stage_tls(folder, package, settings):
+    # Same projection as Compose secrets. The container is not privileged to read
+    # owner-only files. Keep both release copies outside the Docker build context.
+    for name, var in [("tls.crt", "CONTROL_TLS_CERT"), ("tls.key", "CONTROL_TLS_KEY")]:
+        source = package / "secrets" / name
+        require(source.is_file(), f"Missing secrets/{name} for high-port Caddy")
+        private(source)
+        require(0 < source.stat().st_size <= 131072, "Invalid TLS material")
+        copy = folder / name
+        shutil.copyfile(source, copy)
+        copy.chmod(0o444)
+        settings[var] = str(copy)
+    # Fail before draining an existing service if the replacement certificate
+    # is expired, doesn't cover the control hostname or has the wrong key.
+    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.load_cert_chain(folder / "tls.crt", folder / "tls.key", password=b"")
+    inbound, outbound = ssl.MemoryBIO(), ssl.MemoryBIO()
+    peer = server.wrap_bio(inbound, outbound, server_side=True)
+    send, receive = ssl.MemoryBIO(), ssl.MemoryBIO()
+    client = ssl.create_default_context().wrap_bio(receive, send, server_hostname=settings["CONTROL_HOST"])
+    for _ in range(8):
+        try:
+            client.do_handshake()
+            return
+        except ssl.SSLWantReadError:
+            inbound.write(send.read())
+        try:
+            peer.do_handshake()
+        except ssl.SSLWantReadError:
+            pass
+        receive.write(outbound.read())
+    raise Refused("TLS certificate preflight failed")
+
+
+def stage(folder, project, env, keys, package):
     # This allowlist is the entire Docker build context, even when the checkout is dirty.
     src = folder / "source"
     for name in ["deploy/edge.yml", "deploy/local-sfu.yml", "deploy/Meter.Dockerfile",
@@ -97,7 +139,9 @@ def stage(folder, project, env, keys):
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, dst)
         dst.chmod(0o644)
-    for name in ["node-https.yml", "node-Caddyfile"]:
+    legacy = env.get("CONTROL_PORT", "443") == "443"
+    prefix = "node-legacy" if legacy else "node"
+    for name in [prefix + "-https.yml", prefix + "-Caddyfile"]:
         dst = src / "deploy" / name
         shutil.copyfile(ROOT / "deploy" / "cluster" / name, dst)
         dst.chmod(0o644)
@@ -110,7 +154,12 @@ def stage(folder, project, env, keys):
         settings[var] = str(path)
     files = ["edge.yml", "local-sfu.yml"]
     if env["HTTPS_MODE"] == "caddy":
-        files.append("node-https.yml")
+        if not legacy:
+            try:
+                stage_tls(folder, package, settings)
+            except ssl.SSLError as exc:
+                raise Refused("Check the certificate hostname, chain, expiry and matching PEM key") from exc
+        files.append(prefix + "-https.yml")
     flags = [arg for f in files for arg in ("-f", str(src / "deploy" / f))]
     cfg = json.loads(docker("compose", "--env-file", "/dev/null", "-p", project, *flags,
                             "config", "--format", "json", env=settings))
@@ -156,7 +205,7 @@ def health(folder, payload=None, public=False):
     def sign(data):
         return hmac.digest(key, b"veilroom/media-control/v1\n" + data, "sha256").hex()
 
-    conn = (http.client.HTTPSConnection(env["CONTROL_HOST"], timeout=6) if public else
+    conn = (http.client.HTTPSConnection(env["CONTROL_HOST"], int(env.get("CONTROL_PORT", 443)), timeout=6) if public else
             http.client.HTTPConnection("127.0.0.1", 8090, timeout=5))
     try:
         conn.request("POST", "/v1/control", message,
@@ -365,7 +414,7 @@ def main():
     require(docker("info", "--format", "{{.OSType}}") == "linux", "Linux containers required")
     if action == "check":
         with tempfile.TemporaryDirectory(prefix="vr-check-") as temp:
-            stage(Path(temp), PROJECT, env, keys)
+            stage(Path(temp), PROJECT, env, keys, folder)
         print(f"{PROJECT}: package and Compose validation passed (no deployment)")
         return
     runtime = folder / ".runtime"
@@ -420,7 +469,7 @@ def main():
         else:
             target = runtime / ("r" + secrets.token_hex(8))
             target.mkdir()
-            cfg = stage(target, PROJECT, env, keys)
+            cfg = stage(target, PROJECT, env, keys, folder)
             build(target, PROJECT, cfg)
         if current:
             switch(runtime, current, target)

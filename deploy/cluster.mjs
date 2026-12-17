@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import {
 	example,
+	importLegacy,
 	load,
 	outside,
 	prepare,
@@ -13,6 +14,7 @@ import { destination, publish, revision } from './cluster/publish.mjs';
 
 const help = `VeilRoom · private cluster setup
   npm run cluster -- init FILE [COUNT]
+  npm run cluster -- import PRIVATE_JSON DIR
   npm run cluster -- prepare FILE DIR [--from PRIOR_DIR]
   npm run cluster -- status DIR
   npm run cluster -- plan DIR
@@ -27,6 +29,18 @@ async function main([op, src, arg, flag, prior, ...extra]) {
 		return;
 	}
 	requireThat(!!src && !extra.length, 'Check arguments with --help');
+	if (op === 'import' && arg && !flag) {
+		importLegacy(src, arg);
+		const ctx = load(arg);
+		console.log(
+			'Imported',
+			ctx.pool.length,
+			'existing nodes. Provider:',
+			ctx.provider,
+			'· management only, no new node keys or deployment.'
+		);
+		return;
+	}
 	if (op === 'init' && !flag && !prior) {
 		put(outside(src), JSON.stringify(example(Number(arg ?? 3)), null, 2));
 		console.log('Edit the private example. Replace all placeholder addresses before preparing.');
@@ -35,7 +49,8 @@ async function main([op, src, arg, flag, prior, ...extra]) {
 	if (op === 'prepare' && arg && ((flag === '--from' && prior) || (!flag && !prior))) {
 		prepare(src, arg, prior);
 		const ctx = load(arg);
-		console.table(ctx.inventory.nodes.map(settings));
+		console.table(ctx.inventory.nodes.slice(0, 20).map(settings));
+		if (ctx.pool.length > 20) console.log('First 20 shown. Total node packages:', ctx.pool.length);
 		console.log(
 			'No deployment made. Transfer only each node’s own directory. Never transfer the controller directory to a media node.'
 		);

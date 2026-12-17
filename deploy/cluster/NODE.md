@@ -4,7 +4,17 @@ Use a dedicated Linux host with its own public IPv4 address, Docker Engine, Comp
 
 Use a trusted release checkout on each machine. Transfer only that machine's generated node directory over a secure channel. Keep it outside the checkout, at a permanent path, owned by the account running the commands. Use mode 0700 for the directory and `secrets/`, and 0600 for `node.env` and each secret. Keep every parent directory under trusted control. Use the original directory and regular, single-link files. The manager parses literal settings and never sources the file as shell code.
 
-Point the control hostname directly at the host. Allow 3478 TCP/UDP, 51000–51126 UDP and 52000–52127 UDP on the host and upstream firewall. Keep 8090 on loopback and 8091 private. With `HTTPS_MODE=caddy`, reserve TCP 80 and 443 for the included proxy and certificate issuance. With `HTTPS_MODE=external`, configure an existing HTTPS reverse proxy for POST /v1/control on 127.0.0.1:8090. Disable access logging, buffering and caching for this path and block all other paths. The external proxy's public reachability must be verified separately by the controller.
+## Control port and TLS
+
+Point the control hostname directly at the host. Allow TCP on the configured control port, TCP/UDP 3478, UDP 51000–51126 and UDP 52000–52127. Keep 8090 on loopback and 8091 and UDP 51127 private. Check for conflicts with existing listeners, firewall rules and the host's ephemeral port allocator. The manager leaves firewall rules and kernel settings unchanged.
+
+New packages explicitly set `CONTROL_PORT=41443`. Choose a port from 1024–65535 excluding 3478, 8090, 8091, 51000–51127 and 52000–52127. The control URL in the controller inventory must include this port. Use a DNS-only hostname with direct HTTPS reachability from the controller and peer nodes. The end-user chat site keeps its existing URL.
+
+- **External proxy.** For `HTTPS_MODE=external`, serve HTTPS on the selected public port and forward only POST /v1/control to 127.0.0.1:8090. Disable request logging, buffering and caching for this endpoint. Allow long streams and reject other requests. See [the Caddy example](../Caddyfile.example). Local status checks the signed loopback service. Verify public TLS separately from the controller.
+- **Bundled Caddy on a high port.** For `HTTPS_MODE=caddy`, provision a trusted certificate chain in `secrets/tls.crt` and matching unencrypted PEM private key in `secrets/tls.key` on that host. Use regular files, mode 0600, under the node owner's private directory. A DNS-01 certificate can be issued elsewhere without granting DNS administration to the node. The manager checks the certificate and hostname before switching. The proxy runs without bind capabilities as UID 1000, with read-only certificate mounts, no automatic issuance, and no HTTP redirect listener. Only the selected HTTPS port is published for control. It must be reachable from the node itself as well as peers. For renewal replace both source files securely, run check, then upgrade while idle. Installed releases keep their own certificate copies. Verify the previous certificate remains valid before rollback.
+- **Legacy compatibility.** Packages without `CONTROL_PORT` retain 443, including old boot and rollback snapshots. Explicit 443 also uses this legacy path. Bundled Caddy in this mode still needs TCP 80 and 443 for automatic certificates. Keep the same port and HTTPS mode for an installed node. Coordinate changes with the controller separately and avoid overwriting installed node settings.
+
+## Installation
 
 From the release root, replace the example path with the private node directory.
 
@@ -23,7 +33,7 @@ The containers use `restart: unless-stopped`. For additional boot reconciliation
 
 An `active (exited)` unit means that startup reconciliation and its signed health check succeeded. To check current health, use `bash deploy/cluster/node.sh status "$node_dir"`. The manager refuses to start a package on a different Docker engine. Choose the same local context for interactive and systemd sessions. Keep the Docker engine and its state through reboots. A new engine requires a new installation and a deliberate state migration.
 
-All deployed containers have logging disabled, core dumps disabled, and equal Docker memory and combined memory/swap budgets. These settings require kernel support. Check actual swap controls on the host before service, particularly with rootless Docker. The HTTPS proxy persists certificate state. The manager keeps operational configuration, release metadata and aggregate counters; systemd can journal aggregate health and startup errors.
+All deployed containers have logging disabled, core dumps disabled, and equal Docker memory and combined memory/swap budgets. These settings require kernel support. Check actual swap controls on the host before service, particularly with rootless Docker. Legacy Caddy persists certificate state. High-port Caddy reads the certificate from the selected release. The manager keeps operational configuration, release metadata and aggregate counters; systemd can journal aggregate health and startup errors.
 
 For a non-root account with an existing user manager, Docker access and lingering enabled by the host administrator, use:
 
