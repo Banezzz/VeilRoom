@@ -1,7 +1,9 @@
 {
 	admin off
+	auto_https off
 }
-{$CONTROL_HOST} {
+https://{$CONTROL_HOST}:{$CONTROL_PORT:41443} {
+	tls /run/secrets/tls.crt /run/secrets/tls.key
 	@control {
 		path /v1/control
 		method POST

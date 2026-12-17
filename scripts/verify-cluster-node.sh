@@ -52,6 +52,19 @@ cleanup(){
   rm -rf "$base"
 }
 trap cleanup EXIT
+# Check an unchanged 3.4.0 bundle and retain the current external port across boots.
+sed -e '/^CONTROL_PORT=/d' -e 's/^HTTPS_MODE=.*/HTTPS_MODE=caddy/' "$n/node.env" >"$base/old"
+cp "$base/old" "$n/node.env"
+node_action check
+for p in 0 80 3478 8090 8091 51037 52127 65536;do
+  { cat "$base/old";echo "CONTROL_PORT=$p"; } > "$n/node.env"
+  if node_action check; then exit 1;fi
+done
+{ cat "$base/old";echo CONTROL_PORT=41443; } > "$n/node.env"
+# High-port Caddy requires a matching, trusted certificate.
+if node_action check;then exit 1;fi
+grep -v '^CONTROL_PORT=' "$base/old" | sed 's/^HTTPS_MODE=.*/HTTPS_MODE=external/' >"$n/node.env"
+echo CONTROL_PORT=8443 >>"$n/node.env"
 node_action check
 test ! -e "$n/.runtime"
 ln "$n/secrets/edge_key" "$base/linked-key"
@@ -59,7 +72,7 @@ if node_action check;then exit 1;fi
 rm "$base/linked-key"
 echo 'INJECT=$(false)' >>"$n/node.env"
 if node_action check; then exit 1;fi
-sed -e '$d' -e 's/HTTPS_MODE=caddy/HTTPS_MODE=external/' "$n/node.env" >"$base/env"
+sed -e '$d' "$n/node.env" >"$base/env"
 mv "$base/env" "$n/node.env"
 node_action check
 node_action install
@@ -67,6 +80,7 @@ node_action status
 docker exec "$(docker compose -p "$project-n10" -f "$(find "$n/.runtime" -name compose.json -print -quit)" ps -q turn)" grep -q '^max-bps=600000$' /tmp/turn.conf
 current(){ python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["current"])' "$n/.runtime/active.json"; }
 first=$(current)
+grep -q '"CONTROL_PORT": "8443"' "$n/.runtime/$first/settings"
 running(){
  docker ps -q --no-trunc --filter "label=com.docker.compose.project=$project-n10" |
    xargs docker inspect --format '{{.Id}} {{.State.StartedAt}}' | sort
