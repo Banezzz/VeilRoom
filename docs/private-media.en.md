@@ -1,5 +1,7 @@
 # Deploying one or more private media servers
 
+Start with [standard cluster setup](cluster.en.md) for 1–10 colocated nodes, systemd, automatic measurements and approval. This guide covers manual setup, split origins and hybrid deployments with a separate inventory format.
+
 [简体中文](private-media.md) · [Main guide](../README_EN.md)
 
 These examples use fictional domains and documentation addresses. Each path may use a local or private SFU. Keep the actual inventory outside the checkout.
@@ -67,7 +69,7 @@ Browser -- WebRTC ----------------------------------------- public gateway
 
 ## 1. Prepare role-specific files on a trusted device
 
-Use Node 22 and Linux Docker with Compose v2. Run commands from the repository root. Keep `inventory.json` in an owner-only directory outside the repository. Supply one to five entries, each using a distinct public gateway address, control URL and keys. Keep order stable during active calls.
+Use Node 22 and Linux Docker with Compose v2. Run commands from the repository root. Keep `inventory.json` in an owner-only directory outside the repository. Supply one to ten entries, each using a distinct public gateway address, control URL and keys. Keep order stable during active calls.
 
 ```json
 [

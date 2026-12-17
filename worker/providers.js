@@ -1,8 +1,13 @@
+import { MAX_MEDIA_NODES } from '../shared/media-pool.js';
+import { mapPool } from './pool.js';
 import { MEDIA_DIGEST } from '../shared/media-release.js';
 import { control, edgeSDP } from '../shared/media-gateway.js';
 import { budgetSnapshot } from './traffic.js';
 import { freshProbe } from './probes.js';
 const secret = /^[a-f0-9]{64}$/;
+const localAliases = new Set(
+	Array.from({ length: MAX_MEDIA_NODES }, (_, i) => 'media-edge-' + (i + 1))
+);
 const denied = { mode: 'direct', nodes: [] };
 export function providers(env) {
 	const mode = env.MEDIA_PROVIDER ?? 'cloudflare';
@@ -13,7 +18,7 @@ export function providers(env) {
 		if (
 			!Array.isArray(nodes) ||
 			!nodes.length ||
-			nodes.length > 5 ||
+			nodes.length > MAX_MEDIA_NODES ||
 			env.MEDIA_TICKET_KEY === env.CALL_USAGE_CODE ||
 			env.MEDIA_TICKET_KEY === env.CALL_ACCESS_CODE ||
 			!secret.test(env.MEDIA_TICKET_KEY)
@@ -36,7 +41,7 @@ export function providers(env) {
 					url.protocol === 'https:' ||
 					(url.protocol === 'http:' &&
 						env.PUBLIC_ORIGIN === 'http://localhost' &&
-						['media-edge-1', 'media-edge-2', 'media-edge-3'].includes(url.hostname))
+						localAliases.has(url.hostname))
 				) ||
 				!/^([0-9]{1,3}\.){3}[0-9]{1,3}$/.test(n.ingress) ||
 				n.ingress.split('.').some((s) => String(Number(s)) !== s || Number(s) > 255) ||
@@ -87,7 +92,21 @@ function history(input, size, count) {
 	}
 	return out;
 }
-export async function inspectNode(node, edit, details = false, scope) {
+const HEALTH_TIMEOUT = 2500;
+export function inspectPool(nodes, { details = false, scope, known, concurrency } = {}) {
+	return mapPool(
+		nodes,
+		HEALTH_TIMEOUT,
+		(node, _index, timeout) =>
+			node.id === known?.id
+				? known
+				: timeout
+					? inspectNode(node, undefined, details, scope, timeout)
+					: { id: node.id, ok: false },
+		concurrency
+	);
+}
+export async function inspectNode(node, edit, details = false, scope, timeout = HEALTH_TIMEOUT) {
 	const start = Date.now();
 	try {
 		const r = await control(
@@ -95,7 +114,7 @@ export async function inspectNode(node, edit, details = false, scope) {
 			edit
 				? { ...edit, op: edit.origin ? 'originPolicy' : 'policy' }
 				: { op: 'health', details, scope },
-			2500
+			timeout
 		);
 		const keys = [
 			'load',
@@ -263,7 +282,7 @@ export function eligible(n, kind, current = false) {
 export async function chooseRoute(env, mode, cloudReady, meetingId = '', skip, seats = 1, group) {
 	const config = providers(env);
 	const kind = mode.endsWith('sfu') ? 'sfu' : 'turn';
-	const reports = await Promise.all(config.nodes.filter((n) => n[kind]).map((n) => inspectNode(n)));
+	const reports = await inspectPool(config.nodes.filter((n) => n[kind]));
 	const seed = Number.parseInt(meetingId.slice(0, 8), 16) || 0;
 	const best = bestRoute(reports, kind, seed, skip, group, seats);
 	if (best) return best;

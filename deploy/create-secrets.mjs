@@ -4,6 +4,7 @@ import { isIPv4 } from 'node:net';
 import { join, resolve, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
+import { MAX_MEDIA_NODES } from '../shared/media-pool.js';
 const [, , dir, file] = process.argv;
 if (!dir || !file) throw Error('Expected a new external directory and a private inventory file');
 const root = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
@@ -13,8 +14,8 @@ if (!outside(out) || !outside(realpathSync(file)))
 	throw Error('Keep deployment material outside the checkout');
 const { readFileSync } = await import('node:fs');
 const entries = JSON.parse(readFileSync(file, 'utf8'));
-if (!Array.isArray(entries) || !entries.length || entries.length > 5)
-	throw Error('Use 1 to 5 private entries');
+if (!Array.isArray(entries) || !entries.length || entries.length > MAX_MEDIA_NODES)
+	throw Error('Use 1 to ' + MAX_MEDIA_NODES + ' private entries');
 const seen = new Set();
 for (const e of entries) {
 	if (
@@ -40,7 +41,8 @@ for (const [index, e] of entries.entries()) {
 	for (const [id, ms] of Object.entries(e.links)) {
 		const target = Number(id.slice(1)) - 1;
 		if (
-			!/^n[1-5]$/.test(id) ||
+			!/^n[1-9][0-9]?$/.test(id) ||
+			target >= entries.length ||
 			target === index ||
 			!Number.isInteger(ms) ||
 			ms < 1 ||

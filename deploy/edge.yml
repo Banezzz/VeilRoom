@@ -62,6 +62,7 @@ services:
     environment:
       ENTRY_ADDRESS: ${ENTRY_ADDRESS:?independent ingress required}
       TURN_BPS: ${TURN_BPS:-6000000}
+      TURN_MAX_BPS: ${TURN_MAX_BPS:-300000}
     volumes:
       - ./turn.sh:/opt/turn.sh:ro
     secrets: [turn_secret]

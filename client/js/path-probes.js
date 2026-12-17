@@ -1,3 +1,5 @@
+import { MAX_MEDIA_NODES } from '../../shared/media-pool.js';
+
 // Probe the same UDP endpoints as conferences without opening capture devices.
 // The only channel is negotiated and unordered. Don't send local candidates.
 export function summarize(times) {
@@ -59,7 +61,7 @@ function sample({ pc, channel }, answer, signal) {
 	});
 }
 export async function measurePaths(count, token, parent) {
-	if (!Number.isInteger(count) || count < 2 || count > 5 || parent.aborted) return;
+	if (!Number.isInteger(count) || count < 2 || count > MAX_MEDIA_NODES || parent.aborted) return;
 	const links = [];
 	try {
 		const signal = AbortSignal.any([parent, AbortSignal.timeout(4200)]);

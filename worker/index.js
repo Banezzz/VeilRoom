@@ -2,7 +2,7 @@ import {deflateSync,inflateSync} from 'fflate';
 import {findSource,topology,routeSet,maintenanceTarget,recoveryTarget} from './topology.js';
 import { groupScores, reconsider } from './probes.js';
 import { observeRoutes } from './activity.js';
-import { groupUpgrade, providers, inspectNode, eligible, releaseSeat, chooseRoute } from './providers.js';
+import { groupUpgrade, providers, inspectNode, inspectPool, eligible, releaseSeat, chooseRoute } from './providers.js';
 import { isMeter, createMeter, recordTraffic, budgetSnapshot } from './traffic.js';
 import { Buffer } from 'node:buffer';
 import { handleCallRequest, meetingAccess } from './calls.js';
@@ -587,15 +587,18 @@ export class ChatRoom {
 				}
 			} else {
 				const node = pool.nodes.find((n) => n.id === mediaRoute);
-				const split=routeSet(room);
- const all=split.size>1?await Promise.all(pool.nodes.map(n=>inspectNode(n,undefined,false,meetingId))):null;
- const health = all?all.find(r=>r.id===mediaRoute):node && (await inspectNode(node));
+				const split = routeSet(room);
+				const all = split.size > 1 ? await inspectPool(pool.nodes, { scope: meetingId }) : null;
+				const health = all ? all.find((r) => r.id === mediaRoute) : node && (await inspectNode(node));
 				if (this.meetings.rooms.get(channel)?.meta.meetingId !== meetingId) return;
-				if(health?.maintenance||all?.some(n=>n.maintenance)){
- const reports=all||await Promise.all(pool.nodes.map(n=>inspectNode(n)));
- const destination=maintenanceTarget(room,reports);
- if(destination){this.meetings.migrate(channel,meetingId,mediaRoute,destination,'maintenance',new Map());return;}
- }
+				if (health?.maintenance || all?.some((n) => n.maintenance)) {
+					const reports = all || await inspectPool(pool.nodes, { known: health });
+					const destination = maintenanceTarget(room, reports);
+					if (destination) {
+						this.meetings.migrate(channel, meetingId, mediaRoute, destination, 'maintenance', new Map());
+						return;
+					}
+				}
 				if (all && all.some((n) => split.has(n.id) && (!eligible(n, 'sfu', true) || n.bridgeFailure))) {
 					if ((room.failures = (room.failures || 0) + 1) < 2) return;
 					const target = recoveryTarget(room, all);
@@ -607,9 +610,7 @@ export class ChatRoom {
 					room.failures = 0;
 					const group = groupScores(room);
 					if (reconsider(room, group)) {
-						const reports = await Promise.all(
-							pool.nodes.map((n) => (n.id === mediaRoute ? health : inspectNode(n)))
-						);
+						const reports = all || await inspectPool(pool.nodes, { known: health });
 						if (this.meetings.rooms.get(channel) !== room || room.meta.meetingId !== meetingId || room.meta.checkedSamples !== group.count) return;
       const plan=topology(pool.nodes,reports,room);
  if(plan){this.meetings.migrate(channel,meetingId,mediaRoute,plan.primary,plan.reason,plan.routes);return;}
