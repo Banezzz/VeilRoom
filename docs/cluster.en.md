@@ -105,6 +105,8 @@ npm run cluster -- export "$cluster" --approve "$id"
 
 The control/release-ID directory contains sensitive pool and worker.json files. Keep control/operator private for site administration. control/calls is the restricted host code. Check the /api/calls/release sample, node health in /stats and a real two-browser TURN and SFU session including presentation and teardown.
 
+When a participant leaves or changes SFU, the controller asks the previous node to release the old seat. If that fails and the lease remains valid, it retries once after 18 seconds with a fresh signature. Cleanup runs in memory without delaying the new route. An extended outage or controller eviction can leave old sessions counted until expiry. Check participants, sessions, TURN allocations and bridges before maintenance. Do not reset counters to force a cutover.
+
 ## Expansion and rollback
 
 Append new nodes to the same inventory without changing existing identities or settings. Transfer only new packages and install the new nodes. Run plan on the expanded directory and review it again.
