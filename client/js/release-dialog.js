@@ -17,7 +17,22 @@ const build = typeof __VEILROOM_BUILD__ === 'undefined' ? null : __VEILROOM_BUIL
 const t = (zh, en) => (getCurrentLanguage() === 'zh' ? zh : en);
 const label = () => t('核验版本', 'Verify build');
 
-function pageMatches(html) {
+async function pageMatches(html, entry) {
+	if (entry) {
+		const matches = async (selector, expected) => {
+			const nodes = document.querySelectorAll(selector);
+			if (nodes.length !== 1) return false;
+			const bytes = new TextEncoder().encode(nodes[0].textContent);
+			const digest = await crypto.subtle.digest('SHA-256', bytes);
+			return btoa(String.fromCharCode(...new Uint8Array(digest))) === expected;
+		};
+		if (
+			!(await matches('script[type="module"]:not([src])', entry.script)) ||
+			!(await matches('style#veilroom-styles', entry.style))
+		)
+			return false;
+	}
+
 	const template = document.createElement('template');
 	template.innerHTML = html;
 	const references = (root) =>
@@ -57,7 +72,7 @@ function openVerification() {
  <div id="media-build-result" role="status"></div>
  <div class="build-links"></div>
  <details><summary>${t('这能证明什么？', 'What does this prove?')}</summary>
- <p>${t('核验会重新下载本站的聊天与会议前端文件，并与 GitHub Actions 为该提交发布的 SHA-256 摘要比对。还会检查本页脚本和样式引用。', 'The check downloads fresh copies of the chat and meeting client, compares them to the SHA-256 record published by GitHub Actions for this commit and checks this page’s script and style references.')}</p>
+ <p>${t('核验会重新下载本站的聊天与会议前端文件，并与 GitHub Actions 为该提交发布的 SHA-256 摘要比对。还会核对本页的启动脚本和样式内容。', 'The check downloads fresh copies of the chat and meeting client, compares them to the SHA-256 record published by GitHub Actions for this commit and checks the startup script and styles in this page.')}</p>
  <p>${t('媒体核验比对自建入口和 SFU 启动时报告的运行源码与依赖清单摘要。它不覆盖云端媒体、系统配置、安装包实际内容或内存状态，无法排除服务端伪报。', 'Media checks compare startup reports from self-hosted gateways and SFUs with the source and dependency manifest digest. They cannot verify cloud providers, host configuration, installed dependencies, in-memory behavior or an operator’s honesty.')}</p>
  <p>${t('页面本身也可能被修改。结果无法证明内存中的全部代码、服务端行为或对方设备安全。重要会议请从独立设备打开可信仓库，按 README 复核，并与对方核对身份验证码。', 'This page could itself be altered. The check cannot attest all running code, the server or other devices. For sensitive meetings, verify independently from the trusted repository using the README and compare safety numbers with peers.')}</p>
  </details>`;

@@ -1,6 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import {
+	mkdirSync,
+	readFileSync,
+	readdirSync,
+	renameSync,
+	unlinkSync,
+	writeFileSync,
+} from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 const unknown = { repository: '', commit: '' };
@@ -75,7 +82,52 @@ function addIntegrity(dir) {
 	const hash = sha256(readFileSync(join(dir, helper)), 'base64');
 	const recovery = `<script crossorigin src="./${helper}" integrity="sha256-${hash}"></script>`;
 	if (!secured.includes('<script type="module"')) throw Error('Missing room entry');
-	writeFileSync(index, secured.replace('<script type="module"', recovery + '\n  <script type="module"'));
+	writeFileSync(
+		index,
+		secured.replace('<script type="module"', recovery + '\n  <script type="module"')
+	);
+}
+
+// A deployment may change between any two requests. Put the entire startup
+// program in the same response as its document. Only the exact build-time hash
+// may execute. Do not generate a CSP allowlist by inspecting HTML at runtime.
+function embedEntry(dir, operator) {
+	const path = join(dir, operator ? 'usage/index.html' : 'index.html');
+	let html = readFileSync(path, 'utf8');
+	const find = (pattern) => {
+		const matches = [...html.matchAll(pattern)];
+		if (matches.length !== 1) throw Error('Expected one bundled entry in ' + path);
+		const [tag, name] = matches[0];
+		if (!name.startsWith(operator ? 'usage-' : 'index-')) throw Error('Unexpected entry ' + name);
+		const file = join(dir, 'assets', name);
+		return { tag, file, source: readFileSync(file, 'utf8') };
+	};
+	const js = find(
+		/<script type="module" crossorigin src="\.\.?\/assets\/([\w-]+\.js)"><\/script>/g
+	);
+	const css = find(/<link rel="stylesheet" crossorigin href="\.\.?\/assets\/([\w-]+\.css)">/g);
+	const styles = css.source.replace(
+		/url\((["']?)\.\//g,
+		operator ? 'url($1/stats/assets/' : 'url($1/assets/'
+	);
+	if (operator) html = html.replaceAll('../assets/favicon-', '/stats/assets/favicon-');
+	// The room already uses dynamic styles. Authenticate the stylesheet as
+	// part of the program. The operator page has its own strict style policy.
+	const program = operator
+		? js.source
+		: 'document.head.appendChild(Object.assign(document.createElement("style"),{id:"veilroom-styles"})).textContent=' +
+			JSON.stringify(styles).replaceAll('<', '\\u003c') +
+			';\n' +
+			js.source;
+	if (/<\/script|<!--|[\r\0]/i.test(program) || /<\/style|[\r\0]/i.test(styles))
+		throw Error('Unsafe raw text in ' + path);
+	html = html
+		.replace(css.tag, () => (operator ? '<style>' + styles + '</style>' : ''))
+		.replace(js.tag, () => '<script type="module">' + program + '</script>');
+	writeFileSync(path, html);
+	unlinkSync(js.file);
+	unlinkSync(css.file);
+	return { script: sha256(program, 'base64'), style: sha256(styles, 'base64') };
 }
 
 export function buildProof(mode, group) {
@@ -103,8 +155,9 @@ export function buildProof(mode, group) {
 				const folder = join(dir, 'bundles', group);
 				mkdirSync(folder, { recursive: true });
 				renameSync(join(dir, 'effects'), join(folder, 'effects'));
-				addIntegrity(dir);
-				if (mode !== 'production') return;
+				if (mode !== 'production') return addIntegrity(dir);
+				const room = embedEntry(dir, false);
+				const operator = embedEntry(dir, true);
 				// Include public/ assets copied outside the JS bundler. Use portable slash
 				// paths and code-unit sorting so locale and host paths never enter the digest.
 				const paths = readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -116,12 +169,22 @@ export function buildProof(mode, group) {
 					const bytes = readFileSync(join(dir, path));
 					return { path, sha256: sha256(bytes), bytes: bytes.length };
 				});
-				const proof = JSON.stringify({ schema: 1, ...identity, files });
+				const proof = JSON.stringify({
+					schema: 1,
+					...identity,
+					entry: room,
+					files,
+				});
 				writeFileSync(join(dir, 'build-proof.json'), proof);
-				// Cloudflare consumes _headers at upload. This public header is a
+				// Cloudflare consumes _headers at upload. Only X-VeilRoom-Build is a
 				// consistency hint only. GitHub's digest remains the trust anchor.
-				if (identity.commit)
-					writeFileSync(join(dir, '_headers'), '/*\n  X-VeilRoom-Build: ' + identity.commit + '\n');
+				const headers = [
+					'/*',
+					'  X-VeilRoom-Entry: ' + room.script,
+					'  X-VeilRoom-Operator: ' + operator.script + ' ' + operator.style,
+				];
+				if (identity.commit) headers.push('  X-VeilRoom-Build: ' + identity.commit);
+				writeFileSync(join(dir, '_headers'), headers.join('\n') + '\n');
 			},
 		},
 	};

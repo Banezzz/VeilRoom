@@ -121,6 +121,22 @@ export function resolveShardName(url) {
 	return 'chat-room';
 }
 
+// Build metadata comes from the selected static asset set, never from
+// request headers or from the response body. Only accept SHA-256 digests.
+function entryPolicy(headers, policy, operator = false) {
+	const value = headers.get(operator ? 'X-VeilRoom-Operator' : 'X-VeilRoom-Entry');
+	headers.delete('X-VeilRoom-Entry');
+	headers.delete('X-VeilRoom-Operator');
+	if (!headers.get('Content-Type')?.includes('text/html') || !value) return policy;
+	const parts = value.split(' ');
+	if (parts.length !== (operator ? 2 : 1) ||
+		!parts.every((hash) => /^[A-Za-z0-9+/]{43}=$/.test(hash))) return policy;
+	const script = policy.replace("script-src 'self'", "script-src 'self' 'sha256-" + parts[0] + "'");
+	return operator
+		? script.replace("style-src 'self'", "style-src 'self' 'sha256-" + parts[1] + "'")
+		: script;
+}
+
 // Keep the unlisted operator page and its assets under a separate path and stricter CSP.
 const STATS_ASSET = /^\/assets\/(?:usage-[\w-]+\.(?:js|css)|modulepreload-polyfill-[\w-]+\.js|favicon-[\w-]+\.svg)$/;
 
@@ -136,7 +152,7 @@ async function statsResponse(request, env, url) {
 		const entry = url.pathname === '/stats' || url.pathname === '/stats/';
 		url.pathname = entry ? '/usage/' : url.pathname.slice(6);
 		response = await env.ASSETS.fetch(new Request(url, { method: request.method }));
-		if (entry && response.ok && request.method === 'GET') {
+		if (entry && response.ok && request.method === 'GET' && !response.headers.has('X-VeilRoom-Operator')) {
 			const html = await response.text();
 			response = new Response(html.replaceAll('../assets/', '/stats/assets/'), {
 				headers: { 'Content-Type': 'text/html; charset=utf-8' }
@@ -150,9 +166,9 @@ async function statsResponse(request, env, url) {
 		response = new Response(null, { status: 404 });
 	}
 	const result = withSecurityHeaders(response);
-	result.headers.set('Content-Security-Policy',
-		"default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; " +
-		"script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'");
+	const policy = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; " +
+		"script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'";
+	result.headers.set('Content-Security-Policy', entryPolicy(result.headers, policy, true));
 	result.headers.set('Cache-Control', 'private, no-store, no-transform');
 	result.headers.set('X-Robots-Tag', 'noindex, nofollow');
 	result.headers.set('Permissions-Policy', 'camera=(), microphone=(), display-capture=(), geolocation=()');
@@ -216,6 +232,7 @@ export default {
 			return missing;
 		}
 		const result = withSecurityHeaders(assetResponse);
+		result.headers.set('Content-Security-Policy', entryPolicy(result.headers, CONTENT_SECURITY_POLICY));
 		// Keep the published entry byte-identical to CI, including across edge optimizers.
 		if (result.headers.get('Content-Type')?.includes('text/html') || url.pathname === '/build-proof.json') {
 			result.headers.set('Cache-Control', 'no-store, no-transform');
