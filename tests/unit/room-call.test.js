@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MeetingDirectory } from '../../shared/meeting.js';
 import { createRoomCall } from '../../client/js/room-call.js';
+import * as effects from '../../client/js/local-effects.js';
 import * as mesh from '../../client/js/call-mesh.js';
 import { createSFU } from '../../client/js/call-sfu.js';
 vi.mock('../../client/js/call-sfu.js', () => ({ createSFU: vi.fn() }));
@@ -419,6 +420,63 @@ describe('room call privacy boundaries', () => {
 			call.actions.leave();
 		}
 	});
+
+	it.each(['blur', 'background'])(
+		'never republishes an unblurred auto-frame after interrupted %s startup',
+		async (kind) => {
+			const { call, capture, api } = example({ connection: 'relay' });
+			api.mockResolvedValue({ ok: true, json: async () => ({ iceServers: [{}] }) });
+			const input = source('video');
+			const raw = input.getVideoTracks()[0];
+			capture.mockResolvedValueOnce(input);
+			const framed = source('video').getVideoTracks()[0];
+			const ready = Promise.withResolvers();
+			const spy = vi
+				.spyOn(effects, 'blurredCamera')
+				.mockResolvedValueOnce({ track: framed, close: () => framed.stop() })
+				.mockImplementationOnce(
+					(_track, signal) =>
+						new Promise((_, reject) => {
+							signal.addEventListener('abort', () => reject(new Error('cancelled')), {
+								once: true,
+							});
+							ready.resolve();
+						})
+				);
+			try {
+				await call.actions.join({
+					mode: 'relay',
+					listenOnly: true,
+					accessCode: 'deployment-only',
+					video: true,
+					autoFrame: true,
+				});
+				const published = () => call.state().participants[0].stream.getVideoTracks();
+				expect(published()).toEqual([framed]);
+				const change =
+					kind === 'blur'
+						? call.actions.blur()
+						: call.actions.videoSettings({
+								background: new File(['bg'], 'bg.png', { type: 'image/png' }),
+								autoFrame: true,
+							});
+				await ready.promise;
+				const during = published();
+				call.interrupt();
+				await change;
+				call.resume();
+				await vi.waitFor(() => expect(call.state().reconnecting).toBe(false));
+				expect(call.state()).toMatchObject({ phase: 'active', video: false });
+				expect(published()).toEqual([]);
+				expect(during).toEqual([]);
+				expect(framed.readyState).toBe('ended');
+				expect(raw.readyState).toBe('ended');
+			} finally {
+				call.actions.leave();
+				spy.mockRestore();
+			}
+		}
+	);
 
 	it('rejects a late microphone grant and honors mute during relay interruption', async () => {
 		const { call, capture, api } = example({ connection: 'relay' });

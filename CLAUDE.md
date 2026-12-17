@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-VeilRoom (`v3.3.6`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
+VeilRoom (`v3.3.7`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
 
 ## Project identity and compatibility
 
@@ -68,7 +68,7 @@ SERVER (two deployment options)
   └── server/server.js  # Node.js 22 ESM WebSocket server (ws@^8, imports ../shared/relay-crypto-core.js)
 ```
 
-### Security Model (Full-Stack Post-Quantum v3.3.6)
+### Security Model (Full-Stack Post-Quantum v3.3.7)
 
 VeilRoom strictly separates peer-to-peer content encryption from relay signaling, using audited `@noble/*` pure-JS cryptography on both layers:
 
@@ -88,7 +88,7 @@ VeilRoom strictly separates peer-to-peer content encryption from relay signaling
 - **Policy and admission.** Only the host can configure an idle room. Any admitted member can start a permitted meeting. Restricted managed services also require the host to authorize the room first. Bind participants to the same server-confirmed ID, revision, type and transport. Preserve chat when a caller is denied or removed. Locking prevents new guest admission. Only the host requests participant mutes, transfers authority and ends a meeting for everyone.
 - **Transport choice.** Automatic mode prefers SFU from the first member to accommodate later arrivals, then TURN if available. Direct P2P requires explicit IP consent every time. End an over-budget managed session before offering a fresh direct join. Never silently switch to P2P. Limits including the initiator are 12 voice or 4 video on direct/TURN and 16 on SFU.
 - **Media.** Keep the four source roles `mic`, `camera`, `screen` and `system` distinct. Assign the extra camera preview its own key, tag and replay window. Install authenticated transforms before sending. Voice-only meetings exclude camera and presentations. Confirm every new or replacement share, request system audio only by opt-in and apply any mask locally before publication. The presenter limit is one by default, two with `multiShare`. Degrade encoding on poor samples without removing visible camera tracks or subscriptions. Respect hidden views, focus selection and presenter authorization. Negotiate quality within the selected transport, prioritize speech and stop capture on teardown, loss of signaling, room change or offline.
-- **Local processing.** Previews and tests must not publish. Muted detection is opt-in and disables the outgoing track even while the private signal is measured. Keep RNNoise, segmentation, image decoding and framing local. Fail closed if an effect stops. Enable captions only with `processLocally` and a ready speech pack. Never route transcripts to a cloud recognizer.
+- **Local processing.** Previews and tests must not publish. Muted detection is opt-in and disables the outgoing track even while the private signal is measured. Retire any published auto-framing track before waiting for a new privacy effect. An interrupted change must leave the camera off across reconnects until the participant explicitly reopens it. Keep RNNoise, segmentation, image decoding and framing local. Fail closed if an effect stops. Enable captions only with `processLocally` and a ready speech pack. Never route transcripts to a cloud recognizer.
 - **Collaboration.** Scope whiteboard, live captions, ink and laser messages to current participants via encrypted peer envelopes. Do not replay them through chat. Scope annotations to the active presentation. Polls use a fixed roster of 3–16 participants including the host and 2–6 options. Cancel on roster or host changes, or after three minutes. Avoid claiming protection against collusion.
 - **Invitations.** Keep v2 six-part decoding and v3 authenticated compact encoding in `invite-codec.js`. Never put room or user data in rich clipboard labels. Default to `#i=` with a versioned destination and full SHA-256 commitment to the sealed v3 fragment. In `online-invite.js` keep one in-memory sender per issuing room, verify the encrypted peer delivery before redemption and never store a token mapping. Keep `#invite=` available for the same grant. Generate both QR formats locally. For host links, derive the key from fragment material and a relay-held share. Keep one grant per room for 600 or 3,600 seconds. Redeem only after explicit submission. Replacing or revoking a grant cannot revoke a disclosed password. Guest links carry only the room name. Keep legacy links readable.
 
