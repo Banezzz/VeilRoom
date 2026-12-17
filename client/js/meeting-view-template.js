@@ -130,7 +130,6 @@ const settings = `
 					${option('auto')}${option('low')}${option('standard', 'standardQuality')}${option('high')}
 				</select>
 			</label>
-			${button('blur', null, 'blur', true)}
 		</div>
 		<div class="call-actions">${button('privacy', 'shield', 'privacyCenter', true)}${button('invite', null, 'invitePeople', true)}</div>
 	</div>`;

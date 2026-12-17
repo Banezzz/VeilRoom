@@ -1322,6 +1322,22 @@
 	border-radius: 12px;
 	background: var(--bg-primary);
 }
+#call-video-effects .call-blur-controls {
+	grid-column: 1 / -1;
+	display: flex;
+	align-items: flex-end;
+	flex-wrap: wrap;
+	gap: 10px;
+}
+#call-video-effects .call-blur-controls .call-field {
+	flex: 1 1 130px;
+}
+#call-video-effects #call-blur {
+	flex: 1 1 auto;
+}
+#call-video-effects :is(#call-blur, #call-blur-level) {
+	min-height: 44px;
+}
 #call-audio-effects .call-check + .call-check {
 	margin-top: 10px;
 }

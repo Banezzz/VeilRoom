@@ -74,3 +74,25 @@ it('returns both input selectors to their committed values when a switch is reje
 	expect(inputs.every((input) => !input.disabled)).toBe(true);
 	devices.clear();
 });
+
+it('keeps the live blur switch with its strength and hides it during preflight', () => {
+	vi.stubGlobal('navigator', { maxTouchPoints: 0, mediaDevices: {} });
+	const panel = document.createElement('section');
+	panel.innerHTML = panelTemplate();
+	const get = (id) => panel.querySelector('#call-' + id);
+	const devices = createDevices(get, {}, vi.fn(), vi.fn());
+	const active = { phase: 'active', blurSupported: true, blurLevel: 'light' };
+	devices.render({ phase: 'idle', blurSupported: true });
+	expect(get('blur').hidden).toBe(true);
+	expect(get('blur-level').disabled).toBe(false);
+	devices.render(active);
+	expect(get('blur').hidden).toBe(false);
+	expect(get('blur').parentElement.contains(get('blur-level'))).toBe(true);
+	expect(get('blur').parentElement.contains(get('quality'))).toBe(false);
+	expect(get('blur-level').value).toBe('light');
+	devices.render({ ...active, background: new File(['test'], 'test.png') });
+	expect(get('blur-level').disabled).toBe(true);
+	devices.render({ ...active, voiceOnly: true });
+	expect(get('blur').hidden).toBe(true);
+	devices.clear();
+});

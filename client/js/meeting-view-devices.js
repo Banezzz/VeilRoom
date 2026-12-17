@@ -45,12 +45,15 @@ const effects = `
 		<label class="call-check"><input id="call-muted-detection" type="checkbox" autocomplete="off"><span data-effect="muted-detection"></span></label>
 	</div>
 	<div id="call-video-effects" class="call-options">
-		<label class="call-field"><span data-effect="blur-level"></span>
-			<select id="call-blur-level">
-				<option value="light" data-effect="light"></option>
-				<option value="strong" selected data-effect="strong"></option>
-			</select>
-		</label>
+		<div class="call-blur-controls">
+			<label class="call-field"><span data-effect="blur-level"></span>
+				<select id="call-blur-level">
+					<option value="light" data-effect="light"></option>
+					<option value="strong" selected data-effect="strong"></option>
+				</select>
+			</label>
+			${button('blur', null, 'blur', true)}
+		</div>
 		<label class="call-check"><input id="call-autoframe" type="checkbox" autocomplete="off"><span data-effect="autoframe"></span></label>
 	</div>
 	<div id="call-image-effects">
@@ -169,6 +172,7 @@ export function createDevices(get, actions, setOutput, notify) {
 	}
 	function paintSettings() {
 		preblur.disabled = Boolean(background);
+		level.disabled = Boolean(background || state?.busy || state?.reconnecting);
 		get('bg-clear').hidden = get('bg-selected').hidden = !background;
 	}
 	function changeVideo() {
@@ -205,6 +209,7 @@ export function createDevices(get, actions, setOutput, notify) {
 	function settingsUI(next, active, listener, voiceOnly) {
 		translateEffects();
 		get('audio-effects').hidden = listener;
+		get('blur').hidden = !active || voiceOnly || !next?.blurSupported;
 		noise.closest('label').hidden = !canDenoise();
 		detect.closest('label').hidden = !(window.AudioContext || window.webkitAudioContext);
 		get('video-effects').hidden = get('image-effects').hidden = voiceOnly || !next?.blurSupported;
@@ -235,7 +240,6 @@ export function createDevices(get, actions, setOutput, notify) {
 			camera,
 			file,
 			frame,
-			level,
 			noise,
 			detect,
 			get('bg-clear'),
