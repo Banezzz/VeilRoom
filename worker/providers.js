@@ -418,12 +418,30 @@ export async function nodeRequest(node, ticket, action, sessionId, body) {
 	return payload;
 }
 
+// A failed route can still be unreachable when its occupants switch away.
+// Keep a single bounded retry off the handover path, even for a full room.
+const RELEASE_RETRY_MS = 18000;
+async function releasePrevious(node, payload) {
+	try {
+		await control(node, payload, 3000);
+	} catch {
+		if (payload.expires <= Date.now() + RELEASE_RETRY_MS) return;
+		await new Promise((resolve) => setTimeout(resolve, RELEASE_RETRY_MS));
+		if (payload.expires <= Date.now()) return;
+		// Re-sign with a fresh nonce. The SFU matches both scope and owner.
+		await control(node, payload, 3000).catch(() => {});
+	}
+}
+
 export function releaseSeat(env, meta, lease) {
+	if (!meta.mode?.endsWith('sfu') || !(lease.until > Date.now())) return;
 	const node = providers(env).nodes.find((n) => n.id === (lease.route || meta.mediaRoute));
-	if (!node || !meta.mode?.endsWith('sfu')) return;
-	return control(
-		node,
-		{ op: 'release', scope: meta.meetingId, owner: lease.epoch, expires: lease.until },
-		3000
-	).catch(() => {});
+	if (!node) return;
+	// Migration immediately mutates the room and replaces the lease.
+	return releasePrevious(node, {
+		op: 'release',
+		scope: meta.meetingId,
+		owner: lease.epoch,
+		expires: lease.until,
+	});
 }
