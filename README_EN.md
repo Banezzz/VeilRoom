@@ -1,4 +1,4 @@
-# VeilRoom 3.3.7
+# VeilRoom 3.3.8
 
 [简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author Banezzz](https://github.com/Banezzz)
 
@@ -36,7 +36,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 - **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
 - **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` supports `fflate` workers and same-origin media encryption workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
-## Security Architecture (v3.3.7)
+## Security Architecture (v3.3.8)
 
 VeilRoom separates end-to-end content protection from the encrypted client-to-relay channel. Both use `@noble/*` for hybrid key agreement.
 
@@ -177,7 +177,7 @@ VeilRoom does not record calls or persist media, media keys, captions, board str
 Use HTTPS (or localhost) and a current Chrome, Edge, Firefox or Safari with [WebRTC encoded transforms](https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransform) and the relevant codecs (Opus for audio, VP8 for video). Incompatible browsers retain chat. Calls never downgrade encryption. Screen sharing requires `getDisplayMedia`.
 
 ### Interruptions and recovery
-- During a deployment, the browser retries entry scripts or stylesheets up to three times with integrity checks intact. Use Reload if needed. The invitation fragment is preserved. Active calls are never automatically reloaded.
+- Each Workers production page ships its startup program and styles with the HTML. The lobby and operator page have separate policies. Visitors may see different releases during propagation, but a new page needs no second request for matching entry scripts or styles. Use Reload if needed. The invitation fragment is preserved. Active calls are never automatically reloaded.
 - Firefox listen-only mode requests no microphone permission. Direct access can be limited on some networks without capture permission. After an explicit microphone or camera grant, the app renegotiates the direct route and rebuilds expired connections with fresh keys. To stay listen-only, ask the host about TURN or SFU when available.
 - While waiting for first-time mic, camera or screen permissions, click the same control again to cancel. You may still need to dismiss the system picker.
 - Changing invitation options clears the pending result. Generate a new link and revoke any previously shared revocable links separately. Zooming a message outside the mobile visual viewport does not mark it read or start its read-to-expire timer.
@@ -350,9 +350,9 @@ npm run build
 node scripts/verify-deployment.mjs https://privacy.curvlabs.xyz
 ```
 
-The check covers the room page, scripts, styles, media processing components, models and other listed static files. Entry scripts and stylesheets also use browser subresource integrity (SRI). This relies on trusted source, build infrastructure and GitHub records. It cannot attest everything already running in memory, third-party scripts, targeted responses, the operator dashboard, server behavior or logging. Compare safety numbers through an independent channel.
+The check covers the room page, scripts, styles, media processing components, models and other listed static files. Workers production pages authorize embedded startup code with build-time CSP hashes. Verification also checks the live script and stylesheet text. Docker uses external scripts and styles with subresource integrity (SRI) and up to three retries. This relies on trusted source, build infrastructure and GitHub records. It cannot attest everything already running in memory, third-party scripts, targeted responses, the operator dashboard, server behavior or logging. Compare safety numbers through an independent channel.
 
-The room script includes QR, SFU and the encoded-frame worker. Denoising and blur assets use content-based paths under `/bundles/<hash>/effects/`. Keep the generated `_headers` file on deployment. The build header only helps detect version changes and bound retries. GitHub digests and file verification remain mandatory for a match. Retry after a deployment change and pause sensitive sharing if discrepancies persist.
+The room script includes QR, SFU and the encoded-frame worker. Denoising and blur assets use content-based paths under `/bundles/<hash>/effects/`. Deploy the Worker, the entire `dist/` directory and its generated `_headers` together. Avoid modifying HTML, injecting scripts or mixing headers from another build. A page from before this change can still request a retired asset on first rollout. Older tabs loading optional effects and explicit verification requests can still encounter version changes. The build header only helps detect version changes and bound retries. GitHub digests and file verification remain mandatory for a match. Retry after a deployment change and pause sensitive sharing if discrepancies persist.
 
 **Self-hosting.** The [main workflow](.github/workflows/main.yml) calls [CI](.github/workflows/ci.yml). After success, an isolated job with `statuses: write` publishes the `VeilRoom / browser SHA-256` status. Enable Actions and those permissions on the public repository. Set the Workers Builds variable `VEILROOM_REPOSITORY` to your own `owner/repo` for production and previews, matching GitHub exactly. The build reads `WORKERS_CI_COMMIT_SHA`. Avoid edge injection and asset rewriting. Preview branches, unidentified builds and standalone Docker images may have no verifiable main record.
 

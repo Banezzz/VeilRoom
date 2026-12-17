@@ -1,4 +1,4 @@
-# VeilRoom 3.3.7
+# VeilRoom 3.3.8
 
 [English](README_EN.md) · [打开 VeilRoom](https://privacy.curvlabs.xyz/) · [作者 Banezzz](https://github.com/Banezzz)
 
@@ -36,7 +36,7 @@ VeilRoom 是可自托管的端到端加密聊天室和会议应用。打开浏�
 - **实时连接状态与清空聊天与缓存**：房间顶栏实时展示连接状态（已连接 / 连接中 / 重连中 / 已断开），菜单提供一键「清空聊天与缓存」，立即清除当前房间内存消息与本地文件传输缓存。
 - **严格 CSP 与安全响应头**：Cloudflare Worker 统一注入严格 `Content-Security-Policy`（`script-src` 禁止 `'unsafe-inline'` 与 `blob:`，`worker-src 'self' blob:` 支持 `fflate` 异步压缩和同源媒体加密 Worker）、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Permissions-Policy`、`Strict-Transport-Security`，并强制校验 WebSocket `Origin` 及 `DOMPurify` HTML 净化。
 
-## 安全架构（v3.3.7）
+## 安全架构（v3.3.8）
 
 VeilRoom 将端到端内容加密与客户端到中继的信令加密分开。两层混合密钥协商都使用 `@noble/*`。
 
@@ -177,7 +177,7 @@ VeilRoom 不录制通话，不持久化媒体、通话密钥、字幕、白板�
 请使用 HTTPS（本机 localhost 除外）和新版 Chrome、Edge、Firefox 或 Safari。通话需要 [WebRTC 编码帧变换](https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpScriptTransform)及相应编解码器（音频 Opus、视频 VP8）。缺少必要能力时仍可聊天，通话不会降级加密。共享屏幕还需浏览器支持 `getDisplayMedia`。
 
 ### 中断与恢复
-- 部署切换时，浏览器会在完整性校验下自动重试入口脚本或样式，最多 3 次。若仍未就绪，点“重新加载”，邀请片段会保留。不会自动刷新通话中的页面。
+- Cloudflare Workers 的生产构建把页面、启动脚本和样式一次送达，首页与站长页各自独立。部署期间不同访问者可能打开不同版本，但同一份新页面无需再请求对应版本的入口脚本和样式。若加载失败，可点“重新加载”保留邀请片段，不会自动刷新通话中的页面。
 - Firefox 仅收听入会不会申请麦克风，也不会修改网络设置。部分网络下无采集权限时可能无法直连。主动打开麦克风或摄像头并授权后，应用会重新协商直连，已超时的连接重新建立并使用新密钥。要保持仅收听，请房主在可用时选择 TURN 或 SFU。
 - 首次开麦、开启镜头或共享等待授权时，再次点击相应按钮可撤销。系统选择器可能仍需手动关闭。
 - 修改邀请选项会清除当前生成结果，请重新生成。已发出的链接需单独撤销。手机放大后，视口外的消息不会提前触发已读或阅后销毁。
@@ -350,9 +350,9 @@ npm run build
 node scripts/verify-deployment.mjs https://privacy.curvlabs.xyz
 ```
 
-核验包括聊天和会议页面、脚本、样式、媒体处理组件、模型及清单所列的其他静态文件。入口脚本和样式表还使用浏览器 SRI 校验。核验依赖可信的仓库、构建环境和 GitHub 记录。它无法证明之前已在内存中运行的所有代码、第三方脚本、对特定访客的差异响应、站长面板、服务器运行逻辑或日志留存行为。会前仍应通过独立渠道与对方核对身份验证码。
+核验包括聊天和会议页面、脚本、样式、媒体处理组件、模型及清单所列的其他静态文件。Workers 生产页面通过内容安全策略（CSP）只允许具有构建时指定 SHA-256 的内联启动代码。页面核验还会核对当前脚本和样式文本。Docker 保留外链资源的 SRI 校验和最多三次有限重试。核验依赖可信的仓库、构建环境和 GitHub 记录。它无法证明之前已在内存中运行的所有代码、第三方脚本、对特定访客的差异响应、站长面板、服务器运行逻辑或日志留存行为。会前仍应通过独立渠道与对方核对身份验证码。
 
-房间脚本内包含二维码、SFU 与音视频帧加密 Worker。降噪和虚化资源按内容分组在 `/bundles/<hash>/effects/`。部署请保留构建生成的 `_headers`。版本头只用于识别切换与有限重试，不能替代 GitHub 摘要和文件校验。若提示版本切换，稍后重试，持续不一致时暂停敏感分享并独立复核。
+房间脚本内包含二维码、SFU 与音视频帧加密 Worker。降噪和虚化资源按内容分组在 `/bundles/<hash>/effects/`。部署必须连同 Worker 一起发布完整的 `dist/` 和构建生成的 `_headers`。不要改写 HTML、注入脚本或复用其他构建的头文件。首次从旧版切换时，尚未加载完成的旧页面仍可能请求已退役的文件。已打开的旧页面按需加载效果资源时，以及显式核验时，仍可能遇到版本切换。版本头只用于识别切换与有限重试，不能替代 GitHub 摘要和文件校验。若提示版本切换，稍后重试，持续不一致时暂停敏感分享并独立复核。
 
 **自托管。** [主线工作流](.github/workflows/main.yml) 复用 [CI](.github/workflows/ci.yml)，通过后单独以 `statuses: write` 发布 `VeilRoom / browser SHA-256` 状态。公开仓库需启用 Actions 和相应权限。Workers Builds 的生产和预览构建变量 `VEILROOM_REPOSITORY` 应设为自己的 `owner/repo`，保持和 GitHub 一致。构建时使用 `WORKERS_CI_COMMIT_SHA`。不要改写构建产物或注入脚本。预览分支、无来源的构建和独立 Docker 镜像可能没有可核验的主线记录。
 
