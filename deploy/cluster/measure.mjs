@@ -3,7 +3,8 @@
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
-import { MAX_MEDIA_NODES } from '../../shared/media-pool.js';
+import { MAX_GLOBAL_NODES, MAX_MEDIA_NODES } from '../../shared/media-pool.js';
+import { neighbors } from './tuning.mjs';
 import { mac, signedRequest } from '../../shared/media-gateway.js';
 
 const probe = readFileSync(new URL('./probe.py', import.meta.url), 'utf8');
@@ -123,7 +124,7 @@ export async function measureLinks(pool, hosts) {
 	if (
 		!Array.isArray(pool) ||
 		pool.length < 1 ||
-		pool.length > MAX_MEDIA_NODES ||
+		pool.length > MAX_GLOBAL_NODES ||
 		!pool.every(validTarget) ||
 		['id', 'control', 'ingress', 'key'].some(
 			(k) => new Set(pool.map((n) => n[k])).size !== pool.length
@@ -136,17 +137,22 @@ export async function measureLinks(pool, hosts) {
 		if (typeof hosts?.[id] !== 'string' || !hostPattern.test(hosts[id]))
 			throw Error('Expected an SSH alias or user@host for ' + id);
 	}
-	const pending = [...pool];
+	const graph = neighbors(pool);
+	const nodes = new Map(pool.map((node) => [node.id, node]));
+	let cursor = 0;
 	async function scan() {
-		while (pending.length) {
-			const source = pending.shift();
+		while (cursor < pool.length) {
+			const source = pool[cursor++];
 			links[source.id] = await measureFrom(
 				hosts[source.id],
-				pool.filter((n) => n !== source)
+				graph[source.id].map((id) => nodes.get(id))
 			);
 		}
 	}
-	await Promise.all([scan(), scan()]);
+	// Each helper opens at most three sockets. Never launch an SSH session
+	// per node simultaneously or sign jobs while they wait in the queue.
+	const concurrency = pool.length > MAX_MEDIA_NODES ? 8 : 2;
+	await Promise.all(Array.from({ length: concurrency }, scan));
 	for (const [source, targets] of Object.entries(links)) {
 		for (const target of Object.keys(targets)) {
 			if (!links[target][source]) delete targets[target];
