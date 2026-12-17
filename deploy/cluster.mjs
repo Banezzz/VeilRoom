@@ -9,7 +9,7 @@ import {
 	settings,
 } from './cluster/inventory.mjs';
 import { makePlan, inspect, display, review } from './cluster/plan.mjs';
-import { publish, revision } from './cluster/publish.mjs';
+import { destination, publish, revision } from './cluster/publish.mjs';
 
 const help = `VeilRoom · private cluster setup
   npm run cluster -- init FILE [COUNT]
@@ -54,7 +54,7 @@ async function main([op, src, arg, flag, prior, ...extra]) {
 		);
 	const commit = revision();
 	if (op === 'plan' && !arg) {
-		const { plan, id } = await makePlan(ctx, commit);
+		const { plan, id } = await makePlan(ctx, commit, undefined, undefined, destination(ctx));
 		display(ctx, plan, id);
 		return;
 	}

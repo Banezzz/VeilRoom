@@ -158,6 +158,7 @@ it('binds approval to the release, time, topology and secret inventory, without 
 	ctx.inventory.access = 'public';
 	expect(() => review(ctx, id, commit)).toThrow(/changed/);
 	ctx.inventory.access = 'restricted';
+	await expect(publish(ctx, id, commit)).rejects.toThrow(/Target/);
 	await publish(ctx, id, commit, true);
 	const env = JSON.parse(readFileSync(join(ctx.control, 'release-' + id, 'worker.json')));
 	expect(JSON.parse(env.MEDIA_NODES)[9].links.n1).toBe(65);

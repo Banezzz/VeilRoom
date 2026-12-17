@@ -35,7 +35,7 @@ export function composeOptions(ctx, folder) {
 		OPERATOR_FILE: join(ctx.control, 'operator'),
 	};
 }
-function docker(ctx, folder, phase) {
+function dockerEnv() {
 	const clean = Object.fromEntries(
 		Object.entries(process.env).filter(([k]) => !k.startsWith('COMPOSE_'))
 	);
@@ -48,6 +48,22 @@ function docker(ctx, folder, phase) {
 			).startsWith('unix://'),
 		'Select a local Docker context'
 	);
+	return clean;
+}
+
+export function destination(ctx) {
+	if (ctx.inventory.controller === 'worker') {
+		const account = process.env.CLOUDFLARE_ACCOUNT_ID;
+		if (!account) return null;
+		requireThat(/^[a-f0-9]{32}$/.test(account), 'Invalid CLOUDFLARE_ACCOUNT_ID');
+		return account;
+	}
+	const engine = invoke('docker', ['info', '--format', '{{.ID}}'], dockerEnv());
+	requireThat(/^[A-Za-z0-9:-]{12,96}$/.test(engine), 'Could not identify Docker engine');
+	return engine;
+}
+function docker(ctx, folder, phase) {
+	const clean = dockerEnv();
 	const args = [
 		'compose',
 		'--env-file',
@@ -79,6 +95,11 @@ function worker(ctx, folder, dry) {
 
 export async function publish(ctx, id, commit, exportOnly = false) {
 	const { plan, env } = review(ctx, id, commit);
+	if (!exportOnly)
+		requireThat(
+			plan.destination && plan.destination === destination(ctx),
+			'Target account or Docker engine missing or changed. Run plan again.'
+		);
 	requireThat(
 		!existsSync(join(ctx.control, 'release-' + id)),
 		'Plan already used. Generate a fresh plan.'
@@ -104,6 +125,7 @@ export async function publish(ctx, id, commit, exportOnly = false) {
 		'Release files changed'
 	);
 	await requireIdle(current, plan);
+	requireThat(plan.destination === destination(current), 'Target changed during build');
 	if (cf) worker(current, folder, false);
 	else docker(current, folder, ['up', '-d', '--no-build', 'web']);
 	put(join(folder, 'published.json'), JSON.stringify({ commit, at: new Date(), id }));

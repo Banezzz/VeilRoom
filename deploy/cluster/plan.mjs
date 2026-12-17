@@ -90,7 +90,13 @@ export async function inspect(ctx) {
 		rows.push(...(await Promise.all(ctx.pool.slice(i, i + 4).map(sample))));
 	return rows;
 }
-export async function makePlan(ctx, commit, check = inspect, measure = measureLinks) {
+export async function makePlan(
+	ctx,
+	commit,
+	check = inspect,
+	measure = measureLinks,
+	destination = null
+) {
 	const { inventory, pool } = ctx;
 	const health = await check(ctx);
 	const hosts = Object.fromEntries(inventory.nodes.map((n) => [n.id, n.ssh]));
@@ -106,6 +112,7 @@ export async function makePlan(ctx, commit, check = inspect, measure = measureLi
 	const env = controllerSettings(ctx, links);
 	const plan = {
 		schema: 1,
+		destination,
 		commit,
 		created: Date.now(),
 		digest: MEDIA_DIGEST,
@@ -151,6 +158,11 @@ export async function requireIdle(ctx, plan, check = inspect) {
 }
 export function display(ctx, plan, id) {
 	console.log('Controller', plan.controller, plan.name, plan.site, '·', plan.commit);
+	console.log(
+		plan.destination
+			? 'Target account or engine: …' + plan.destination.slice(-8)
+			: 'Export only. Set CLOUDFLARE_ACCOUNT_ID before plan to enable Worker publication.'
+	);
 	console.log('Self-hosted media only. Host access:', plan.access);
 	console.table(
 		plan.health.map((h, i) => ({
@@ -175,4 +187,7 @@ export function display(ctx, plan, id) {
 		'No deployment yet. Check the target, back up existing settings and confirm no calls are active. Approval expires in 30 minutes.'
 	);
 	console.log('Approval ID', id);
+	console.log(
+		'npm run cluster -- ' + (plan.destination ? 'apply' : 'export') + ' BUNDLE_DIR --approve ' + id
+	);
 }
