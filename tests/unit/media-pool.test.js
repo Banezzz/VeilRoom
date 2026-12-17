@@ -2,7 +2,13 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import worker from '../../worker/index.js';
 import { managedFixture } from '../helpers/meeting.js';
-import { providers, chooseRoute, selectRoute, eligible } from '../../worker/providers.js';
+import {
+	providers,
+	chooseRoute,
+	selectRoute,
+	eligible,
+	releaseSeat,
+} from '../../worker/providers.js';
 import { edgeSDP, mac } from '../../shared/media-gateway.js';
 import { serve } from '../../media/control.mjs';
 import { once } from 'node:events';
@@ -416,4 +422,56 @@ it('keeps a split meeting on the healthy private gateway when only chat spectato
 	expect(meeting.meta.mediaRoute).toBe('n1');
 	expect(meeting.meta.cascadeBlocked).toBe(true);
 	expect(seats.every(({ lease }) => lease?.route === 'n1')).toBe(true);
+});
+
+it('reclaims only the departed SFU seat after a lost release during migration', async () => {
+	const meta = { mode: 'sfu', mediaRoute: 'n1', meetingId: 'a'.repeat(32) };
+	const lease = { route: 'n2', epoch: 'b'.repeat(32), until: Date.now() + 60000 };
+	const old = { op: 'release', scope: meta.meetingId, owner: lease.epoch, expires: lease.until };
+	const live = new Set([old.owner, 'c'.repeat(32)]);
+	const requests = [];
+	const receive = vi.fn(async (url, init) => {
+		const { payload, nonce } = JSON.parse(init.body);
+		requests.push({
+			url,
+			payload,
+			nonce,
+			signed: init.headers['x-veil-mac'] === mac(other.key, init.body),
+		});
+		if (requests.length === 1) return new Response(null, { status: 503 });
+		live.delete(payload.owner);
+		return Response.json({});
+	});
+	vi.useFakeTimers();
+	vi.stubGlobal('fetch', receive);
+	const cleanup = releaseSeat(config(), meta, lease);
+	meta.mediaRoute = 'n1';
+	meta.meetingId = 'd'.repeat(32);
+	lease.route = 'n1';
+	lease.epoch = 'c'.repeat(32);
+	await vi.advanceTimersByTimeAsync(29000);
+	await cleanup;
+	expect([...live]).toEqual(['c'.repeat(32)]);
+	expect(requests).toHaveLength(2);
+	for (const r of requests)
+		expect(r).toMatchObject({ url: other.control + '/v1/control', payload: old, signed: true });
+	expect(requests[1].nonce).not.toBe(requests[0].nonce);
+});
+it('never retries a successful release or extends an expiring seat and skips TURN', async () => {
+	vi.useFakeTimers();
+	const send = vi
+		.fn()
+		.mockResolvedValueOnce(Response.json({}))
+		.mockRejectedValue(new Error('offline'));
+	vi.stubGlobal('fetch', send);
+	const meta = { mode: 'sfu', mediaRoute: 'n1', meetingId: 'd'.repeat(32) };
+	const lease = { epoch: 'a'.repeat(32), until: Date.now() + 60000 };
+	const tasks = [
+		releaseSeat(config(), meta, lease),
+		releaseSeat(config(), meta, { ...lease, until: Date.now() + 200 }),
+		releaseSeat(config(), { ...meta, mode: 'relay' }, lease),
+	];
+	await vi.advanceTimersByTimeAsync(60000);
+	await Promise.all(tasks);
+	expect(send).toHaveBeenCalledTimes(2);
 });
