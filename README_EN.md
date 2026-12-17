@@ -1,4 +1,4 @@
-# VeilRoom 3.3.8
+# VeilRoom 3.3.9
 
 [简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author Banezzz](https://github.com/Banezzz)
 
@@ -36,7 +36,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 - **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
 - **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` supports `fflate` workers and same-origin media encryption workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
-## Security Architecture (v3.3.8)
+## Security Architecture (v3.3.9)
 
 VeilRoom separates end-to-end content protection from the encrypted client-to-relay channel. Both use `@noble/*` for hybrid key agreement.
 
@@ -352,7 +352,7 @@ node scripts/verify-deployment.mjs https://privacy.curvlabs.xyz
 
 The check covers the room page, scripts, styles, media processing components, models and other listed static files. Workers production pages authorize embedded startup code with build-time CSP hashes. Verification also checks the live script and stylesheet text. Docker uses external scripts and styles with subresource integrity (SRI) and up to three retries. This relies on trusted source, build infrastructure and GitHub records. It cannot attest everything already running in memory, third-party scripts, targeted responses, the operator dashboard, server behavior or logging. Compare safety numbers through an independent channel.
 
-The room script includes QR, SFU and the encoded-frame worker. Denoising and blur assets use content-based paths under `/bundles/<hash>/effects/`. Deploy the Worker, the entire `dist/` directory and its generated `_headers` together. Avoid modifying HTML, injecting scripts or mixing headers from another build. A page from before this change can still request a retired asset on first rollout. Older tabs loading optional effects and explicit verification requests can still encounter version changes. The build header only helps detect version changes and bound retries. GitHub digests and file verification remain mandatory for a match. Retry after a deployment change and pause sensitive sharing if discrepancies persist.
+The room script includes QR, SFU and the encoded-frame worker. Denoising and blur assets use content-based paths under `/bundles/<hash>/effects/`. Deploy the Worker, the entire `dist/` directory and its generated `_headers` together. Avoid modifying HTML, injecting scripts or mixing headers from another build. A page from before this change can still request a retired asset on first rollout. Older tabs loading optional effects and explicit verification requests can still encounter version changes. Verification rejects a page or manifest marked with a different build and retries a limited number of times. Shared static files can pass across releases only if both their size and SHA-256 match the trusted manifest. A build header alone cannot authenticate a file. Retry after a deployment change and pause sensitive sharing if discrepancies persist.
 
 **Self-hosting.** The [main workflow](.github/workflows/main.yml) calls [CI](.github/workflows/ci.yml). After success, an isolated job with `statuses: write` publishes the `VeilRoom / browser SHA-256` status. Enable Actions and those permissions on the public repository. Set the Workers Builds variable `VEILROOM_REPOSITORY` to your own `owner/repo` for production and previews, matching GitHub exactly. The build reads `WORKERS_CI_COMMIT_SHA`. Avoid edge injection and asset rewriting. Preview branches, unidentified builds and standalone Docker images may have no verifiable main record.
 

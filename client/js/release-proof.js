@@ -62,7 +62,7 @@ const request = {
 // A header can only veto a response, never authenticate it. Each accepted
 // file still has to match the digest covered by the GitHub Actions record.
 export class ReleaseChanged extends Error {}
-export async function fetchBuildFile(url, commit, signal) {
+export async function fetchBuildFile(url, commit, signal, shared) {
 	for (const delay of [0, 300, 900, 1800]) {
 		signal?.throwIfAborted();
 		if (delay) {
@@ -72,13 +72,27 @@ export async function fetchBuildFile(url, commit, signal) {
 		const response = await fetch(url, { ...request, signal });
 		const marker = response.headers.get('X-VeilRoom-Build');
 		if (!commit || !marker || marker === commit) return response;
-		await response.body?.cancel();
+		// Adjacent releases often reuse the exact same model, font or script.
+		// Check at most one stale body per file. The manifest and the page
+		// itself are release-specific and never enter this branch.
+		if (shared && response.status === 200 && response.body) {
+			const bytes = await readBytes(response, shared.bytes);
+			if (bytes?.byteLength === shared.bytes && (await digest(bytes)) === shared.sha256)
+				return new Response(bytes);
+			shared = undefined;
+		} else await response.body?.cancel();
 	}
 	throw new ReleaseChanged('Deployment changed during verification');
 }
-async function read(url, limit, signal, commit) {
-	const res = await fetchBuildFile(url, commit, signal);
+async function read(url, limit, signal, commit, shared) {
+	const res = await fetchBuildFile(url, commit, signal, shared);
 	if (!res.ok || !res.body) throw new Error('unavailable');
+	const bytes = await readBytes(res, limit);
+	if (!bytes) throw new Error('size');
+	return bytes;
+}
+
+async function readBytes(res, limit) {
 	const reader = res.body.getReader(),
 		chunks = [];
 	let count = 0;
@@ -88,7 +102,7 @@ async function read(url, limit, signal, commit) {
 		count += value.byteLength;
 		if (count > limit) {
 			await reader.cancel();
-			throw new Error('size');
+			return null;
 		}
 		chunks.push(value);
 	}
@@ -149,7 +163,8 @@ export async function verifyRelease(
 				origin + '/' + (path === 'index.html' ? '' : path),
 				file.bytes + 1024 * 1024,
 				signal,
-				commit
+				commit,
+				path === 'index.html' ? undefined : file
 			);
 			if (
 				bytes.byteLength !== file.bytes ||

@@ -69,7 +69,11 @@ async function compare(path, expectedSize, expectedHash) {
 		return;
 	}
 	const url = new URL(path === 'index.html' ? '/' : path, site);
-	const response = await fetchBuildFile(url, commit, AbortSignal.timeout(30000));
+	const shared =
+		path === 'index.html' || path === 'build-proof.json'
+			? undefined
+			: { bytes: expectedSize, sha256: expectedHash };
+	const response = await fetchBuildFile(url, commit, AbortSignal.timeout(30000), shared);
 	if (!response.ok) throw new Error(path + ' HTTP ' + response.status);
 	if (path === 'index.html' && proof.entry) {
 		const policy = response.headers.get('content-security-policy');
