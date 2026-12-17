@@ -30,7 +30,7 @@ def require(ok, reason):
 
 def private(path, directory=False):
     info = path.lstat()
-    require(not path.is_symlink() and (path.is_dir() if directory else path.is_file())
+    require(not path.is_symlink() and (path.is_dir() if directory else path.is_file() and info.st_nlink == 1)
             and not info.st_mode & 0o077 and info.st_uid == os.geteuid(),
             f"Expected private, owner-only {path.name}")
 
@@ -306,7 +306,6 @@ WantedBy={target}
 
 def register(folder, system):
     require(sys.platform == "linux" and Path("/usr/bin/python3").is_file(), "Linux systemd required")
-    require(system == (os.geteuid() == 0), "System units require root; user units require a non-root owner")
     if system:
         for p in folder.parents:
             require(p.stat().st_uid == 0 and not p.stat().st_mode & 0o022, "Unsafe system unit parent")
@@ -327,9 +326,9 @@ def register(folder, system):
     if startup.exists():
         private(startup)
         shutil.copyfile(startup, runtime / ("boot-" + secrets.token_hex(6) + ".py"))
-    tmp = runtime / "boot.tmp"
-    shutil.copyfile(Path(__file__), tmp)
-    tmp.replace(startup)
+    with tempfile.NamedTemporaryFile(dir=runtime, delete=False) as tmp:
+        tmp.write(Path(__file__).read_bytes())
+    Path(tmp.name).replace(startup)
     if not path.exists():
         with path.open("x") as out:
             out.write(unit)
@@ -350,7 +349,9 @@ def main():
     if action.startswith("unit-"):
         require((action == "unit-system") == (os.geteuid() == 0),
                 "System units require root; user units require a non-root owner")
-    folder = Path(sys.argv[2]).resolve(strict=True)
+    requested = Path(sys.argv[2])
+    require(not requested.is_symlink(), "Node package cannot be a symlink")
+    folder = requested.resolve(strict=True)
     if action == "boot":
         require(Path(__file__).resolve() == folder / ".runtime/boot.py", "Not a managed boot script")
     else:
@@ -371,9 +372,16 @@ def main():
     if action == "install":
         runtime.mkdir(exist_ok=True)
     private(runtime, True)
+    daemon = docker("info", "--format", "{{.ID}}")
+    require(re.fullmatch(r"[A-Za-z0-9:-]{16,128}", daemon), "Cannot identify local Docker engine")
     with (runtime / "lock").open("r" if action == "boot" else "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         active = runtime / "active.json"
+        if active.exists() or active.is_symlink():
+            private(active)
+            private(runtime / "daemon")
+            require((runtime / "daemon").read_text() == daemon,
+                    "Different Docker engine. Select the original local context")
         selected = json.loads(active.read_text()) if active.exists() else {}
         current = release(runtime, selected["current"]) if selected else None
         if current:
@@ -417,6 +425,11 @@ def main():
         if current:
             switch(runtime, current, target)
         else:
+            if not (runtime / "daemon").exists():
+                with (runtime / "daemon").open("x") as output:
+                    output.write(daemon)
+            private(runtime / "daemon")
+            require((runtime / "daemon").read_text() == daemon, "Docker engine changed during installation")
             select(runtime, target)
             report(target, start(target, False))
 

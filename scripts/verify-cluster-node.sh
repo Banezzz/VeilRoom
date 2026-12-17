@@ -55,6 +55,9 @@ cleanup(){
 trap cleanup EXIT
 node_action check
 test ! -e "$n/.runtime"
+ln "$n/secrets/edge_key" "$base/linked-key"
+if node_action check;then exit 1;fi
+rm "$base/linked-key"
 echo 'INJECT=$(false)' >>"$n/node.env"
 if node_action check; then exit 1;fi
 sed -e '$d' -e 's/HTTPS_MODE=caddy/HTTPS_MODE=external/' "$n/node.env" >"$base/env"
@@ -64,8 +67,22 @@ node_action install
 node_action status
 current(){ python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["current"])' "$n/.runtime/active.json"; }
 first=$(current)
+running(){
+ docker ps -q --no-trunc --filter "label=com.docker.compose.project=$project-n10" |
+   xargs docker inspect --format '{{.Id}} {{.State.StartedAt}}' | sort
+}
+running >"$base/initial"
+test "$(wc -l <"$base/initial")" -eq 5
+node_action install
+cp "$n/.runtime/daemon" "$base/daemon"
+echo wrong-engine > "$n/.runtime/daemon"
+if node_action install; then exit 1;fi
+mv "$base/daemon" "$n/.runtime/daemon"
 cp "$repo/deploy/cluster/node-manager.py" "$n/.runtime/boot.py"
 python3 -IB "$n/.runtime/boot.py" boot "$n"
+running >"$base/again"
+cmp "$base/initial" "$base/again"
+test "$(current)" = "$first"
 # Exercise a real outstanding credential without exposing it or sending media.
 python3 -IB - "$n/.runtime/boot.py" "$n/.runtime/$first" <<'PY'
 import runpy,sys,time
