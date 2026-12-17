@@ -1,6 +1,6 @@
 ---
 name: verify-veilroom
-description: Verify VeilRoom (v3.3.7 Full-Stack PQ + hibernatable per-room sharded DOs) against a real Cloudflare Worker (local wrangler dev or deployed URL) and real headless Google Chrome via CDP, checking encrypted room join, messaging, optional host-led ten-person audio and three-party video meetings, multi-volume file transfer SHA-256 integrity, CSP/security headers (with optional --ignore-cf-jsd audit filtering for live Cloudflare deployments), and clean PID-based teardown. Use after modifying client/js/, client/, shared/, worker/, or wrangler.toml.
+description: Verify VeilRoom (v3.3.8 Full-Stack PQ + hibernatable per-room sharded DOs) against a real Cloudflare Worker (local wrangler dev or deployed URL) and real headless Google Chrome via CDP, checking encrypted room join, messaging, optional host-led ten-person audio and three-party video meetings, multi-volume file transfer SHA-256 integrity, CSP/security headers (with optional --ignore-cf-jsd audit filtering for live Cloudflare deployments), and clean PID-based teardown. Use after modifying client/js/, client/, shared/, worker/, or wrangler.toml.
 ---
 
 # Verify VeilRoom (Real-Surface Verification Harness)
@@ -55,7 +55,7 @@ On a clean profile, switch languages in the lobby and check the logo loads. Veri
 
 ## Verify build
 
-Test the footer and in-room privacy entry on a clean production build. Observe no GitHub API calls before explicit comparison. Check the commit link and repository, validate SRI on the entry assets and verify the deployed manifest and every listed file with `node scripts/verify-deployment.mjs` against an origin only. Test a changed file and a missing or untrusted status locally. Confirm a match and main freshness are reported separately. For live evidence, wait for main CI publication and the Worker rollout. A mocked GitHub response only tests the UI.
+Test the footer and in-room privacy entry on a clean production build. Observe no GitHub API calls before explicit comparison. Check the commit link and repository, validate the build-time CSP hash on each embedded Workers entry (SRI on Docker room assets) and verify the deployed manifest and every listed file with `node scripts/verify-deployment.mjs` against an origin only. Test a changed file and a missing or untrusted status locally. Confirm a match and main freshness are reported separately. For live evidence, wait for main CI publication and the Worker rollout. A mocked GitHub response only tests the UI.
 
 ## Encrypted room calls
 
@@ -70,7 +70,7 @@ Use an up-to-date Chrome and a local build with the default direct-only configur
 | Optional mesh interoperability | `node tests/unit/call-mesh-browser.js` after installing the test-only dependencies listed in `tests/unit/call-sfu-browser.js` | Verify listen-only, four independent roles, hidden video suspension, bitrate caps, ICE restart, transform continuity and two-way playback at high reported RTT. |
 | Optional SFU interoperability | Follow the setup at the top of `tests/unit/call-sfu-browser.js` | Local RTP forwarder, wrong keys, high-RTT audio and video continuity, speaker subscriptions, key rotation, subscriber recovery and teardown. No live provider credentials required. |
 | Meeting chat preview | Run `node scripts/verify-chat-video.mjs http://127.0.0.1:8787` with the local port, Playwright and Chrome. Verify three-party speech changes, hidden audio, restore, keyboard delivery, sharing pause, and teardown. |
-| Entry integrity and recovery | Run `node scripts/verify-startup.mjs http://127.0.0.1:8787` against the local build, adjusting the port. Inject incomplete script and CSS responses and verify invitation fragment retention on retry. |
+| Entry integrity and recovery | Run `node scripts/verify-startup.mjs http://127.0.0.1:8787` against the local build, adjusting the port. Block all independent JS/CSS requests, reject modified programs and verify invitation fragment retention. For Docker append --external to check SRI recovery. |
 | Cross-browser preflight and playback | `node scripts/verify-microphone.mjs firefox webkit chromium`, then `node scripts/verify-compatibility.mjs Firefox`, `--mixed` and `--upgrade` with an isolated Playwright install. Require rising audio energy, decoded frames and playback clocks. Report iOS hardware separately from WebKit emulation. |
 | Optional local effects | `node tests/unit/local-effects-browser.js` after the SFU test dependency setup and `npm run build` | Synthetic speech-band noise, muted meter consent, local backgrounds and fail-closed camera teardown. |
 

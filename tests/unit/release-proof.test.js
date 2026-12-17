@@ -4,12 +4,16 @@ import { verifyRelease, digest } from '../../client/js/release-proof.js';
 const build = { repository: 'Banezzz/VeilRoom', commit: 'e'.repeat(40) };
 const origin = 'https://room.test';
 afterEach(() => vi.unstubAllGlobals());
-async function serve({ file, record, head = build.commit, proofChange, extra } = {}) {
+async function serve({ file, record, head = build.commit, proofChange, extra, entry } = {}) {
 	const assets = new Map([
 		['assets/app.css', 'body{}'],
 		['assets/app.js', 'export {}'],
 		['index.html', '<html></html>'],
 	]);
+	if (entry) {
+		assets.delete('assets/app.css');
+		assets.delete('assets/app.js');
+	}
 	const encode = (text) => new TextEncoder().encode(text);
 	const files = await Promise.all(
 		[...assets].map(async ([path, text]) => ({
@@ -19,7 +23,7 @@ async function serve({ file, record, head = build.commit, proofChange, extra } =
 		}))
 	);
 	if (extra) files.unshift(extra);
-	const manifest = JSON.stringify({ schema: 1, ...build, files });
+	const manifest = JSON.stringify({ schema: 1, ...build, entry, files });
 	const status = {
 		context: 'VeilRoom / browser SHA-256',
 		state: 'success',
@@ -139,4 +143,23 @@ it('completes only after the expected deployment and every verified asset arrive
 	});
 	expect(await verifyRelease(build, origin)).toMatchObject({ state: 'match', total: 3 });
 	expect(skew).toBe(false);
+});
+
+it('checks the live embedded program and stylesheet without requesting retired entry files', async () => {
+	const entry = { script: 'a'.repeat(43) + '=', style: 'b'.repeat(43) + '=' };
+	const fetcher = await serve({ entry });
+	const page = vi.fn(async () => false);
+	expect(await verifyRelease(build, origin, undefined, undefined, page)).toMatchObject({
+		state: 'mismatch',
+		file: 'index.html',
+	});
+	expect(page).toHaveBeenCalledWith('<html></html>', entry);
+	page.mockResolvedValueOnce(true);
+	expect(await verifyRelease(build, origin, undefined, undefined, page)).toMatchObject({
+		state: 'match',
+		latest: true,
+	});
+	expect(fetcher.mock.calls.some(([url]) => url.includes('/assets/'))).toBe(false);
+	await serve({ entry: { script: 'invalid' } });
+	expect(await verifyRelease(build, origin)).toMatchObject({ state: 'invalid' });
 });

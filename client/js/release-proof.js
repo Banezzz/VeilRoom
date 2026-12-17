@@ -44,8 +44,12 @@ export function checkProof(manifest, build) {
 	return (
 		size <= 64 * 1024 * 1024 &&
 		manifest.files.some((f) => f.path === 'index.html') &&
-		manifest.files.some((f) => f.path.endsWith('.js')) &&
-		manifest.files.some((f) => f.path.endsWith('.css'))
+		(manifest.entry === undefined
+			? manifest.files.some((f) => f.path.endsWith('.js')) &&
+				manifest.files.some((f) => f.path.endsWith('.css'))
+			: [manifest.entry?.script, manifest.entry?.style].every(
+					(hash) => typeof hash === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(hash)
+				))
 	);
 }
 
@@ -150,7 +154,7 @@ export async function verifyRelease(
 			if (
 				bytes.byteLength !== file.bytes ||
 				(await digest(bytes)) !== file.sha256 ||
-				(path === 'index.html' && !checkPage(decode(bytes)))
+				(path === 'index.html' && !(await checkPage(decode(bytes), proof.entry)))
 			) {
 				return { ...record, state: 'mismatch', file: path };
 			}

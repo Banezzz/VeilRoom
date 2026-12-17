@@ -25,9 +25,45 @@ if (
 )
 	throw new Error('Check out a clean trusted commit and rebuild with npm run build.');
 const sha = (data) => createHash('sha256').update(data).digest('hex');
+function checkEntry(html, policy) {
+	if (!proof.entry) return;
+	const program = html.match(/<script type="module">([\s\S]*?)<\/script>/)?.[1];
+	if (!program || createHash('sha256').update(program).digest('base64') !== proof.entry.script)
+		throw Error('The embedded program does not match the manifest');
+	if (
+		policy &&
+		!policy
+			.split(';')
+			.some(
+				(rule) =>
+					rule.trim().startsWith('script-src ') &&
+					rule.includes("'sha256-" + proof.entry.script + "'")
+			)
+	)
+		throw Error('The Worker CSP does not authorize the expected program');
+}
+// Validate the exact metadata uploaded by Wrangler for both entry points.
+// Never derive an executable CSP from a downloaded document.
+if (proof.entry) {
+	const headers = readFileSync('dist/_headers', 'utf8').split('\n');
+	const admin = readFileSync('dist/usage/index.html', 'utf8');
+	const hash = (value) => createHash('sha256').update(value).digest('base64');
+	const script = admin.match(/<script type="module">([\s\S]*?)<\/script>/)?.[1];
+	const style = admin.match(/<style>([\s\S]*?)<\/style>/)?.[1];
+	if (
+		!script ||
+		!style ||
+		!headers.includes('  X-VeilRoom-Entry: ' + proof.entry.script) ||
+		!headers.includes('  X-VeilRoom-Operator: ' + hash(script) + ' ' + hash(style)) ||
+		!headers.includes('  X-VeilRoom-Build: ' + commit)
+	)
+		throw Error('Missing or inconsistent asset headers');
+}
+
 async function compare(path, expectedSize, expectedHash) {
 	if (local) {
 		const file = readFileSync('dist/' + path);
+		if (path === 'index.html') checkEntry(file.toString('utf8'));
 		if (file.length !== expectedSize || sha(file) !== expectedHash)
 			throw new Error('Mismatch: ' + path);
 		return;
@@ -35,6 +71,11 @@ async function compare(path, expectedSize, expectedHash) {
 	const url = new URL(path === 'index.html' ? '/' : path, site);
 	const response = await fetchBuildFile(url, commit, AbortSignal.timeout(30000));
 	if (!response.ok) throw new Error(path + ' HTTP ' + response.status);
+	if (path === 'index.html' && proof.entry) {
+		const policy = response.headers.get('content-security-policy');
+		if (!policy) throw Error('Missing Worker CSP');
+		checkEntry(readFileSync('dist/index.html', 'utf8'), policy);
+	}
 	const hash = createHash('sha256');
 	let size = 0;
 	for await (const chunk of response.body) {
