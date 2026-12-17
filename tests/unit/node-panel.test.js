@@ -52,3 +52,33 @@ it('keeps local changes across refresh, reorder and translation without overwrit
 	draw([{ ...node, originLimitGB: 500 }]);
 	expect(drafts.size).toBe(0);
 });
+
+it('distinguishes service CPU from host CPU and shows independent admission guards', () => {
+	const root = document.createElement('section');
+	const node = {
+		id: 'n1',
+		ok: true,
+		state: 'active',
+		weight: 1,
+		maxSessions: 32,
+		capacity: 150,
+		limitGB: 0,
+		usedGB: 0,
+		mbps: 0,
+		loss: 0,
+		turn: true,
+		sfu: true,
+		turnLoad: 0.4,
+		load: 1,
+		current: { edgeCpu: 5, sfuCpu: 94, cpu: 40, sfuHostCpu: 42, edgeScoped: true },
+	};
+	const draw = () => nodePanel(root, { nodes: [node] }, (zh) => zh, vi.fn(), new Map());
+	draw();
+	expect(root.textContent).toContain('正常 / 暂停');
+	expect(root.textContent).toContain('40% / 42%');
+	expect(root.textContent).toContain('入口 配额占用5%');
+	expect(root.textContent).toContain('SFU 进程 CPU94%');
+	node.load = 0.4;
+	draw();
+	expect(root.textContent).toContain('正常 / 正常');
+});

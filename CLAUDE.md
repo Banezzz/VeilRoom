@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-VeilRoom (`v3.3.5`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
+VeilRoom (`v3.3.6`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
 
 ## Project identity and compatibility
 
@@ -68,7 +68,7 @@ SERVER (two deployment options)
   └── server/server.js  # Node.js 22 ESM WebSocket server (ws@^8, imports ../shared/relay-crypto-core.js)
 ```
 
-### Security Model (Full-Stack Post-Quantum v3.3.5)
+### Security Model (Full-Stack Post-Quantum v3.3.6)
 
 VeilRoom strictly separates peer-to-peer content encryption from relay signaling, using audited `@noble/*` pure-JS cryptography on both layers:
 

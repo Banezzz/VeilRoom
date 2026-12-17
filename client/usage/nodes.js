@@ -133,6 +133,12 @@ export function nodePanel(container, snapshot, t, submit, drafts = new Map()) {
 			remaining !== null && n.usedGB > 0 ? number((days * remaining) / n.usedGB) : '—';
 		const rate =
 			remaining !== null && n.mbps > 0.01 ? number((remaining * 8) / (n.mbps * 3.6)) : '—';
+		const current = n.current || {};
+		const pct = (v) => (Number.isFinite(v) ? v + '%' : '—');
+		const gate = (load, enabled) =>
+			!enabled ? '—' : load >= 1 ? t('暂停', 'Paused') : t('正常', 'OK');
+		const cpuLabel = (scoped) =>
+			scoped ? t('配额占用', 'quota usage') : t('进程 CPU', 'process CPU');
 		const data = [
 			[
 				t('服务', 'Services'),
@@ -141,7 +147,24 @@ export function nodePanel(container, snapshot, t, submit, drafts = new Map()) {
 			[t('会议 / 会话与凭据', 'SFU rooms / sessions and leases'), n.rooms + ' / ' + n.sessions],
 			[t('控制延迟 / UDP 抖动', 'Control RTT / UDP jitter'), n.ms + ' / ' + n.jitter + ' ms'],
 			[t('UDP 探测丢包率', 'UDP probe loss'), number(n.loss) + '%'],
-			[t('系统负载 / 核', 'Load per CPU'), number(n.load)],
+			...(n.turnLoad === undefined
+				? [[t('旧版负载 / 核', 'Legacy load per CPU'), number(n.load)]]
+				: [
+						[
+							t('负载保护 · TURN / SFU', 'CPU guard · TURN / SFU'),
+							gate(n.turnLoad, n.turn) + ' / ' + gate(n.load, n.sfu),
+						],
+						[
+							t('宿主 CPU · 入口 / SFU', 'Host CPU · gateway / SFU'),
+							pct(current.cpu) + ' / ' + pct(current.sfuHostCpu),
+						],
+						[t('入口 ', 'Gateway ') + cpuLabel(current.edgeScoped), pct(current.edgeCpu)],
+						['SFU ' + cpuLabel(current.sfuScoped), pct(current.sfuCpu)],
+						[
+							t('事件循环 · 入口 / SFU', 'Event loop · gateway / SFU'),
+							pct(current.edgeLoop) + ' / ' + pct(current.sfuLoop),
+						],
+					]),
 			[t('当前出口', 'Current egress'), bytes(n.mbps * 125000) + '/s'],
 			[t('本月出站', 'Month to date'), bytes(n.usedGB * 1e9)],
 			[t('预计剩余天数', 'Estimated days left'), forecast],

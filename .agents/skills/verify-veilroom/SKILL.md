@@ -1,6 +1,6 @@
 ---
 name: verify-veilroom
-description: Verify VeilRoom (v3.3.5 Full-Stack PQ + hibernatable per-room sharded DOs) against a real Cloudflare Worker (local wrangler dev or deployed URL) and real headless Google Chrome via CDP, checking encrypted room join, messaging, optional host-led ten-person audio and three-party video meetings, multi-volume file transfer SHA-256 integrity, CSP/security headers (with optional --ignore-cf-jsd audit filtering for live Cloudflare deployments), and clean PID-based teardown. Use after modifying client/js/, client/, shared/, worker/, or wrangler.toml.
+description: Verify VeilRoom (v3.3.6 Full-Stack PQ + hibernatable per-room sharded DOs) against a real Cloudflare Worker (local wrangler dev or deployed URL) and real headless Google Chrome via CDP, checking encrypted room join, messaging, optional host-led ten-person audio and three-party video meetings, multi-volume file transfer SHA-256 integrity, CSP/security headers (with optional --ignore-cf-jsd audit filtering for live Cloudflare deployments), and clean PID-based teardown. Use after modifying client/js/, client/, shared/, worker/, or wrangler.toml.
 ---
 
 # Verify VeilRoom (Real-Surface Verification Harness)

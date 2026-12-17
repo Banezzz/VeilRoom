@@ -146,6 +146,16 @@ Each path pairs a gateway with an SFU. Repeat steps 1–3 with different public 
 - All participants follow the same plan. Drain excludes new meetings. Off, hard policy limits or two failed health checks trigger coordinated failover. Active browsers request checks about every eight seconds. Rotate the meeting ID, lease epochs and media keys, retaining the original expiry. Reuse capture tracks, mute state and active presentations when possible. A pause is possible. Suspended tabs or failed negotiations may require rejoining. Allow at most five moves per meeting. With no alternative, end managed calls and keep chat. Never fall back to direct without consent.
 - Hybrid exhausts eligible local paths before considering cloud. Require verified usage and cap cloud issuance at the lowest of 900 GB, the configured ceiling and the operator limit. Self-hosted mode never issues cloud credentials. Existing TURN credentials can outlive a policy update. Analytics delays can cause overage.
 
+### Admission and CPU protection
+
+Set the admission limit per node in `/stats`. It checks the latest five-second egress sample (combined TURN and SFU media on colocated nodes). Existing streams can exceed the threshold. New installations still default to 100 Mbps. Keep site overrides local to each deployment. Save the current policy before changing capacity, preserving monthly limits, sessions, weight and maintenance state. Environment changes do not update an initialized volume.
+
+The gateway and SFU independently sample host CPU, service CPU and Node.js event loop utilization every five seconds. Services read their own cgroup v2 usage and quota, including fractional quotas. Without an accessible finite quota they use process CPU time divided by available parallelism. The dashboard distinguishes the two sources. Gateway CPU excludes a separate coturn process. TURN allocation, bandwidth and credential limits still apply.
+
+- Each service takes the highest of the three measurements. Three consecutive samples at or above 90% pause admissions. Two consecutive samples at or below 75% restore them. Samples older than 15 seconds block admissions on the affected path. Dashboard polling never advances these counters.
+- A busy gateway affects both paths. A busy SFU alone still allows TURN credentials. New Workers fall back to the legacy load field on old gateways. During a mixed rollout an old Worker may still use a single guard for both paths.
+- Brief spikes affect route scoring. CPU protection alone does not revoke credentials or force existing calls to move. New credentials and sessions remain subject to admission checks. Monthly limits, manual shutdown and failover rules remain independent. Only aggregate measurements reach the dashboard. Process names, paths and command lines are excluded.
+
 ### Measurement and privacy
 
 Use separate operator authentication for `/stats`. Compare live meetings and delivered site egress for TURN and SFU by provider. Direct calls count starts and completed duration only. Account usage governs the cloud guard. Site totals filter by configured app and key. Savings estimate incremental overage avoided at current account usage, excluding hosting. Missing intervals cannot be backfilled.

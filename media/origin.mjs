@@ -6,7 +6,7 @@ import { createSocket } from 'node:dgram';
 import { timingSafeEqual } from 'node:crypto';
 import { mac } from '../shared/media-gateway.js';
 import { isIPv4 } from 'node:net';
-import { availableParallelism, loadavg } from 'node:os';
+import { pressureMonitor } from './pressure.mjs';
 import { key, serve } from './control.mjs';
 import { forwarding } from './sfu.mjs';
 
@@ -36,6 +36,18 @@ probe.on('message', (msg, from) => {
 });
 probe.bind(51127, bind);
 const sfu = forwarding({ bind, ingress, last: 51126 });
+const pressure = pressureMonitor();
+let host;
+function sampleHost() {
+	try {
+		host = machine();
+		pressure.sample(host.cpu);
+	} catch {
+		// Leave the last sample to expire. Live sessions must keep forwarding.
+	}
+}
+sampleHost();
+setInterval(sampleHost, 5000).unref();
 serve({
 	key: originKey,
 	host: bind,
@@ -45,13 +57,13 @@ serve({
 		if (msg.op === 'health')
 			return {
 				ingress,
-				host: machine(),
+				host,
 				people: sfu.people(),
 				artifact: runningDigest,
 				bridge: sfu.bridge(msg.scope),
 				sessions: sfu.count(),
 				rooms: sfu.rooms(),
-				load: loadavg()[0] / availableParallelism(),
+				...pressure.current(),
 			};
 
 		return sfu.handle(msg);

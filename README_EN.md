@@ -1,4 +1,4 @@
-# VeilRoom 3.3.5
+# VeilRoom 3.3.6
 
 [简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author Banezzz](https://github.com/Banezzz)
 
@@ -36,7 +36,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 - **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
 - **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` supports `fflate` workers and same-origin media encryption workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
-## Security Architecture (v3.3.5)
+## Security Architecture (v3.3.6)
 
 VeilRoom separates end-to-end content protection from the encrypted client-to-relay channel. Both use `@noble/*` for hybrid key agreement.
 
@@ -163,7 +163,7 @@ Limits include the initiator and apply to the call only. In a ten-person call ea
 - **Microphone check.** In preflight or device settings, grant access, speak, pause and speak again. Check that the meter follows both changes. The test lasts up to 15 seconds. Initial sound followed by prolonged silence prompts a retry. If the browser reports a running context with a frozen audio clock, the app tries to restart the same graph once without requesting capture again. Muted and listen-only choices survive a meeting starting in the same room. Confirm direct IP exposure again before joining. The level meter and status are local. No recording, playback or upload occurs. The check tries to resume paused audio and stops if input stays silent or interrupted. Choose **Retry mic** after checking site permissions and your microphone or headset. If Safari blocks the optional AI noise filter, the check stops. Choose **Turn off AI noise reduction and retry** to use browser processing. **Test sound** plays a separate speaker tone.
 - **Playback and mute.** You can mute a live mic while a device switch awaits permission. A replacement mic inherits mute. If the browser pauses playback, use the resume button in the call. Denoising runs locally. If the model fails to load, capture stops until you explicitly retry without the filter.
 - **Local audio.** RNNoise denoising is optional. Muted-speech reminders are off by default. Opting in keeps a local microphone meter active while the outgoing audio track remains disabled. Switching reminders off withdraws consent. Check device settings if input is silent or disconnected.
-- **Video effects and captions.** Choose light or strong blur, a local JPG, PNG or WebP background up to 6 MB, and auto framing. Processing loads self-hosted MediaPipe resources on demand (approximately 11 MB of WASM). The image file stays local. Participants see the composite. Segmentation can make mistakes, so check the preview. A failed effect stops video. Captions require `SpeechRecognition.processLocally` and an available language pack. Only the user's microphone is transcribed, with encrypted live captions sent to meeting participants and no cloud fallback.
+- **Video effects and captions.** The in-call blur switch sits beside the light and strong settings. Both levels process pixels locally. Background effects require an available offscreen WebGL context. You can also choose a local JPG, PNG or WebP background up to 6 MB, and auto framing. Processing loads self-hosted MediaPipe resources on demand (approximately 11 MB of WASM). The image file stays local. Participants see the composite. Segmentation can make mistakes, so check the preview. A failed effect stops video. Captions require `SpeechRecognition.processLocally` and an available language pack. Only the user's microphone is transcribed, with encrypted live captions sent to meeting participants and no cloud fallback.
 - **Privacy and shortcuts.** Open Privacy with `Alt+P` to inspect IP exposure, media and capture states. Defaults are `Alt+A` mute, `Alt+V` camera, `Alt+S` share, `Alt+H` hand and `Alt+C` chat. Customize them in Privacy. Ordinary shortcuts skip inputs and dialogs. `Alt+Shift+X` exits all rooms on this page, stops capture, disconnects and discards messages and drafts. Browser or OS shortcuts may take precedence.
 - **Installation.** Use the browser menu to install or add the site to the home screen where supported. The PWA uses an app manifest without an offline content cache. Communication requires a network connection.
 
