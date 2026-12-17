@@ -6,6 +6,7 @@
   "main": "worker/index.js",
   "scripts": {
     "build": "vite build",
+    "cluster": "node deploy/cluster.mjs",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "publish": "wrangler publish",

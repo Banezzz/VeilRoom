@@ -6,11 +6,11 @@ cd "$(dirname "$0")/.."
 base=$(mktemp -d)
 project="vr-lab-$(openssl rand -hex 8)"
 repo="$base/source"
-n="$base/node"
-mkdir -p "$repo/deploy" "$repo/shared" "$n/secrets"
+n="$base/site/n10"
+mkdir -p "$repo/deploy" "$repo/shared" "$repo/media"
 cp -R deploy/cluster "$repo/deploy/"
 cp deploy/{edge.yml,local-sfu.yml,turn.sh,udp.sh,Meter.Dockerfile,meter.sh} "$repo/deploy/"
-cp -R media "$repo/"
+cp media/{*.mjs,Dockerfile,package*.json} "$repo/media/"
 cp shared/media-{release,gateway}.js "$repo/shared/"
 port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
 python3 - "$repo" "$port" "$project" <<'PY'
@@ -27,19 +27,18 @@ s = p.read_text()
 s = s[:s.index('    ports:')] + '    ports: ["127.0.0.1:' + port + ':8090"]\n' + s[s.index('    environment:'):]
 p.write_text(s)
 PY
-for k in edge_key origin_key turn_secret; do openssl rand -hex 32 > "$n/secrets/$k";done
-cat > "$n/node.env" <<ENV
-NODE_ID=n10
-CONTROL_HOST=node.example.org
-ENTRY_ADDRESS=1.1.1.1
-ORIGIN_PRIVATE_ADDR=local-sfu
-TURN_BPS=6000000
-TURN_MAX_BPS=300000
-CAPACITY_MBPS=100
-MAX_SESSIONS=32
-LIMIT_GB=500
-HTTPS_MODE=caddy
-ENV
+# Generate the same role package an operator transfers to the tenth host.
+node deploy/cluster.mjs init "$base/lab.json" 10 >/dev/null
+node - "$base/lab.json" <<'JS'
+const fs = require('fs');
+const file = process.argv[2];
+const data = JSON.parse(fs.readFileSync(file));
+for (const [i, n] of data.nodes.entries()) n.ingress = '1.1.1.' + (10-i);
+data.nodes[9].turnBps = 60000000;
+data.nodes[9].turnMaxBps = 600000;
+fs.writeFileSync(file, JSON.stringify(data));
+JS
+node deploy/cluster.mjs prepare "$base/lab.json" "$base/site" >/dev/null
 node_action(){ bash "$repo/deploy/cluster/node.sh" "$1" "$n"; }
 cleanup(){
   for f in "$n"/.runtime/r*/compose.json; do
@@ -65,6 +64,7 @@ mv "$base/env" "$n/node.env"
 node_action check
 node_action install
 node_action status
+docker exec "$(docker compose -p "$project-n10" -f "$(find "$n/.runtime" -name compose.json -print -quit)" ps -q turn)" grep -q '^max-bps=600000$' /tmp/turn.conf
 current(){ python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["current"])' "$n/.runtime/active.json"; }
 first=$(current)
 running(){
