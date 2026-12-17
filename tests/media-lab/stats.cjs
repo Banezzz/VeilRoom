@@ -80,13 +80,24 @@ const { chromium } = require('playwright-core'),
 			assert(!body.includes(value));
 		assert.equal(await page.locator('#cloud-report').isVisible(), false);
 		page.on('dialog', (d) => d.accept());
+		const gateway = page
+			.locator('form.node-policy')
+			.filter({ has: page.locator('[data-node-field="node/n1/state"]') });
+		const capacity = gateway.locator('[data-node-field="node/n1/capacity"]');
+		const original = await capacity.inputValue();
 		for (const next of ['drain', 'off', 'active']) {
-			await page.locator('.node-policy select').first().selectOption(next);
+			await gateway.locator('select').selectOption(next);
+			const limit = next === 'active' ? original : '180';
+			await capacity.fill(limit);
 			const wait = page.waitForResponse((r) => r.url().endsWith('/stats/api/nodes'));
-			await page.locator('.node-policy button').first().click();
+			await gateway.locator('button:not([type="button"])').click();
 			const response = await wait;
 			assert(response.ok());
-			assert.equal((await response.json()).nodes[0].state, next);
+			const node = (await response.json()).nodes.find((n) => n.id === 'n1');
+			assert.equal(node.state, next);
+			assert.equal(node.originState, 'active');
+			assert.equal(node.capacity, Number(limit));
+			assert(Number.isFinite(node.turnLoad));
 			await page.waitForFunction(
 				(s) => document.querySelector('#node-panel h3').textContent.includes(s),
 				next
