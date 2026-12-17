@@ -741,7 +741,6 @@ export function createCallView(actions) {
 		control('captions', current.captions, current.captions ? 'stopCaptions' : 'captions');
 		get('captions').hidden = !current.captionSupported || current.listenOnly;
 		get('camera').hidden = get('share').hidden = get('share-options').hidden = audioOnly;
-		get('blur').hidden = !current.blurSupported || audioOnly;
 		get('quality').value = current.qualityMode || 'auto';
 		get('mute-request').hidden = !current.muteRequested;
 		setText(get('transcript'), current.captionText || '');
