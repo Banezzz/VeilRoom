@@ -1,6 +1,6 @@
 # Deploying one or more private media servers
 
-Start with [standard cluster setup](cluster.en.md) for 1–10 colocated nodes, systemd, automatic measurements and approval. This guide covers manual setup, split origins and hybrid deployments with a separate inventory format.
+Start with [standard cluster setup](cluster.en.md) for 1–1,000 colocated nodes, control port 41443 by default, systemd, automatic measurements and approval. This guide covers manual setup, split origins and hybrid deployments with a separate inventory format.
 
 [简体中文](private-media.md) · [Main guide](../README_EN.md)
 
@@ -63,13 +63,13 @@ Browser -- WebRTC ----------------------------------------- public gateway
 
 - Provision an independent public IPv4 gateway and a private-only origin. Never point a public hostname, certificate, alternate address, API or co-hosted public service at the origin. A normal HTTP reverse proxy cannot carry all WebRTC UDP media.
 - Set up an encrypted overlay and firewall before deploying. The origin binds only its private address. Permit only its own gateway over the overlay on TCP 8091 and UDP 51000–51127. Block Internet ingress and direct origin-to-user egress. Compose does not provision the overlay, external firewall or provider spending controls.
-- The gateway needs HTTPS 443 for control, UDP and TCP 3478 for TURN, UDP 51000–51126 for forwarding and UDP 52000–52127 for relay allocations. Keep ports unchanged and test routing back through the public relay address. UDP 51127 is internal for probes. The host publishes control port 8090 on loopback only.
+- The gateway needs its configured HTTPS port for control (41443 for new installations, 443 for legacy URLs without a port), UDP and TCP 3478 for TURN, UDP 51000–51126 for forwarding and UDP 52000–52127 for relay allocations. Keep ports unchanged and test routing back through the public relay address. UDP 51127 is internal for probes. The host publishes control port 8090 on loopback only.
 - Peers see the gateway IP and may infer its network. The gateway sees client connection metadata. Correct physical separation, DNS, network policy and routing are prerequisites. This architecture does not defeat global traffic analysis. Direct P2P still requires explicit IP consent.
 - The werift SFU forwards encrypted RTP. Browsers retain per-track keys, rotation and wrong-key rejection. No recording or transcoding is configured. The gateway persists only policy and aggregate counters, not media, chats or session inventories. Check host swap, crash dumps, tunnel policies, proxy logs and provider metadata separately.
 
 ## 1. Prepare role-specific files on a trusted device
 
-Use Node 22 and Linux Docker with Compose v2. Run commands from the repository root. Keep `inventory.json` in an owner-only directory outside the repository. Supply one to ten entries, each using a distinct public gateway address, control URL and keys. Keep order stable during active calls.
+Use Node 22 and Linux Docker with Compose v2. Run commands from the repository root. Keep `inventory.json` in an owner-only directory outside the repository. This manual script uses the legacy array. For larger deployments see the [global directory](cluster.en.md). Supply one to ten entries, each using a distinct public gateway address, control URL and keys. Keep order stable during active calls.
 
 ```json
 [

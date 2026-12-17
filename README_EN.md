@@ -1,10 +1,12 @@
-# VeilRoom 3.4.0
+# VeilRoom 3.5.0
 
 [简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author Banezzz](https://github.com/Banezzz)
 
 VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a room with a nickname, exchange messages, images and files, or start a voice call, video meeting or screen share. No account is required. The server keeps no chat history, so newcomers see only new messages. Chat and meetings share a hybrid post-quantum key exchange (X25519 + ML-KEM-768). Browsers encrypt messages and media frames with AES-256-GCM.
 
-[Verify build](#verify-build) · [Room calls](#room-calls) · [Invitations](#invitations-and-message-lifetime) · [Privacy and compatibility](#encryption-privacy-and-compatibility) · [Deployment](#deployment) · [Install 1–10 nodes](docs/cluster.en.md) · [Advanced media](docs/private-media.en.md) · [Upgrading](#upgrading-an-existing-deployment) · [Usage](#cost-and-usage) · [Development](#local-development--verification)
+[Verify build](#verify-build) · [Room calls](#room-calls) · [Invitations](#invitations-and-message-lifetime) · [Privacy and compatibility](#encryption-privacy-and-compatibility) · [Deployment](#deployment) · [Global media clusters](docs/cluster.en.md) · [Advanced media](docs/private-media.en.md) · [Upgrading](#upgrading-an-existing-deployment) · [Usage](#cost-and-usage) · [Development](#local-development--verification)
+
+**Media clusters.** The [deployment guide](docs/cluster.en.md) covers 1–1,000 nodes. New control endpoints default to port 41443. Above ten nodes, regional selection limits browser tests to four endpoints. Import existing deployments for comparison and export only.
 
 ## First room
 
@@ -36,7 +38,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 - **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
 - **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` supports `fflate` workers and same-origin media encryption workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
-## Security Architecture (v3.4.0)
+## Security Architecture (v3.5.0)
 
 VeilRoom separates end-to-end content protection from the encrypted client-to-relay channel. Both use `@noble/*` for hybrid key agreement.
 

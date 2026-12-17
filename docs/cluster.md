@@ -1,14 +1,14 @@
-# 从一台到十台自建媒体节点
+# 全球媒体节点部署与旧节点导入
 
 [English](cluster.en.md) · [单机服务管理](../deploy/cluster/NODE.md) · [入口与私有源站分离、混合回退](private-media.md)
 
-适用于新部署。一个控制端承载聊天室、权限、选路和统计，每台 Linux 媒体机独立运行入口、TURN、UDP 转发、计量和本机 SFU。节点通过已经授权的 HTTPS 控制地址按需转发加密媒体。无需共享聊天室密钥、开放匿名 TURN 或手工填写延迟表。单场会议人数上限不随节点数增加。
+新建集群按下列步骤部署，已有定制服务先看文末的旧节点导入。一个控制端承载聊天室、权限、选路和统计，每台 Linux 媒体机独立运行入口、TURN、UDP 转发、计量和本机 SFU。节点通过已经授权的 HTTPS 控制地址按需转发加密媒体。无需共享聊天室密钥、开放匿名 TURN 或手工填写延迟表。单场会议人数上限不随节点数增加。
 
 普通部署默认只用自建媒体。控制端可以放在 Cloudflare Workers，媒体不消耗 Cloudflare Realtime 额度。自备服务器、域名、流量和 Workers 自身的用量仍由部署者承担。已有自定义安装请保留原有策略和密钥，按[升级指南](private-media.md)处理，不要用新生成的密钥覆盖现网。
 
 ## 1. 准备一份私有清单
 
-管理机使用 Node.js 22、Git、SSH 客户端及本项目的干净发布版本。每台节点使用同一版本，独立公网 IPv4、DNS 直连的控制域名、Bash、Python 3.9+ 和 Docker Compose v2。私有文件放在 Git 之外。以下示例生成三台，最后的数字可改成 1 到 10。
+管理机使用 Node.js 22、Git、SSH 客户端及本项目的干净发布版本。每台节点使用同一版本，独立公网 IPv4、DNS 直连的控制域名、Bash、Python 3.9+ 和 Docker Compose v2。私有文件放在 Git 之外。以下示例生成三台，最后的数字可改成 1 到 1000。
 
 ```bash
 npm ci
@@ -27,10 +27,11 @@ npm run cluster -- init "$inv" 3
 | controller / name | 选择 worker 或 docker。name 为 Worker 名或 Docker 项目标识，务必核对目标，避免覆盖其他站点 |
 | site | 聊天室 HTTPS 源，不含路径、端口和末尾斜线。域名绑定与 DNS 由站长配置 |
 | access | restricted 要求站点通话授权码。选择 public 允许无站点码发起通话，会开放资源消耗 |
-| mesh | 多节点默认 true，测量所有双向链路并允许 SFU 级联。false 仍可按会议择优选一台，跳过 SSH 互测 |
-| id / host / ingress | 按顺序使用 n1 到 n10，控制域名不含协议，公网 IPv4 需直达对应节点。参会者能看到节点入口地址 |
+| mesh | 多节点默认 true，按规模测量双向链路并允许 SFU 级联。false 仍可按会议择优选一台，跳过 SSH 互测 |
+| id / host / ingress | 唯一且稳定的编号 n1 到 n9999，单份清单最多 1,000 台，控制域名不含协议，公网 IPv4 需直达对应节点。参会者能看到节点入口地址 |
 | ssh | 管理机到该机的可信 SSH 别名或 user@host。预先核对主机密钥，配置免交互认证。测速账号只需运行 Python，无需 Docker 权限 |
-| https | caddy 自动申请证书，或 external 复用已有反代 |
+| region | 可选，默认 global。使用小写字母开头、最长 24 位的字母、数字或连字符标签 |
+| https / controlPort | 默认 external 和 41443，可选 caddy。高位端口使用自备证书，显式设置 443 可用旧自动签发模式 |
 | limitGB | UTC 自然月出站保护，默认 500 GB，0 为不限。自建端口计量和供应商账单可能存在差异 |
 | uplinkMbps | 可选。填可分配给会议的持续上行预算，单位 Mbps。省略时使用现有保守默认值 |
 | capacityMbps / maxSessions | 可选。新接入保护线与会话加凭据数上限，后者默认 32，范围 1 到 64 |
@@ -46,7 +47,7 @@ npm run cluster -- prepare "$inv" "$cluster"
 
 ## 2. 每台节点安装和开机常驻
 
-开放 TCP/UDP 3478、UDP 51000–51126 和 52000–52127。控制服务需要 TCP 443，Caddy 自动证书还要 TCP 80。保持 8090 在回环、8091 和 UDP 51127 在私网。外部反代只允许 POST /v1/control 到本机 127.0.0.1:8090，关闭请求日志、缓存、缓冲与短超时，见 [Caddy 示例](../deploy/Caddyfile.example)。确认内核支持 nftables，检查 swap、内存转储和上游日志。
+开放 TCP/UDP 3478、UDP 51000–51126 和 52000–52127。新节点默认开放 TCP 41443，使用 DNS 直连的独立控制域名，聊天室域名保持不变。高位端口的内置 Caddy 以非特权用户运行。安装前在每台节点的 secrets 目录放入受信任的完整证书链 tls.crt 与匹配的无口令 PEM 私钥 tls.key，权限均为 0600。可在外部用 DNS-01 续签。只有显式选用旧版 Caddy 443 模式才需开放 TCP 80 和 443。保持 8090 在回环、8091 和 UDP 51127 在私网。外部反代只允许 POST /v1/control 到本机 127.0.0.1:8090，关闭请求日志、缓存、缓冲与短超时，见 [Caddy 示例](../deploy/Caddyfile.example)。确认内核支持 nftables，检查 swap、内存转储和上游日志。
 
 从对应主机的仓库根目录运行，使用该机的编号。安装后目录作为运行状态和回滚点保留，不能移动。
 
@@ -75,7 +76,7 @@ npm run cluster -- status "$cluster"
 npm run cluster -- plan "$cluster"
 ```
 
-plan 只读检查签名、版本、入口、TURN、SFU、计量与接入状态，再通过 SSH 让各节点用一次性签名请求访问其他节点的 HTTPS 控制地址。每个方向测三次 TCP 握手，至少两次有效，取中值。10 台共 90 个方向，最多 270 次握手，不执行满载带宽测试。测速命令不传长效密钥。TLS 与签名验证对端身份，时延数值仍依赖受信主机。CDN 或反代会影响测量。缺一条方向就拒绝整份级联计划，修复后重测或显式关闭 mesh。
+plan 只读检查签名、版本、入口、TURN、SFU、计量与接入状态，再通过 SSH 让各节点用一次性签名请求访问其他节点的 HTTPS 控制地址。每个方向测三次 TCP 握手，至少两次有效，取中值。10 台共 90 个方向，最多 270 次握手，不执行满载带宽测试。测速命令不传长效密钥。TLS 与签名验证对端身份，时延数值仍依赖受信主机。CDN 或反代会影响测量。最多 10 台时要求完整双向测量。更大集群只保留双向成功的边，缺边会提示，图不连通时拒绝生成级联计划。
 
 查看终端输出的控制端、权限、容量、负载保护和链路矩阵。默认权重相同。浏览器经参会者同意后还会测到各入口的实际路径，选路结合实时负载、丢包与容量决定。至少三人且预估收益足够时才启用跨节点 SFU。不会从 TCP 延迟推断公网带宽，也不会自动提高费用或流量限制。
 
@@ -102,7 +103,7 @@ Worker 通过 Wrangler 试部署并以私有 secrets 文件发布，保留无关
 npm run cluster -- export "$cluster" --approve "$id"
 ```
 
-控制端输出在 control/release-编号/，包含 pool 和 worker.json。它们含密钥。control/operator 是站长码，control/calls 是受限模式通话授权码。不要把站长码发给参会者。最后核对 /api/calls/release 匹配数、/stats 活跃节点，并用两个独立浏览器验证 TURN、SFU、共享和挂断。签名健康检查不能替代真实媒体测试。
+控制端输出在 control/release-编号/，包含 pool 和 worker.json。它们含密钥。control/operator 是站长码，control/calls 是受限模式通话授权码。不要把站长码发给参会者。最后核对 /api/calls/release 抽样匹配数、/stats 活跃节点，并用两个独立浏览器验证 TURN、SFU、共享和挂断。签名健康检查不能替代真实媒体测试。
 
 ## 扩容与回滚
 
@@ -114,3 +115,45 @@ npm run cluster -- prepare "$inv" "$next" --from "$cluster"
 ```
 
 重测时直接对已有目录运行 plan。升级节点时每次只处理一台，先查备用容量，再在空闲时运行 upgrade，必要时用 rollback；详见[单节点升级](../deploy/cluster/NODE.md)。保留旧控制端投放记录，Worker 回退至上一已验证版本，Docker 使用原版本和原密钥包重建。不要用旧备份回退月度计数或覆盖运行卷。自定义分离节点和 Cloudflare 混合回退继续使用[高级指南](private-media.md)。
+
+## 全球节点调度与自动调优
+
+超过 10 台时，控制端使用签名目录。给每台节点填写 region，并在清单顶层增加可选映射。以下片段要求清单中存在 ap、na、eu 三个区域。
+
+```json
+{
+  "defaultRegion": "eu",
+  "areas": {
+    "colo:SIN": "ap",
+    "country:US": "na",
+    "continent:AS": "ap"
+  }
+}
+```
+
+- Worker 依次使用运行环境提供的机房、国家或地区、大洲提示。没有对应映射时使用 defaultRegion 或第一台的区域。Docker 使用默认区域。提示只影响候选顺序，忽略浏览器自行声明的位置与节点。浏览器同意测速后最多试 4 台，候选会看到连接 IP。保留会议当前入口，尽可能覆盖其他区域。首次接入最多检查 8 台，结合实测和实时容量决定。候选全部失效时可能拒绝接入，即使别处还有空闲节点。
+- 最多 10 台沿用完整测速。更大集群按区域内和跨区域的环形顺序为每台挑选最多 6 个对端。最多同时测 8 台源主机，每台并发 3 个连接。1,000 台最多 3,000 对。图连通只表示测量覆盖，SFU 级联仍需所有参与转发的节点之间有直接双向测量，不通过任意中间节点绕行。
+- plan 根据链路、负载及剩余容量建议各区首选和备用节点。估算剩余 SFU 席位取剩余会话数的一半和剩余 Mbps 除以 3 的较小值并向下取整。终端只列出前 20 台和前 24 项链路差异，批准前查看私有 control/plan-编号.json 全文。已批准的区域建议用于大集群候选选择，实时健康和用户测速仍能改变结果。刷新建议需重新 plan 并批准。程序不会修改已有节点的带宽、权重或月限额。
+- Worker 的 MEDIA_NODES 存放签名描述，MEDIA_POOL_01 起最多 40 个私有分片，每片最多 4,903 字节。超预算时停止生成配置。长域名和大量映射会降低可容纳的节点数。发布时一并提供 worker.json 内所有字段，核对账号剩余绑定额度。Docker 的 pool 文件内含完整签名目录。分片缺失、签名不符或混用不同配置时，控制端禁用该自建池。完整目录只在控制端解析。
+- /stats 每页查询 10 台，分清当页和全站数据。大集群的公开版本核验每 30 秒轮换一组 10 台。需要逐台核对时使用 status。部署者可在构建后执行下方隔离验证，使用虚拟目录和本地 workerd。
+
+```bash
+npm run build
+node scripts/verify-global-directory.mjs --dry-run
+```
+
+## 导入旧节点
+
+已有标准安装包时直接使用原目录或 prepare --from。旧 node.env 缺少 CONTROL_PORT 时沿用 443。新增机器默认使用 41443，不改已装节点端口。
+
+定制安装可准备仅所有者可读写的私有 JSON 文件。填入 name、site、controller、MEDIA_PROVIDER（self-hosted 或 hybrid）、原来的 MEDIA_TICKET_KEY 与 MEDIA_NODES。后者使用原数组或它的 JSON 字符串，每项保留 id、control、ingress、key、sfu 和 turn，以及已有的 probe 和双向 links。control 使用规范 HTTPS 源，例如 https://edge.example.org:8443，无端口表示 443。可用 regions 按节点编号标注区域。默认 mesh 为 false，保留原链路。重新测量时设为 true，并在 hosts 中按编号填写独立的 SSH 别名。不要提供站长码或云端 Token。
+
+```bash
+old="$base/legacy.json"
+view="$base/imported"
+chmod 600 "$old"
+npm run cluster -- import "$old" "$view"
+npm run cluster -- plan "$view"
+```
+
+import 仅读写本地私有文件。plan 会访问清单中指定的服务，生成差异供审核。导入目录拒绝 apply 和重新发包。审核后使用 export 仅导出媒体目录字段，保留原票据密钥、授权方式、混合回退与计数器。导出物含入口密钥，须保密。导入不会安装 systemd、迁移主机或替换运行卷。实际切换仍需单独备份和空闲窗口。

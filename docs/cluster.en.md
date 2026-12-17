@@ -1,14 +1,14 @@
-# A media cluster with one to ten nodes
+# Global media clusters and legacy imports
 
 [简体中文](cluster.md) · [Node operations](../deploy/cluster/NODE.md) · [Split gateways and hybrid fallback](private-media.en.md)
 
-Use this workflow for a new deployment. One controller manages chat, room permissions, routes and reporting. Each Linux host runs an independent public gateway, TURN, a UDP forwarder, metering and a local SFU. SFUs can relay encrypted media over authenticated HTTPS when needed. Adding nodes does not raise meeting size limits.
+Follow these steps for a new deployment. For custom installations, see the import section below. One controller manages chat, room permissions, routes and reporting. Each Linux host runs an independent public gateway, TURN, a UDP forwarder, metering and a local SFU. SFUs can relay encrypted media over authenticated HTTPS when needed. Adding nodes does not raise meeting size limits.
 
 The generated controller uses self-hosted media even when hosted on Workers. It does not enable billable Realtime fallback. Budget separately for hosting, traffic, DNS and Worker usage. For existing customized installations preserve deployed credentials and use the [advanced guide](private-media.en.md).
 
 ## 1. Create a private inventory
 
-Use a clean release checkout, Git, Node.js 22 and an SSH client on the management machine. Each host needs the same release, its own public IPv4 and direct DNS hostname, Bash, Python 3.9+ and Docker Compose v2. Keep private files outside Git. Replace 3 with any integer from 1 through 10.
+Use a clean release checkout, Git, Node.js 22 and an SSH client on the management machine. Each host needs the same release, its own public IPv4 and direct DNS hostname, Bash, Python 3.9+ and Docker Compose v2. Keep private files outside Git. Replace 3 with any integer from 1 through 1000.
 
 ```bash
 npm ci
@@ -28,9 +28,10 @@ Edit the JSON, replacing every example address. Do not enter passwords.
 | site | Canonical HTTPS room origin without a path, port or trailing slash. Configure DNS and domain binding separately |
 | access | restricted requires a site call code. public lets anyone initiate managed calls and consume resources |
 | mesh | Defaults to true with multiple nodes. Measures reciprocal paths for SFU cascading. Set false to skip SSH and select one node per meeting |
-| id / host / ingress | Sequential IDs n1 through n10, distinct control hostnames without scheme, public IPv4 addresses. Participants can see ingress addresses |
+| id / host / ingress | Stable unique IDs n1 through n9999 for up to 1,000 hosts, distinct control hostnames without scheme, public IPv4 addresses. Participants can see ingress addresses |
 | ssh | Trusted SSH alias or user@host. Verify host keys and configure non-interactive login first. The measurement account only needs Python, with no Docker access |
-| https | caddy for automatic certificates or external for an existing reverse proxy |
+| region | Optional, defaults to global. Use up to 24 lowercase letters, digits or hyphens starting with a letter |
+| https / controlPort | Defaults to external and 41443. Bundled caddy requires certificates on high ports. Explicit 443 enables legacy automatic issuance |
 | limitGB | UTC calendar month admission guard in GB, default 500. Zero disables the guard. The provider may meter different traffic |
 | uplinkMbps | Optional sustained egress budget available for meetings, in Mbps |
 | capacityMbps / maxSessions | Optional new admission threshold and session plus credential limit. The latter defaults to 32, range 1–64 |
@@ -46,7 +47,7 @@ The output contains separate n1, n2, n3 and control directories. Directory permi
 
 ## 2. Install each node and register startup
 
-Allow TCP and UDP 3478, UDP 51000–51126 and UDP 52000–52127. HTTPS uses TCP 443. The bundled Caddy also needs TCP 80. Keep 8090 on loopback, and TCP 8091 and UDP 51127 private. External proxies must forward only POST /v1/control to 127.0.0.1:8090. Disable logging, caching, response buffering and short timeouts for that path. See the [example](../deploy/Caddyfile.example). Verify nftables support, swap, core dumps and upstream log policies.
+Allow TCP and UDP 3478, UDP 51000–51126 and UDP 52000–52127. Expose TCP 41443 for direct DNS-only HTTPS by default. The chat URL stays the same. On high ports bundled Caddy runs unprivileged. Provide a trusted full chain in secrets/tls.crt and matching unencrypted PEM key in secrets/tls.key, both mode 0600. DNS-01 renewal can run elsewhere. Only legacy Caddy on explicit 443 requires TCP 80 and 443. Keep 8090 on loopback, and TCP 8091 and UDP 51127 private. External proxies must forward only POST /v1/control to 127.0.0.1:8090. Disable logging, caching, response buffering and short timeouts for that path. See the [example](../deploy/Caddyfile.example). Verify nftables support, swap, core dumps and upstream log policies.
 
 Run from the release root on each host. Adjust the ID and keep the installed directory at a stable path.
 
@@ -75,7 +76,7 @@ npm run cluster -- status "$cluster"
 npm run cluster -- plan "$cluster"
 ```
 
-The read-only checks cover signed identity and version, TURN, SFU, metering and admission readiness. With mesh enabled, SSH runs a fixed Python probe on each host. Each direction uses three TCP handshake measurements to the destination HTTPS endpoint, with at least two authenticated samples required. The median becomes the proposed route cost. Ten nodes require at most 270 handshakes over 90 directions. The test never sends long-term secrets to other nodes or saturates uplinks. Trust the measurement hosts and avoid proxy or CDN distortion. An incomplete matrix blocks approval. Repair connectivity or explicitly disable mesh.
+The read-only checks cover signed identity and version, TURN, SFU, metering and admission readiness. With mesh enabled, SSH runs a fixed Python probe on each host. Each direction uses three TCP handshake measurements to the destination HTTPS endpoint, with at least two authenticated samples required. The median becomes the proposed route cost. Ten nodes require at most 270 handshakes over 90 directions. The test never sends long-term secrets to other nodes or saturates uplinks. Trust the measurement hosts and avoid proxy or CDN distortion. Up to ten nodes require every pair. Larger pools discard one-way measurements, warn about missing pairs and block disconnected graphs.
 
 Review the controller target, permissions, live capacity, monthly limits, weights and proposed links. Equal starting weights allow browser path measurements, loss, load and capacity to guide placement. Cascading needs at least three participants and sufficient predicted benefit. The controller does not infer throughput from latency or increase spending limits on its own.
 
@@ -102,7 +103,7 @@ For manual review or another pipeline, use export instead. Both actions consume 
 npm run cluster -- export "$cluster" --approve "$id"
 ```
 
-The control/release-ID directory contains sensitive pool and worker.json files. Keep control/operator private for site administration. control/calls is the restricted host code. Check /api/calls/release, node health in /stats and a real two-browser TURN and SFU session including presentation and teardown.
+The control/release-ID directory contains sensitive pool and worker.json files. Keep control/operator private for site administration. control/calls is the restricted host code. Check the /api/calls/release sample, node health in /stats and a real two-browser TURN and SFU session including presentation and teardown.
 
 ## Expansion and rollback
 
@@ -114,3 +115,45 @@ npm run cluster -- prepare "$inv" "$next" --from "$cluster"
 ```
 
 Rerun plan to update link measurements. Upgrade a single idle node at a time after checking spare capacity. Use the [node manual](../deploy/cluster/NODE.md) to perform upgrade or rollback. Keep controller deployment records. Restore a verified Worker version or rebuild Docker with the previous release and matching keys. Preserve current counters and volumes. For separated gateways and Cloudflare fallback, see [advanced deployments](private-media.en.md).
+
+## Global routing and automatic tuning
+
+Above ten nodes, the controller uses a signed directory. Assign each node a region. The optional top-level fields below require ap, na and eu in the inventory.
+
+```json
+{
+  "defaultRegion": "eu",
+  "areas": {
+    "colo:SIN": "ap",
+    "country:US": "na",
+    "continent:AS": "ap"
+  }
+}
+```
+
+- Worker runtime hints are checked in colo, country and continent order. Unmapped requests and Docker use defaultRegion or the first region. Client location headers and route names have no authority. With consent the browser probes up to four nodes, retaining the current route and including another region where possible. Probed endpoints see the connection IP. Initial admission checks at most eight candidates using real path measurements and available capacity. Admission can fail if that shortlist is unavailable even when another node has space.
+- Up to ten nodes retain full probing. Larger deployments use regional and interleaved rings with at most six peers per host. Eight SSH sources can run concurrently with three connections per source. At 1,000 nodes this covers at most 3,000 pairs. A connected measurement graph does not enable multi-hop forwarding. All SFUs in a split require direct reciprocal measurements for every pair.
+- The plan ranks regional primary and backup choices by links, load and spare capacity. Estimated available SFU seats are the smaller of half the remaining sessions and one third of remaining Mbps, rounded down. The CLI previews 20 nodes and 24 link changes. Review all entries in the private control/plan-ID.json before approval. Approved choices seed large-pool routing. Live health and browser results can override them. Rerun plan and approve to refresh the snapshot. Existing bandwidth limits, weights and monthly caps stay unchanged.
+- For Workers, MEDIA_NODES describes the signed directory. Up to 40 private shards starting with MEDIA_POOL_01 hold up to 4,903 bytes each. Long hostnames or large mappings can reduce the maximum pool size. Generation fails above budget. Check available account bindings and publish all worker.json fields together. Docker uses the complete signed pool file. Missing, mixed or invalid shards disable the self-hosted pool. Only controllers read the full directory.
+- /stats checks ten nodes per page and separates page totals from site totals. Large-pool public release verification rotates ten samples every 30 seconds. Use status for a full check. Run the following isolated test with synthetic nodes and local workerd.
+
+```bash
+npm run build
+node scripts/verify-global-directory.mjs --dry-run
+```
+
+## Import existing nodes
+
+Reuse standard bundles directly or expand with prepare --from. Older node.env files without CONTROL_PORT retain 443. New nodes default to 41443.
+
+For custom installations prepare an owner-only JSON file containing name, site, controller, MEDIA_PROVIDER (self-hosted or hybrid), the original MEDIA_TICKET_KEY and MEDIA_NODES. Supply the original array or its JSON string. Keep id, control, ingress, key, sfu, turn and any probe flag and reciprocal links. Use a canonical HTTPS origin such as https://edge.example.org:8443 for control. A missing port means 443. Optionally map IDs to region labels in regions. With mesh omitted or false, original links are preserved. To remeasure, enable mesh and provide hosts mapping IDs to unique SSH aliases. Omit operator codes and cloud tokens.
+
+```bash
+old="$base/legacy.json"
+view="$base/imported"
+chmod 600 "$old"
+npm run cluster -- import "$old" "$view"
+npm run cluster -- plan "$view"
+```
+
+Import is local. Planning contacts the listed services to prepare the comparison. Imported directories reject apply and re-provisioning. After review, export produces only the private directory patch. Keep the current ticket key, access policy, fallback and counters. Protect the output as it includes gateway keys. This workflow never installs systemd, migrates hosts or replaces running volumes. Schedule a separate idle window and backup before any cutover.
