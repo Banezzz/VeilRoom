@@ -1,0 +1,11 @@
+{
+	admin off
+}
+{$CONTROL_HOST} {
+	@control {
+		path /v1/control
+		method POST
+	}
+	reverse_proxy @control 127.0.0.1:8090
+	respond 404
+}
