@@ -119,6 +119,7 @@ export function nodePanel(container, snapshot, t, submit, drafts = new Map()) {
 			metrics,
 			'h3',
 			n.id +
+				(n.region ? ' · ' + n.region : '') +
 				' · ' +
 				(n.ok ? (n.exhausted ? t('保护线生效', 'Guard active') : n.state) : t('不可用', 'Offline'))
 		);

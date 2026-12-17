@@ -1,5 +1,6 @@
 import { incidents } from './forecast.js';
 import { operations } from './operations.js';
+import { mountPager, validPage } from './pager.js';
 import { nodePanel } from './nodes.js';
 import { cloudLimitGB, estimate, groupSizes, scenarios } from './capacity.js';
 const $ = (id) => document.getElementById(id);
@@ -18,6 +19,9 @@ const translations = Array.from(document.querySelectorAll('[data-en]'), (el) => 
 let chinese = navigator.language.startsWith('zh');
 let snapshot = null;
 const nodeDrafts = new Map();
+const pages = ['ops', 'node-panel'].map((id) =>
+	mountPager($(id), (page) => load(undefined, undefined, page))
+);
 let accessCode = '';
 let request;
 let timer;
@@ -703,6 +707,7 @@ function render() {
 			errorMessage() +
 				(snapshot ? t(' 下方保留上次成功的数据。', ' Showing the last successful update.') : '')
 		);
+	for (const renderPage of pages) renderPage(snapshot?.nodePage, t, !!request);
 	if (!snapshot || !request) operations($('ops'), snapshot, t);
 	if (!snapshot || !request)
 		nodePanel($('node-panel'), snapshot, t, (edit) => load(undefined, edit), nodeDrafts);
@@ -796,7 +801,7 @@ function signOut() {
 	render();
 }
 
-async function load(limit, edit) {
+async function load(limit, edit, page = snapshot?.nodePage?.number) {
 	const updating = Number.isInteger(limit);
 	if (request || !accessCode || $('policy-dialog').open) return;
 	policyNotice = '';
@@ -806,19 +811,16 @@ async function load(limit, edit) {
 	const timeout = setTimeout(() => current.abort(), 15000);
 	render();
 	try {
+		const payload = edit || (updating ? { stopGB: limit, page } : page ? { page } : undefined);
 		const response = await fetch(
 			edit ? '/stats/api/nodes' : updating ? '/stats/api/policy' : '/stats/api/usage',
 			{
 				method: 'POST',
 				headers: {
 					Authorization: 'Bearer ' + accessCode,
-					...(updating || edit ? { 'Content-Type': 'application/json' } : {}),
+					...(payload ? { 'Content-Type': 'application/json' } : {}),
 				},
-				body: edit
-					? JSON.stringify(edit)
-					: updating
-						? JSON.stringify({ stopGB: limit })
-						: undefined,
+				body: payload ? JSON.stringify(payload) : undefined,
 				mode: 'same-origin',
 				referrerPolicy: 'strict-origin',
 				redirect: 'error',
@@ -830,6 +832,7 @@ async function load(limit, edit) {
 		);
 		if (!response.ok) throw response.status;
 		const data = await response.json().catch(() => null);
+		if (!validPage(data)) throw 'invalid';
 		if (data?.mode === 'hybrid' && data.account) {
 			data.stopGB = cloudLimitGB(data, 'audio');
 			data.ceilingGB = Math.min(data.ceilingGB, 900);
@@ -842,7 +845,7 @@ async function load(limit, edit) {
 		if (edit) {
 			if (request !== current || !snapshot) return;
 			if (!Array.isArray(data?.nodes)) throw 'invalid';
-			snapshot = { ...snapshot, nodes: data.nodes };
+			snapshot = { ...snapshot, nodes: data.nodes, nodePage: data.nodePage };
 			failure = null;
 			return;
 		}

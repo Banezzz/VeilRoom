@@ -292,3 +292,8 @@ footer div { color: var(--ink); font-weight: 500; }
 
 #node-panel .node-policy [role=status] { flex: 1 1 75%; font-size: 14px; overflow-wrap: anywhere; }
 #node-panel .node-policy [hidden] { display: none }
+
+.node-pager { margin: 16px 0 10px; }
+.node-pager > div { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.node-pager select, .node-pager button { min-height: 40px; padding: 6px 10px; }
+.node-pager select { color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 9px; font: inherit; }
