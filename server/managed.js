@@ -1,3 +1,4 @@
+import { globalPool, roomCandidates } from '../worker/directory.js';
 import { findSource, topology, routeSet, maintenanceTarget, recoveryTarget } from '../worker/topology.js';
 import { groupScores, reconsider } from '../worker/probes.js';
 import { activity, observeRoutes } from '../worker/activity.js';
@@ -74,16 +75,17 @@ export function managedBackend(clients, send) {
 			([, r]) => r.meta.mediaRoute || r.meta.unavailableMode
 		);
 		if (!active.length) return;
-		const pool = providers(env).nodes;
-		const common = await inspectPool(pool);
+		const directory = providers(env);
+		const common = globalPool(directory) ? null : await inspectPool(directory.nodes);
 		for (const [channel, r] of active) {
 			if (meetings.planActive(r)) continue;
+			const pool = roomCandidates(directory, r);
 			const split = routeSet(r),
 				before = r.meta.meetingId;
 			const list =
 				split.size > 1
 					? await inspectPool(pool, { scope: before })
-					: common;
+					: common ?? await inspectPool(pool);
 			if (meetings.rooms.get(channel) !== r || r.meta.meetingId !== before) continue;
 			const maintenance = maintenanceTarget(r, list);
 			if (maintenance) {

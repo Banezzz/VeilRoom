@@ -196,7 +196,16 @@ function openVerification() {
 					return;
 				}
 				info.textContent =
-					t('自建媒体程序摘要匹配 ', 'Media digests matched ') + r.matching + '/' + r.total;
+					t('自建媒体程序摘要匹配 ', 'Media digests matched ') +
+					r.matching +
+					'/' +
+					r.total +
+					(r.configured > r.total
+						? t(
+								'（抽样，节点总数 ' + r.configured + '）',
+								' (sample of ' + r.configured + ' nodes)'
+							)
+						: '');
 				if (r.matching !== r.total)
 					info.textContent += t(' · 有节点离线或版本不同', ' · unavailable or different build');
 				const code = document.createElement('code');
