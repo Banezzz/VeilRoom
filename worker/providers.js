@@ -135,9 +135,16 @@ export async function inspectNode(node, edit, details = false, scope) {
 			bridges: numbers(r.bridge, ['incoming', 'outgoing', 'bytes']),
 			originState: ['active', 'drain', 'off'].includes(r.originState) ? r.originState : 'active',
 			originExhausted: r.originExhausted === true,
-			...numbers(r, ['originUsedGB', 'originLimitGB', 'people', 'turnLeases']),
+			...numbers(r, ['turnLoad', 'originUsedGB', 'originLimitGB', 'people', 'turnLeases']),
 			current: {
+				edgeScoped: r.current?.edgeScoped === true,
+				sfuScoped: r.current?.sfuScoped === true,
 				...numbers(r.current, [
+					'edgeCpu',
+					'sfuCpu',
+					'edgeLoop',
+					'sfuLoop',
+					'sfuHostCpu',
 					'cpu',
 					'memory',
 					'ramMB',
@@ -175,6 +182,9 @@ export async function inspectNode(node, edit, details = false, scope) {
 		return { id: node.id, ok: false };
 	}
 }
+function pathLoad(n, kind) {
+	return kind === 'turn' ? (n.turnLoad ?? n.load) : n.load;
+}
 export function score(n, kind = 'sfu') {
 	// Health checks already include the private probe. TURN never traverses the SFU.
 	const rtt = kind === 'sfu' ? n.ms : Math.max(0, n.ms - (n.privateMs || 0));
@@ -182,7 +192,7 @@ export function score(n, kind = 'sfu') {
 		(30 * Math.min(1, rtt / 600) +
 			20 * Math.min(1, n.loss / 10) +
 			15 * Math.min(1, n.jitter / 100) +
-			10 * Math.min(1, Math.max(n.load, (n.current?.cpu || 0) / 100)) +
+			10 * Math.min(1, Math.max(pathLoad(n, kind), (n.current?.cpu || 0) / 100)) +
 			15 * Math.min(1, n.mbps / n.capacity) +
 			10 * Math.min(1, n.sessions / n.maxSessions)) /
 		n.weight
@@ -244,7 +254,10 @@ export function eligible(n, kind, current = false) {
 		n.state !== 'off' &&
 		(!n.limitGB || n.usedGB < n.limitGB) &&
 		(current ||
-			(n.state === 'active' && n.mbps < n.capacity && n.sessions < n.maxSessions && n.load < 1))
+			(n.state === 'active' &&
+				n.mbps < n.capacity &&
+				n.sessions < n.maxSessions &&
+				pathLoad(n, kind) < 1))
 	);
 }
 export async function chooseRoute(env, mode, cloudReady, meetingId = '', skip, seats = 1, group) {

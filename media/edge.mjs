@@ -1,5 +1,6 @@
 import { runningDigest } from './release.mjs';
 import { forwardPipe } from './bridge.mjs';
+import { pressureMonitor } from './pressure.mjs';
 import { machine, counters, samples } from './metrics.mjs';
 import { createHmac, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
@@ -50,6 +51,7 @@ function store() {
 }
 store();
 const metrics = samples(state);
+const pressure = pressureMonitor();
 const combined = process.env.MEDIA_COLOCATED === '1';
 state.originLimitGB ??= 0;
 state.originState ??= 'active';
@@ -67,7 +69,9 @@ function sample() {
 			state.originBytes = 0;
 		}
 		const countersNow = counters();
-		const tx = metrics.sample(Date.now(), machine(), countersNow, combined);
+		const host = machine();
+		pressure.sample(host.cpu);
+		const tx = metrics.sample(Date.now(), host, countersNow, combined);
 		if (!Number.isSafeInteger(tx)) throw Error();
 		state.bytes += tx;
 		mbps = metrics.current().outMbps;
@@ -153,13 +157,17 @@ async function health(check = false, details = false, scope) {
 			r?.bridge?.bytes
 		);
 	const { history, ...policy } = state;
+	const edge = pressure.current();
+	const originLoad = Number.isFinite(r?.load) && r.load >= 0 ? r.load : 1;
 
 	return {
 		ingress,
 		turn,
 		sfu,
 		ms: delta,
-		load: sfu ? r.load : 0,
+		// Older routers use load for both paths. Only SFU needs the origin.
+		load: sfu ? Math.max(edge.load, originLoad) : edge.load,
+		turnLoad: edge.load,
 		sessions: (sfu ? r.sessions : 0) + leases.size,
 		rooms: sfu ? r.rooms : 0,
 		loss,
@@ -174,7 +182,16 @@ async function health(check = false, details = false, scope) {
 		originArtifact: r?.signatureValid ? r.artifact : null,
 		maintenance: state.maintenance === true,
 		turnLeases: leases.size,
-		current: metrics.current(),
+		current: {
+			...metrics.current(),
+			edgeCpu: edge.serviceCpu,
+			edgeScoped: edge.scoped,
+			edgeLoop: edge.loopBusy,
+			sfuCpu: r?.serviceCpu,
+			sfuScoped: r?.scoped,
+			sfuLoop: r?.loopBusy,
+			sfuHostCpu: r?.host?.cpu,
+		},
 		originUsedGB: state.originBytes / 1e9,
 		originExhausted: full(),
 		...(details ? { history } : {}),
@@ -281,7 +298,7 @@ serve({
 				blocked() ||
 				report.sessions + reservations >= state.maxSessions ||
 				mbps >= state.capacity ||
-				report.load >= 1 ||
+				(msg.op === 'turn' ? report.turnLoad : report.load) >= 1 ||
 				!report[msg.op === 'turn' ? 'turn' : 'sfu']
 			)
 				throw Error();

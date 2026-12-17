@@ -36,6 +36,8 @@ const spare = async () =>
 			x.sfu &&
 			!x.maintenance &&
 			x.sessions < x.maxSessions &&
+			x.load < 1 &&
+			(x.turnLoad ?? x.load) < 1 &&
 			x.mbps < x.capacity
 	);
 async function ready() {
