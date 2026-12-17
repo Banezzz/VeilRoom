@@ -342,45 +342,62 @@ function configuredMonitor(env) {
 	return validCode(env, env.CALL_USAGE_CODE) && env.CALL_USAGE_CODE !== env.CALL_ACCESS_CODE;
 }
 
+// Scope expensive signed reads to a single operator-selected window. Only
+// authenticated configuration can name or address a node.
+const PAGE_SIZE = 10;
+const validPage = (n) => Number.isSafeInteger(n) && n > 0 && n <= 100;
+async function operatorPage(pool, requested = 1, concurrency = 5) {
+	const total = pool.length;
+	// A running dashboard can outlive a reduction in the pool size.
+	const number = Math.min(requested, Math.max(1, Math.ceil(total / PAGE_SIZE)));
+	const page = pool.slice((number - 1) * PAGE_SIZE, number * PAGE_SIZE);
+	const nodes = await inspectPool(page, { details: true, concurrency });
+	for (const [i, n] of page.entries()) {
+		if (typeof n.region === 'string' && /^[a-z][a-z0-9-]{0,23}$/.test(n.region))
+			nodes[i].region = n.region;
+	}
+	return { nodes, ...(total > PAGE_SIZE ? { nodePage: { number, size: PAGE_SIZE, total } } : {}) };
+}
+
 async function handleUsage(request, env, editing = false) {
 	if (request.method !== 'POST') return fail(405);
 	const code = env.CALL_USAGE_CODE;
 	if (!configuredMonitor(env)) return fail(404);
 	if (!authorized(request, code)) return fail(401);
-	const body = await readBody(request, editing ? 96 : 0);
+	const body = await readBody(request, editing ? 96 : 32);
+	const keys = editing ? ['stopGB'] : [];
+	if (!fields(body, ...keys) && !(fields(body, ...keys, 'page') && validPage(body.page)))
+		return fail(400);
 	if (
-		editing
-			? !fields(body, 'stopGB') ||
-				!Number.isInteger(body.stopGB) ||
-				body.stopGB < 0 ||
-				body.stopGB > Number(env.CALL_STOP_GB ?? 950)
-			: !fields(body)
+		editing &&
+		(!Number.isInteger(body.stopGB) ||
+			body.stopGB < 0 ||
+			body.stopGB > Number(env.CALL_STOP_GB ?? 950))
 	)
 		return fail(400);
 	try {
 		if (!(await withinLimit(env, 'report'))) return fail(429);
 		const activity = await routeSnapshot(env);
-		if (providers(env).mode === 'self-hosted') {
-			if (editing) return fail(405);
-			const nodes = await inspectPool(providers(env).nodes, { details: true });
-			return json({ mode: 'self-hosted', nodes, activity });
-		}
 		const pool = providers(env);
-		const [usage, traffic, nodes] = await Promise.all([
+		if (pool.mode === 'self-hosted') {
+			if (editing) return fail(405);
+			return json({ mode: pool.mode, ...(await operatorPage(pool.nodes, body.page)), activity });
+		}
+		const [usage, traffic, page] = await Promise.all([
 			budgetSnapshot(env, editing ? body.stopGB : undefined).catch(() => null),
 			liveTraffic(env),
-			inspectPool(pool.nodes, { details: true, concurrency: 4 }),
+			operatorPage(pool.nodes, body.page, 4),
 		]);
 		if (!usage) {
-			if (!editing && nodes.length)
-				return json({ mode: pool.mode, nodes, activity, cloudUnavailable: true });
+			if (!editing && page.nodes.length)
+				return json({ mode: pool.mode, ...page, activity, cloudUnavailable: true });
 			return fail(503);
 		}
 		return json({
 			...usage,
 			traffic,
 			activity,
-			...(nodes.length ? { mode: pool.mode, nodes } : {}),
+			...(page.nodes.length ? { mode: pool.mode, ...page } : {}),
 		});
 	} catch {
 		return fail(503);
@@ -399,6 +416,10 @@ export async function handleCallRequest(request, env, url, room) {
 		if (!(await withinLimit(env, 'report'))) return fail(429);
 		const { nodes, mode } = providers(env);
 		const edit = await readBody(request, 256);
+		if (fields(edit, 'page')) {
+			if (!validPage(edit.page)) return fail(400);
+			return json({ mode, ...(await operatorPage(nodes, edit.page)) });
+		}
 		if (fields(edit, 'id', 'origin', 'state', 'limitGB') && edit.origin === true) {
 			const node = nodes.find((n) => n.id === edit.id);
 			if (
@@ -439,10 +460,10 @@ export async function handleCallRequest(request, env, url, room) {
 			);
 			if (!result.ok) return fail(503);
 		}
-		return json({
-			mode,
-			nodes: await inspectPool(nodes, { details: true }),
-		});
+		// Locate the edited node on the server rather than trusting a client cursor.
+		const index = nodes.findIndex((n) => n.id === edit.id);
+		const page = Math.floor(Math.max(0, index) / PAGE_SIZE) + 1;
+		return json({ mode, ...(await operatorPage(nodes, page)) });
 	}
 	if (['/stats/api/usage', '/stats/api/policy'].includes(url.pathname)) {
 		return handleUsage(request, env, url.pathname.endsWith('/policy'));
