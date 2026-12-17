@@ -5,7 +5,12 @@ room.example.com {
 
 # On each independent ingress only. Do not publish a DNS record for the origin.
 control.example.com {
-    @signed path /v1/control
-    reverse_proxy @signed 127.0.0.1:8090
-    respond 404
+	@control {
+		path /v1/control
+		method POST
+	}
+	route {
+		reverse_proxy @control 127.0.0.1:8090
+		respond 404
+	}
 }
