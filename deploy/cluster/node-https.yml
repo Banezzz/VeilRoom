@@ -1,17 +1,17 @@
-# Caddy shares only the gateway namespace. The private SFU has no published ports.
+# The TLS listener shares the edge namespace. The SFU stays private.
 services:
   edge:
-    ports: ["80:80/tcp", "443:443/tcp"]
+    ports: ["${CONTROL_PORT:-41443}:${CONTROL_PORT:-41443}/tcp"]
   https:
     image: caddy:2-alpine
     restart: unless-stopped
     network_mode: service:edge
+    user: "1000:1000"
     read_only: true
     mem_limit: 192m
     memswap_limit: 192m
     cpus: 0.5
     cap_drop: [ALL]
-    cap_add: [NET_BIND_SERVICE]
     security_opt: [no-new-privileges:true]
     ulimits:
       core: 0
@@ -19,10 +19,11 @@ services:
       driver: none
     volumes:
       - ./node-Caddyfile:/etc/caddy/Caddyfile:ro
-      - certificates:/data
+      - ${CONTROL_TLS_CERT:?node certificate required}:/run/secrets/tls.crt:ro
+      - ${CONTROL_TLS_KEY:?node key required}:/run/secrets/tls.key:ro
     tmpfs:
-      - /config:rw,nosuid,noexec,size=8m
+      - /config:rw,nosuid,noexec,size=8m,uid=1000,gid=1000,mode=0700
+      - /data:rw,nosuid,noexec,size=8m,uid=1000,gid=1000,mode=0700
     environment:
       CONTROL_HOST: ${CONTROL_HOST:?control hostname required}
-volumes:
-  certificates:
+      CONTROL_PORT: ${CONTROL_PORT:-41443}
