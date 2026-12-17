@@ -115,7 +115,7 @@ it('rejects duplicate and over-limit inventories and derives a capped starting b
 	x.nodes[1].ingress = x.nodes[2].ingress;
 	expect(() => validate(x)).toThrow(/distinct/);
 	expect(() => validate(example(1))).toThrow(/public/);
-	expect(() => example(11)).toThrow();
+	expect(() => example(1001)).toThrow();
 	const oversized = inventory(10);
 	for (const n of oversized.nodes) n.host = n.id + '.' + ('d'.repeat(60) + '.').repeat(4) + 'net';
 	const ctx = bundle(oversized);

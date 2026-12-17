@@ -13,13 +13,14 @@ import {
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isIPv4 } from 'node:net';
-import { MAX_MEDIA_NODES } from '../../shared/media-pool.js';
+import { validRegions } from '../../worker/directory.js';
+import { DEFAULT_CONTROL_PORT, MAX_GLOBAL_NODES, REGION } from '../../shared/media-pool.js';
 
 export const root = realpathSync(fileURLToPath(new URL('../..', import.meta.url)));
 export function requireThat(ok, message) {
 	if (!ok) throw Object.assign(new Error(message), { code: 'VR_CLUSTER' });
 }
-const ID = /^n(?:[1-9]|10)$/;
+const ID = /^n[1-9][0-9]{0,3}$/;
 const DNS =
 	/^(?=.{3,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const SSH = /^(?:[a-zA-Z_][a-zA-Z0-9_.-]{0,63}@)?[a-zA-Z0-9][a-zA-Z0-9_.-]{0,252}$/;
@@ -49,7 +50,7 @@ function publicIP(ip) {
 	);
 }
 export function example(count) {
-	requireThat(bounded(count, 1, MAX_MEDIA_NODES), 'Expected 1–10 nodes');
+	requireThat(bounded(count, 1, MAX_GLOBAL_NODES), 'Expected 1–1000 nodes');
 	return {
 		controller: 'worker',
 		name: 'veilroom',
@@ -59,15 +60,26 @@ export function example(count) {
 		nodes: Array.from({ length: count }, (_, k) => ({
 			id: 'n' + (k + 1),
 			host: 'n' + (k + 1) + '.example.org',
-			ingress: '192.0.2.' + (k + 10),
+			ingress: '192.0.2.' + ((k % 240) + 10),
+			region: 'global',
+			controlPort: DEFAULT_CONTROL_PORT,
 			ssh: 'node-' + (k + 1),
-			https: 'caddy',
+			https: 'external',
 			limitGB: 500,
 		})),
 	};
 }
 export function validate(value) {
-	fields(value, ['controller', 'name', 'site', 'access', 'mesh', 'nodes']);
+	fields(value, [
+		'controller',
+		'name',
+		'site',
+		'access',
+		'mesh',
+		'nodes',
+		'areas',
+		'defaultRegion',
+	]);
 	const { controller, name, site, access, mesh, nodes } = value;
 	requireThat(
 		['worker', 'docker'].includes(controller) &&
@@ -84,15 +96,18 @@ export function validate(value) {
 		'Invalid access or mesh setting'
 	);
 	requireThat(
-		Array.isArray(nodes) && bounded(nodes.length, 1, MAX_MEDIA_NODES),
-		'Expected 1–10 nodes'
+		Array.isArray(nodes) && bounded(nodes.length, 1, MAX_GLOBAL_NODES),
+		'Expected 1–1000 nodes'
 	);
+	const ids = new Set();
 	const hosts = new Set([site.slice(8)]),
 		ips = new Set(),
 		aliases = new Set();
-	for (const [idx, n] of nodes.entries()) {
+	for (const n of nodes) {
 		fields(n, [
 			'id',
+			'region',
+			'controlPort',
 			'host',
 			'ingress',
 			'ssh',
@@ -105,8 +120,8 @@ export function validate(value) {
 			'turnMaxBps',
 		]);
 		requireThat(
-			n.id === 'n' + (idx + 1) && ID.test(n.id),
-			'Use stable sequential IDs n1 through n10'
+			typeof n.id === 'string' && ID.test(n.id) && !ids.has(n.id),
+			'Use unique stable node IDs n1 through n9999'
 		);
 		requireThat(
 			typeof n.host === 'string' &&
@@ -123,6 +138,21 @@ export function validate(value) {
 			);
 			aliases.add(n.ssh);
 		}
+		ids.add(n.id);
+		const port = n.controlPort ?? DEFAULT_CONTROL_PORT;
+		requireThat(
+			n.controlPort !== null &&
+				(port === 443 ||
+					(bounded(port, 1024, 65535) &&
+						![3478, 8090, 8091].includes(port) &&
+						!bounded(port, 51000, 51127) &&
+						!bounded(port, 52000, 52127))),
+			'Invalid control port'
+		);
+		requireThat(
+			n.region === undefined || (typeof n.region === 'string' && REGION.test(n.region)),
+			'Invalid region'
+		);
 		hosts.add(n.host);
 		ips.add(n.ingress);
 		requireThat(
@@ -145,6 +175,11 @@ export function validate(value) {
 			'Admission threshold exceeds declared uplink'
 		);
 	}
+	const regions = new Set(nodes.map((n) => n.region || 'global'));
+	requireThat(
+		validRegions(regions, value.defaultRegion ?? (nodes[0].region || 'global'), value.areas ?? {}),
+		'Invalid region map'
+	);
 	return value;
 }
 export function settings(n) {
@@ -155,6 +190,7 @@ export function settings(n) {
 	return {
 		NODE_ID: n.id,
 		CONTROL_HOST: n.host,
+		CONTROL_PORT: n.controlPort ?? DEFAULT_CONTROL_PORT,
 		ENTRY_ADDRESS: n.ingress,
 		ORIGIN_PRIVATE_ADDR: 'local-sfu',
 		HTTPS_MODE: n.https,
@@ -195,6 +231,7 @@ export function load(path) {
 	const dir = privateFile(outside(path), true);
 	const inventory = validate(JSON.parse(read(join(dir, 'inventory.json'))));
 	const control = privateFile(join(dir, 'control'), true);
+	if (existsSync(join(control, 'import.json'))) return readImport(inventory, dir, control);
 	const secrets = new Set();
 	function key(folder, name) {
 		const v = read(join(folder, name));
@@ -207,16 +244,21 @@ export function load(path) {
 	);
 	const pool = inventory.nodes.map((n) => {
 		const bundle = privateFile(join(dir, n.id), true);
-		requireThat(
-			read(join(bundle, 'node.env')) === env(n),
-			'Node settings changed. Prepare a new bundle.'
-		);
+		const body = read(join(bundle, 'node.env'));
+		if (n.controlPort === undefined && !body.includes('CONTROL_PORT=')) {
+			n.controlPort = 443;
+			requireThat(
+				body === env(n).replace('CONTROL_PORT=443\n', ''),
+				'Legacy node settings changed'
+			);
+		} else requireThat(body === env(n), 'Node settings changed. Prepare a new bundle.');
 		const sub = privateFile(join(bundle, 'secrets'), true);
 		key(sub, 'origin_key');
 		key(sub, 'turn_secret');
 		return {
 			id: n.id,
-			control: 'https://' + n.host,
+			control: endpoint(n),
+			region: n.region || 'global',
 			ingress: n.ingress,
 			key: key(sub, 'edge_key'),
 			probe: true,
@@ -237,6 +279,10 @@ export function prepare(input, output, previous) {
 	const inventory = validate(JSON.parse(read(outside(input))));
 	const prior = previous ? load(previous) : null;
 	if (prior) {
+		requireThat(
+			!prior.legacy,
+			'Imported bundles cannot be re-provisioned. Append nodes to a new import.'
+		);
 		const last = prior.inventory;
 		requireThat(
 			last.controller === inventory.controller &&
@@ -245,11 +291,14 @@ export function prepare(input, output, previous) {
 				last.nodes.length <= inventory.nodes.length,
 			'Cannot switch deployments or remove existing nodes'
 		);
-		for (const [i, old] of last.nodes.entries())
+		for (const [i, old] of last.nodes.entries()) {
+			if (inventory.nodes[i].controlPort === undefined)
+				inventory.nodes[i].controlPort = old.controlPort;
 			requireThat(
 				env(old) === env(inventory.nodes[i]),
 				'Preserve the ID and installed settings of ' + old.id
 			);
+		}
 	}
 	const target = outside(output);
 	requireThat(!existsSync(target), 'Refusing to replace a bundle');
@@ -280,6 +329,144 @@ export function prepare(input, output, previous) {
 		renameSync(temp, target);
 	} catch (error) {
 		rmSync(temp, { force: true, recursive: true });
+		throw error;
+	}
+}
+
+function endpoint(n) {
+	const port = n.controlPort ?? DEFAULT_CONTROL_PORT;
+	return 'https://' + n.host + (port === 443 ? '' : ':' + port);
+}
+
+// Bring the controller's existing identity into a management-only bundle.
+// No origin, TURN, DNS or host login secrets are needed to import an edge.
+function normalizeImport(data) {
+	const { MEDIA_TICKET_KEY: tickets, MEDIA_PROVIDER: provider, MEDIA_NODES: encoded } = data;
+	requireThat(
+		['self-hosted', 'hybrid'].includes(provider) && /^[a-f0-9]{64}$/.test(tickets),
+		'Need original provider and ticket key'
+	);
+	const nodes = typeof encoded === 'string' ? JSON.parse(encoded) : encoded;
+	requireThat(
+		Array.isArray(nodes) && bounded(nodes.length, 1, MAX_GLOBAL_NODES),
+		'Invalid legacy inventory'
+	);
+	const keys = new Set([tickets]);
+	const pool = nodes.map((n) => {
+		fields(n, ['id', 'control', 'ingress', 'key', 'sfu', 'turn', 'probe', 'links', 'region']);
+		const url = new URL(n.control);
+		requireThat(
+			url.protocol === 'https:' &&
+				url.origin === n.control &&
+				typeof n.key === 'string' &&
+				/^[a-f0-9]{64}$/.test(n.key) &&
+				!keys.has(n.key),
+			'Invalid legacy control or key'
+		);
+		keys.add(n.key);
+		requireThat(
+			typeof n.sfu === 'boolean' &&
+				typeof n.turn === 'boolean' &&
+				(n.sfu || n.turn) &&
+				[undefined, true, false].includes(n.probe),
+			'Invalid legacy services'
+		);
+		return { ...n, probe: n.probe === true };
+	});
+	const byId = new Map(pool.map((n) => [n.id, n]));
+	for (const n of pool) {
+		if (n.links === undefined) continue;
+		requireThat(
+			n.links && typeof n.links === 'object' && !Array.isArray(n.links),
+			'Invalid legacy links'
+		);
+		for (const [dest, cost] of Object.entries(n.links)) {
+			requireThat(
+				dest !== n.id && bounded(cost, 1, 2000) && bounded(byId.get(dest)?.links?.[n.id], 1, 2000),
+				'Expected reciprocal legacy links'
+			);
+		}
+	}
+	return { tickets, provider, pool };
+}
+function readImport(inventory, dir, control) {
+	const { tickets, provider, pool } = normalizeImport(
+		JSON.parse(read(join(control, 'import.json')))
+	);
+	const plan_key = read(join(control, 'plan_key'));
+	requireThat(
+		/^[a-f0-9]{64}$/.test(plan_key) && inventory.nodes.length === pool.length,
+		'Incomplete import'
+	);
+	const nodes = pool.map((n, i) => {
+		const meta = inventory.nodes[i];
+		requireThat(
+			meta.id === n.id && meta.ingress === n.ingress && endpoint(meta) === n.control,
+			'Legacy identity or endpoint changed'
+		);
+		return { ...n, region: meta.region || 'global' };
+	});
+	return {
+		inventory,
+		dir,
+		control,
+		creds: { tickets, plan_key },
+		pool: nodes,
+		legacy: true,
+		provider,
+	};
+}
+export function importLegacy(source, output) {
+	const input = JSON.parse(read(outside(source)));
+	const { tickets, provider, pool } = normalizeImport(input);
+	const {
+		name,
+		site,
+		controller = 'worker',
+		mesh = false,
+		hosts = {},
+		regions = {},
+		areas = {},
+		defaultRegion,
+	} = input;
+	const inventory = validate({
+		name,
+		site,
+		controller,
+		mesh,
+		areas,
+		defaultRegion,
+		access: 'restricted',
+		nodes: pool.map((n) => {
+			const u = new URL(n.control);
+			return {
+				id: n.id,
+				host: u.hostname,
+				ingress: n.ingress,
+				ssh: hosts[n.id],
+				region: regions[n.id] || n.region || 'global',
+				controlPort: Number(u.port || 443),
+				https: 'external',
+				limitGB: 0,
+			};
+		}),
+	});
+	const target = outside(output);
+	requireThat(!existsSync(target), 'Refusing to overwrite an existing directory');
+	const temp = mkdtempSync(join(dirname(target), '.veilroom-import-'));
+	try {
+		const control = join(temp, 'control');
+		mkdirSync(control, { mode: 0o700 });
+		put(join(temp, 'inventory.json'), JSON.stringify(inventory, null, 2));
+		put(join(control, 'plan_key'), randomBytes(32).toString('hex'));
+		put(
+			join(control, 'import.json'),
+			JSON.stringify({ MEDIA_TICKET_KEY: tickets, MEDIA_PROVIDER: provider, MEDIA_NODES: pool })
+		);
+		load(temp);
+		renameSync(temp, target);
+	} catch (error) {
+		rmSync(temp, { recursive: true, force: true });
 		throw error;
 	}
 }
