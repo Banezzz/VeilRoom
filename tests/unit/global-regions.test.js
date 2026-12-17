@@ -195,3 +195,20 @@ it('binds four regional answers to an admitted seat without trusting client labe
 	const first = [...room.meetings.rooms.get('room-sfu').members.values()][0];
 	expect(Object.keys(first.lease.scores).sort()).toEqual(seen.map((n) => n.id).sort());
 });
+it('keeps admission available without probing a mixed 100-node pool and fails closed on a full outage', async () => {
+	const { env, nodes } = fixture(100);
+	nodes[99].probe = false;
+	Object.assign(env, directoryBindings(nodes, env.MEDIA_TICKET_KEY));
+	const data = await (await get(env, '/api/calls')).json();
+	expect(data).not.toHaveProperty('probes');
+	expect(data.relay && data.sfu).toBe(true);
+	let offline = false;
+	const log = endpoints(nodes, (n) => offline || n.region !== 'ap');
+	const choose = () => chooseRoute(env, 'relay', false, 'd00d0000', undefined, 1, null, 'na');
+	expect(providers(env).byId.get(await choose()).region).toBe('ap');
+	expect(log.length).toBeLessThanOrEqual(8);
+	offline = true;
+	log.length = 0;
+	expect(await choose()).toBeNull();
+	expect(log.length).toBeLessThanOrEqual(8);
+});

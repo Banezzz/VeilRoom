@@ -231,8 +231,11 @@ export function candidates(
 			add(list[(seed + i) % list.length]);
 	}
 	const approved = pool.preferred.get(local) || [];
-	// Seat-specific measurements outrank the advisory snapshot.
-	if (selected.size < 2) add(approved[0]);
+	// Give each approved local candidate one extra position in the rotation.
+	// Always including the primary would send every browser probe to one node.
+	const localSeeds = approved.filter((n) => n.region === local);
+	const bonus = (seed % (nearby.length + localSeeds.length)) - nearby.length;
+	if (selected.size < 2 && bonus >= 0) add(localSeeds[bonus]);
 	rotate(nearby, Math.min(3, limit - 1));
 	const anchor = active[0] || selected.values().next().value;
 	const links = Object.entries(anchor?.links || {})
@@ -258,7 +261,6 @@ export function candidates(
 			if (selected.size > prior) domains.add(k);
 		}
 	}
-	rotate(approved, limit);
 	rotate(links, limit);
 	rotate(nearby, limit - 1);
 	rotate(pool.nodes, limit);

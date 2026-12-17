@@ -59,6 +59,19 @@ for (const region of directory.regions.keys()) {
 	assert.equal(list.length, 4);
 	assert(list.some((n) => n.region === region) && list.some((n) => n.region !== region));
 }
+// A regional recommendation must not turn one gateway into the probe target
+// for every meeting. Exercise the same signed snapshot with many room IDs.
+const counts = new Map(directory.regions.get('r4').map((n) => [n.id, 0]));
+for (let i = 0; i < 1000; i++) {
+	const meeting = (Math.imul(i, 0x9e3779b1) >>> 0).toString(16).padStart(8, '0');
+	const list = candidates(directory, { region: 'r4', meeting, limit: 4 });
+	assert.equal(list.length, 4);
+	for (const n of list) if (counts.has(n.id)) counts.set(n.id, counts.get(n.id) + 1);
+}
+const minLocal = Math.min(...counts.values());
+const maxLocal = Math.max(...counts.values());
+console.log('Regional browser probes per local endpoint in 1000 meetings', minLocal, maxLocal);
+assert(minLocal > 0 && maxLocal <= 120, 'Regional probe hotspot');
 const temp = mkdtempSync(join(tmpdir(), 'veilroom-directory-'));
 let worker;
 try {
