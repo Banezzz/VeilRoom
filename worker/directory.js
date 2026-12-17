@@ -66,6 +66,9 @@ export function directoryBindings(nodes, key, options = {}) {
 }
 
 export function readDirectory(env) {
+	const old = cached.get(env);
+	if (old && old.inline === env.MEDIA_NODES && old.inline && old.ticket === env.MEDIA_TICKET_KEY)
+		return old.directory;
 	const head = JSON.parse(env.MEDIA_NODES);
 	if (Array.isArray(head)) {
 		if (head.length > MAX_MEDIA_NODES) throw Error('Expected a signed directory');
@@ -91,7 +94,6 @@ export function readDirectory(env) {
 		!chunks.every((s) => typeof s === 'string' && s.length > 0 && s.length <= PART_SIZE)
 	)
 		throw Error('Invalid shard');
-	const old = cached.get(env);
 	if (
 		old &&
 		old.signature === head.signature &&
@@ -177,6 +179,7 @@ export function readDirectory(env) {
 		probing: nodes.every((n) => n.probe),
 	};
 	cached.set(env, {
+		inline: head.inline ? env.MEDIA_NODES : undefined,
 		signature: head.signature,
 		ticket: env.MEDIA_TICKET_KEY,
 		parts: chunks,

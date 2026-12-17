@@ -1,5 +1,11 @@
 import { globalPool, roomCandidates } from '../worker/directory.js';
-import { findSource, topology, routeSet, maintenanceTarget, recoveryTarget } from '../worker/topology.js';
+import {
+	findSource,
+	topology,
+	routeSet,
+	maintenanceTarget,
+	recoveryTarget,
+} from '../worker/topology.js';
 import { groupScores, reconsider } from '../worker/probes.js';
 import { activity, observeRoutes } from '../worker/activity.js';
 // The standalone process owns its live seats. No network request can define an actor.
@@ -69,7 +75,7 @@ export function managedBackend(clients, send) {
 			return !!this.sourceRoute(t, sid);
 		},
 	};
-	const poll = setInterval(async () => {
+	async function checkRooms() {
 		for (const r of meetings.rooms.values()) meetings.observe?.(r);
 		const active = [...meetings.rooms].filter(
 			([, r]) => r.meta.mediaRoute || r.meta.unavailableMode
@@ -77,20 +83,25 @@ export function managedBackend(clients, send) {
 		if (!active.length) return;
 		const directory = providers(env);
 		const common = globalPool(directory) ? null : await inspectPool(directory.nodes);
-		for (const [channel, r] of active) {
-			if (meetings.planActive(r)) continue;
+		async function checkRoom([channel, r]) {
+			if (meetings.rooms.get(channel) !== r || meetings.planActive(r)) return;
 			const pool = roomCandidates(directory, r);
 			const split = routeSet(r),
 				before = r.meta.meetingId;
 			const list =
 				split.size > 1
 					? await inspectPool(pool, { scope: before })
-					: common ?? await inspectPool(pool);
-			if (meetings.rooms.get(channel) !== r || r.meta.meetingId !== before) continue;
+					: (common ?? (await inspectPool(pool)));
+			if (
+				meetings.rooms.get(channel) !== r ||
+				r.meta.meetingId !== before ||
+				meetings.planActive(r)
+			)
+				return;
 			const maintenance = maintenanceTarget(r, list);
 			if (maintenance) {
 				meetings.migrate(channel, before, r.meta.mediaRoute, maintenance, 'maintenance', new Map());
-				continue;
+				return;
 			}
 			const report = list.find((n) => n.id === r.meta.mediaRoute);
 			if (
@@ -101,7 +112,7 @@ export function managedBackend(clients, send) {
 					const next = recoveryTarget(r, list);
 					meetings.migrate(channel, before, r.meta.mediaRoute, next, 'bridge', new Map());
 				}
-				continue;
+				return;
 			}
 			if (!r.meta.mediaRoute) {
 				if (
@@ -110,7 +121,7 @@ export function managedBackend(clients, send) {
 					list.some((n) => eligible(n, r.meta.unavailableMode.endsWith('sfu') ? 'sfu' : 'turn'))
 				)
 					meetings.setDirectOnly(channel, false);
-				continue;
+				return;
 			}
 			if (report && eligible(report, r.meta.mode.endsWith('sfu') ? 'sfu' : 'turn', true)) {
 				r.failures = 0;
@@ -126,9 +137,9 @@ export function managedBackend(clients, send) {
 							plan.reason,
 							plan.routes
 						);
-						continue;
+						return;
 					}
-					if (split.size > 1) continue;
+					if (split.size > 1) return;
 					const next = groupUpgrade(list, r, group);
 					if (next) meetings.migrate(channel, r.meta.meetingId, r.meta.mediaRoute, next, 'quality');
 				}
@@ -148,6 +159,22 @@ export function managedBackend(clients, send) {
 					report?.state === 'off' ? 'off' : report?.exhausted ? 'limit' : 'unreachable'
 				);
 			}
+		}
+		// Cap concurrent health probes and never overlap sweeps when an edge stalls.
+		let cursor = 0;
+		async function next() {
+			while (cursor < active.length) await checkRoom(active[cursor++]);
+		}
+		await Promise.all(Array.from({ length: Math.min(4, active.length) }, next));
+	}
+	let polling = false;
+	const poll = setInterval(async () => {
+		if (polling) return;
+		polling = true;
+		try {
+			await checkRooms();
+		} finally {
+			polling = false;
 		}
 	}, 8000);
 	poll.unref();

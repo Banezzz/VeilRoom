@@ -5,7 +5,14 @@ import { bridgeTracks } from './topology.js';
 import { LEASE_MS } from '../shared/meeting.js';
 import { probeNodes, startProbes, saveMeasurements } from './probes.js';
 import { routeSnapshot } from './activity.js';
-import { providers, inspectNode, inspectPool, selectRoute, nodeRequest, eligible } from './providers.js';
+import {
+	providers,
+	inspectNode,
+	inspectPool,
+	selectRoute,
+	nodeRequest,
+	eligible,
+} from './providers.js';
 import { liveTraffic, budgetSnapshot } from './traffic.js';
 import { monitoringEnabled } from './usage.js';
 import { Buffer } from 'node:buffer';
@@ -476,7 +483,13 @@ export async function handleCallRequest(request, env, url, room) {
 		if (prev && Date.now() - prev.at < 30000) return json(prev);
 		if (!(await withinLimit(env, 'reportProof'))) return fail(429);
 		const directory = providers(env);
-		const nodes = candidates(directory, { meeting: Math.floor(Date.now() / 30000).toString(16), limit: 10 });
+		const first = (Math.floor(Date.now() / 30000) * PAGE_SIZE) % (directory.nodes.length || 1);
+		const nodes = globalPool(directory)
+			? Array.from(
+					{ length: PAGE_SIZE },
+					(_, i) => directory.nodes[(first + i) % directory.nodes.length]
+				)
+			: directory.nodes;
 		const states = await inspectPool(nodes);
 		const result = {
 			digest: MEDIA_DIGEST,
@@ -493,7 +506,10 @@ export async function handleCallRequest(request, env, url, room) {
 		if (['low', 'standard', 'high', 'auto'].includes(env.CALL_DEFAULT_QUALITY))
 			available.quality = env.CALL_DEFAULT_QUALITY;
 		const directory = providers(env);
-		const count = directory.probing === false ? 0 : probeNodes(candidates(directory, { limit: GLOBAL_PROBES })).length;
+		const count =
+			directory.probing === false
+				? 0
+				: probeNodes(candidates(directory, { limit: GLOBAL_PROBES })).length;
 		if (count) available.probes = count;
 		return request.method === 'GET' ? json(available) : fail(405);
 	}
@@ -542,12 +558,8 @@ export async function handleCallRequest(request, env, url, room) {
 					pinned: [room.mediaMeta(ticket)?.mediaRoute],
 					limit: GLOBAL_PROBES,
 				});
-				const answers = await startProbes(
-					probeNodes(selected),
-					ticket,
-					lease,
-					body.values,
-					() => room.savePermit(ticket)
+				const answers = await startProbes(probeNodes(selected), ticket, lease, body.values, () =>
+					room.savePermit(ticket)
 				);
 				if (!answers || room.activePermit(ticket) !== lease) return fail(403);
 				return json({ answers });
