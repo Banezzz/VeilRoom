@@ -490,7 +490,9 @@ export async function handleCallRequest(request, env, url, room) {
 					(_, i) => directory.nodes[(first + i) % directory.nodes.length]
 				)
 			: directory.nodes;
-		const states = await inspectPool(nodes);
+		// Build verification can wait for a slow signed reply without delaying
+		// admission or outage checks. The browser allows 6.5s for this request.
+		const states = await inspectPool(nodes, { timeoutMs: 3500 });
 		const result = {
 			digest: MEDIA_DIGEST,
 			total: nodes.length,
