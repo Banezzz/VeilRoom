@@ -1134,6 +1134,7 @@ export function createRoomCall(room, render, available) {
 			voiceOnly: s.profile.voiceOnly,
 			accessCode: w?.token || s.token,
 			parallel,
+			recoveryPeers: parallel ? (controller.state?.participants?.length || 1) - 1 : 0,
 			standby: w?.standby === true,
 			onRelay() {
 				if (current() && !w && s.phase === 'joining') {

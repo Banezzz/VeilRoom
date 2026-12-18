@@ -181,6 +181,7 @@ export async function createSFU({
 	onRelay,
 	onInterruption,
 	parallel = false,
+	recoveryPeers = 0,
 	standby = false,
 	onPublishing,
 	canReceiveScreen = () => true,
@@ -593,6 +594,17 @@ export async function createSFU({
 		return desired;
 	}
 	async function reconcile() {
+		// A cold group move can deliver the first encrypted announcements a
+		// few milliseconds apart. Batch them before the first subscriber SDP
+		// so subsequent speakers do not queue behind the entire ICE handshake.
+		if (reserved && recoveryPeers > 1 && desiredTracks().size) {
+			for (let attempt = 0; attempt < 10; attempt++) {
+				if ([...peers.values()].filter((tracks) => tracks.size).length >= recoveryPeers) break;
+				await new Promise((resolve) => setTimeout(resolve, 20));
+				signal.throwIfAborted();
+			}
+			recoveryPeers = 0;
+		}
 		refreshQueued = false;
 		const desired = desiredTracks();
 		const removals = Array.from(subscriptions.values()).filter((e) => !desired.has(e.tag));
