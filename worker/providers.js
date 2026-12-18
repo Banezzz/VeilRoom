@@ -110,10 +110,13 @@ function history(input, size, count) {
 	return out;
 }
 const HEALTH_TIMEOUT = 2500;
-export function inspectPool(nodes, { details = false, scope, known, concurrency } = {}) {
+export function inspectPool(
+	nodes,
+	{ details = false, scope, known, concurrency, timeoutMs = HEALTH_TIMEOUT } = {}
+) {
 	return mapPool(
 		nodes,
-		HEALTH_TIMEOUT,
+		timeoutMs,
 		(node, _index, timeout) =>
 			node.id === known?.id
 				? known

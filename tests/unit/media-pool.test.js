@@ -475,3 +475,36 @@ it('never retries a successful release or extends an expiring seat and skips TUR
 	await Promise.all(tasks);
 	expect(send).toHaveBeenCalledTimes(2);
 });
+
+it('limits an unpromoted spare to two private sessions, even in a race, and refuses TURN', async () => {
+	const env = { ...config(), SFU_APP_SECRET: 'test'.repeat(10) };
+	const { room } = managedFixture(env);
+	const channel = 'room-sfu',
+		r = room.meetings.rooms.get(channel);
+	r.meta.mediaRoute = entry.id;
+	for (const m of r.members.values()) Object.assign(m.lease, { warm: true, standby: true });
+	let token;
+	room._sendEncryptedToClient = (_id, frame) => {
+		token ||= frame.event?.token;
+	};
+	expect(room.meetings.migrate(channel, r.meta.meetingId, entry.id, other.id, 'standby')).toBe(
+		true
+	);
+	expect(token).toBeTruthy();
+	const ops = [];
+	vi.stubGlobal('fetch', async (url, { body }) => {
+		const { payload } = JSON.parse(body);
+		ops.push([url, payload.op]);
+		return Response.json({ sessionId: String(ops.length).repeat(64) });
+	});
+	const base = '/api/calls/sfu/sessions/';
+	const replies = await Promise.all(
+		Array.from({ length: 3 }, () => call(env, base + 'new', token, {}))
+	);
+	expect(replies.map((r) => r.status).sort()).toEqual([200, 200, 429]);
+	const seat = await replies.find((r) => r.ok).json();
+	expect((await call(env, base + seat.sessionId + '/ice', token, {}, seat.ownerToken)).status).toBe(
+		403
+	);
+	expect(ops).toEqual(Array(2).fill([other.control + '/v1/control', 'session']));
+});

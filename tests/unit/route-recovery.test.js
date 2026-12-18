@@ -1,0 +1,274 @@
+// @vitest-environment node
+import { afterEach, expect, it, vi } from 'vitest';
+import { MeetingDirectory, mediaSeat } from '../../shared/meeting.js';
+import { meetingAccess, readMeetingTicket } from '../../worker/calls.js';
+import { MEDIA_DIGEST } from '../../shared/media-release.js';
+import { mac } from '../../shared/media-gateway.js';
+import { checkInterruption, standbyTarget, retryStandby } from '../../worker/route-recovery.js';
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.useRealTimers();
+});
+const a = 'a'.repeat(16),
+	b = 'b'.repeat(16),
+	spectator = 'c'.repeat(16);
+function fixture(mode = 'sfu', options = {}) {
+	vi.useFakeTimers();
+	const nodes = [1, 2, 3].map((i) => ({
+		id: 'n' + i,
+		ingress: '192.0.2.' + i,
+		control: 'https://test' + i + '.example.org',
+		key: String(i).repeat(64),
+		turn: true,
+		sfu: true,
+	}));
+	const env = {
+		MEDIA_PROVIDER: 'self-hosted',
+		MEDIA_NODES: JSON.stringify(nodes),
+		MEDIA_TICKET_KEY: 'd'.repeat(64),
+		CALL_HOST_ACCESS: 'public',
+		CALL_USAGE_CODE: 'e'.repeat(48),
+	};
+	const frames = new Map();
+	const meetings = new MeetingDirectory({
+		...meetingAccess(env, '0'.repeat(64)),
+		send: (id, f) => frames.set(id, f),
+	});
+	const send = (id, op, fields = {}) =>
+		meetings.command('room', id, { op, requestId: crypto.randomUUID(), ...fields });
+	for (const id of [a, b, spectator])
+		meetings.connect('room', id, { meet: 1, policy: { connection: mode } });
+	send(a, 'join', { mode });
+	const room = meetings.rooms.get('room');
+	const { meetingId } = room.meta;
+	expect(meetingId).toBeTruthy();
+	send(a, 'admit', { target: b });
+	send(b, 'join', { mode, meetingId });
+	expect(room.members.get(b).lease).toBeTruthy();
+	room.meta.mediaRoute = 'n1';
+	const log = [];
+	vi.stubGlobal('fetch', async (url, { body }) => {
+		const n = nodes.find((n) => url === n.control + '/v1/control');
+		const { nonce, payload } = JSON.parse(body);
+		expect(payload.op).toBe('health');
+		log.push(n.id);
+		if (n.id === 'n1' && !options.healthy && (!options.transient || log.length === 1))
+			return new Response(null, { status: 503 });
+		const raw = JSON.stringify({
+			ingress: n.ingress,
+			state: 'active',
+			weight: 1,
+			capacity: 100,
+			limitGB: 0,
+			maxSessions: 32,
+			mbps: 0,
+			loss: 0,
+			jitter: 0,
+			usedGB: 0,
+			uptime: 10,
+			load: 0,
+			rooms: 0,
+			sessions: n.id === 'n2' ? 31 : 0,
+			turn: true,
+			sfu: true,
+			artifact: MEDIA_DIGEST,
+			originArtifact: MEDIA_DIGEST,
+		});
+		return new Response(raw, {
+			headers: {
+				'x-veil-response': options.unsigned ? 'x' : mac(n.key, 'reply:' + nonce + ':' + raw),
+			},
+		});
+	});
+	return {
+		room,
+		env,
+		frames,
+		meetings,
+		log,
+		send,
+		alarm: (id = a, gen = meetingId) => checkInterruption(meetings, env, 'room', id, gen),
+	};
+}
+it.each(['sfu', 'relay'])(
+	'confirms loss once per room, issues private replacement grants and preserves mode (%s)',
+	async (mode) => {
+		const { room, env, alarm, log, frames } = fixture(mode);
+		const old = room.meta.meetingId;
+		const checks = Promise.all([alarm(), alarm(b), alarm(), alarm(spectator)]);
+		await vi.advanceTimersByTimeAsync(2500);
+		await checks;
+		expect(log.filter((id) => id === 'n1')).toHaveLength(2);
+		expect(log).toHaveLength(4);
+		expect(room.meta.mediaRoute).toBe('n3');
+		expect(room.meta.meetingId).not.toBe(old);
+		for (const memberId of [a, b]) {
+			const msg = frames.get(memberId);
+			expect(msg.event.type).toBe('reroute');
+			expect(readMeetingTicket(env, 'Bearer ' + msg.event.token)).toMatchObject({
+				meetingId: room.meta.meetingId,
+				memberId,
+				mode,
+				epoch: room.members.get(memberId).lease.epoch,
+			});
+			expect(msg.state.mediaRoute).toBeUndefined();
+		}
+		expect(frames.get(spectator).event.token).toBeUndefined();
+	}
+);
+it('ignores chat-only, stale and revoked alarms', async () => {
+	const { room, alarm, log, send } = fixture();
+	await alarm(spectator);
+	await alarm(a, 'obsolete');
+	expect(log).toEqual([]);
+	const check = alarm();
+	await vi.advanceTimersByTimeAsync(30);
+	send(a, 'leave');
+	await vi.advanceTimersByTimeAsync(3000);
+	await check;
+	expect(room.meta.mediaRoute).toBe('n1');
+});
+it.each(['healthy', 'transient', 'unsigned'])(
+	'does not reroute on %s observations',
+	async (key) => {
+		const { room, alarm } = fixture('sfu', { [key]: true });
+		const check = alarm();
+		await vi.advanceTimersByTimeAsync(3000);
+		await check;
+		expect(room.meta.mediaRoute).toBe('n1');
+	}
+);
+function spareRoom() {
+	const state = fixture();
+	for (const id of [a, b]) {
+		const lease = state.room.members.get(id).lease;
+		Object.assign(lease, {
+			warm: true,
+			standby: true,
+			sampledAt: Date.now(),
+			scores: { n1: 1, n2: 30, n3: 40 },
+		});
+	}
+	const { room } = state;
+	const arm = () => {
+		const ok = state.meetings.migrate('room', room.meta.meetingId, 'n1', 'n3', 'standby');
+		expect(ok).toBe(true);
+		const next = room.meta.preparing.id;
+		const prepare = (member, ready = true) =>
+			state.send(member, 'prepared', { meetingId: room.meta.meetingId, next, ready });
+		return { next, prepare };
+	};
+	return { ...state, arm };
+}
+
+it('keeps the old route until confirmed failure, then promotes only the verified reserved seats', async () => {
+	const { arm, alarm, room, frames, env } = spareRoom();
+	const before = room.meta.meetingId;
+	const { next, prepare } = arm();
+	const grant = frames.get(a).event;
+	expect(grant.standby).toBe(true);
+	const reserved = readMeetingTicket(env, 'Bearer ' + grant.token);
+	expect(reserved.meetingId).toBe(next);
+	expect(frames.get(spectator).event.token).toBeUndefined();
+	prepare(a);
+	expect(room.meta.preparing.ready).toBeFalsy();
+	prepare(b);
+	expect(room.meta.preparing.ready).toBe(true);
+	expect(room.meta.mediaRoute).toBe('n1');
+	expect(room.meta.meetingId).toBe(before);
+	const check = alarm();
+	await vi.advanceTimersByTimeAsync(3000);
+	await check;
+	expect(room.meta.meetingId).toBe(next);
+	expect(room.members.get(a).lease.epoch).toBe(reserved.epoch);
+	expect(room.meta.preparing).toBeUndefined();
+	expect(frames.get(a).event.type).toBe('promote');
+});
+
+it('does not park an unused SFU without unanimous consent, reliable probes and capacity', () => {
+	const { room } = spareRoom();
+	const health = {
+		id: 'n3',
+		ok: true,
+		state: 'active',
+		verified: true,
+		weight: 1,
+		capacity: 100,
+		sessions: 0,
+		maxSessions: 32,
+		load: 0.1,
+		mbps: 0,
+		sfu: true,
+		ms: 5,
+		jitter: 0,
+		loss: 0,
+		current: { measured: true },
+	};
+	expect(standbyTarget(room, [health])).toBe('n3');
+	for (const overrides of [
+		{ verified: false },
+		{ current: {} },
+		{ load: 0.8 },
+		{ sessions: 23 },
+		{ mbps: 72 },
+		{ maintenance: true },
+		{ id: 'n1' },
+		{ state: 'drain' },
+		{ originExhausted: true },
+	]) {
+		expect(standbyTarget(room, [{ ...health, ...overrides }])).toBeFalsy();
+	}
+	room.members.get(b).lease.standby = false;
+	expect(standbyTarget(room, [health])).toBeFalsy();
+	room.members.get(b).lease.standby = true;
+	room.members.get(a).lease.sampledAt -= 181000;
+	expect(standbyTarget(room, [health])).toBeFalsy();
+});
+it('consumes only one extra opportunity after a slow probe', () => {
+	const { room } = spareRoom();
+	const reports = [{ id: 'n3', ok: false }];
+	standbyTarget(room, reports);
+	expect(retryStandby(room)).toBe(false);
+	vi.advanceTimersByTime(21000);
+	expect(retryStandby(room)).toBe(true);
+	standbyTarget(room, reports, true);
+	vi.advanceTimersByTime(60000);
+	expect(retryStandby(room)).toBe(false);
+});
+it.each(['leave', 'reject', 'timeout'])(
+	'revokes standby authority on %s without moving remaining callers',
+	(action) => {
+		const { room, meetings, arm, send } = spareRoom(),
+			current = room.meta.meetingId;
+		const { prepare, next } = arm();
+		prepare(a);
+		prepare(b);
+		if (action === 'leave') send(b, 'leave');
+		if (action === 'reject') prepare(a, false);
+		if (action === 'timeout') {
+			room.meta.preparing.until = 0;
+			meetings.planActive(room);
+		}
+		expect(room.meta.preparing).toBeUndefined();
+		expect(mediaSeat(room, { memberId: a, meetingId: next, mode: 'sfu' })).toBeUndefined();
+		expect(room.meta.meetingId).toBe(current);
+		expect(room.members.get(a).lease).toBeTruthy();
+	}
+);
+it('keeps the active route when a single seat opts out and revokes an interrupted spare', () => {
+	const { meetings, room, frames } = spareRoom();
+	const id = room.meta.meetingId;
+	room.members.get(b).lease.standby = false;
+	expect(meetings.migrate('room', id, 'n1', 'n3', 'standby')).toBe(false);
+	expect(room.meta.mediaRoute).toBe('n1');
+	expect(frames.get(a).event?.token).toBeUndefined();
+	room.members.get(b).lease.standby = true;
+	expect(meetings.migrate('room', id, 'n1', 'cloud', 'standby')).toBe(false);
+	expect(meetings.migrate('room', id, 'n1', 'n3', 'standby')).toBe(true);
+	const cold = room.meta.preparing.id;
+	expect(meetings.migrate('room', id, 'n1', 'n2', 'unreachable')).toBe(true);
+	expect(room.meta.mediaRoute).toBe('n2');
+	expect(room.meta.meetingId).not.toBe(cold);
+	expect(mediaSeat(room, { memberId: a, meetingId: cold, mode: 'sfu' })).toBeUndefined();
+});

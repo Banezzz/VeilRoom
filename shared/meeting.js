@@ -69,6 +69,7 @@ function snapshot(room) {
 		presenters: [...presenters],
 		directOnly: !!room.meta.directOnly,
 		preparing: room.meta.preparing?.id,
+		standbyReady: room.meta.preparing?.reason === 'standby' && room.meta.preparing.ready === true,
 		inviteUntil: room.meta.invite?.e || 0,
 		authorized,
 		admitted: [],
@@ -240,6 +241,7 @@ function admitParticipant(room, id, msg, backend) {
 			epoch: nonce(),
 			until: managed ? Date.now() + LEASE_MS : 0,
 			warm: msg.warm === true,
+			standby: msg.standby === true,
 			sessions: [],
 			turns: 0,
 		};
@@ -440,7 +442,7 @@ export class MeetingDirectory {
 	planActive(room) {
 		const p = room.meta.preparing;
 		if (!p) return false;
-		if (p.until > Date.now()) return true;
+		if (p.until > Date.now()) return p.reason !== 'standby';
 		abortPlan(room);
 		room.meta.lastMove = Date.now();
 		this.notify(room, { changed: true, event: 'abandon' });
@@ -464,8 +466,19 @@ export class MeetingDirectory {
 			abortPlan(room);
 			return { changed: true, event: 'abandon' };
 		}
-		for (const m of seats) {
+		if (p.reason === 'standby') {
+			p.ready = true;
+			p.until = Math.min(...seats.map((m) => m.lease.until)) - 60000;
+			return { changed: true };
+		}
+		return this.promote(room, p);
+	}
+	promote(room, p) {
+		for (const m of room.members.values()) {
+			if (!active(m)) continue;
+			const { scores, paths, sampledAt, probeAt, probed } = m.lease;
 			release(room, m);
+			Object.assign(m.next, { scores, paths, sampledAt, probeAt, probed });
 			m.lease = m.next;
 			delete m.next;
 			delete m.lease.ready;
@@ -497,22 +510,42 @@ export class MeetingDirectory {
 			this.retireRoute(channel, expected);
 			return false;
 		}
-		if (m.preparing) return false;
 		const seats = Array.from(r.members.values()).filter(active);
-		if (
+		if (m.preparing) {
+			const p = m.preparing;
+			if (p.reason !== 'standby' || reason === 'standby') return false;
+			if (
+				p.ready &&
+				p.to === to &&
+				p.until > Date.now() &&
+				!plan?.size &&
+				seats.every((x) => x.next?.ready && x.lease.until === x.next.until)
+			) {
+				this.notify(r, this.promote(r, { ...p, reason }));
+				return true;
+			}
+			abortPlan(r);
+		}
+		const canPrepare =
 			m.mode.endsWith('sfu') &&
-			['cascade', 'quality', 'consolidate', 'maintenance'].includes(reason) &&
 			to !== 'cloud' &&
 			from !== 'cloud' &&
 			seats.length > 1 &&
-			seats.every((x) => x.lease.warm && x.lease.until > Date.now() + 120000)
+			seats.every((x) => x.lease.warm && x.lease.until > Date.now() + 120000);
+		// A denied reservation must never fall through to a cold migration.
+		if (reason === 'standby' && (!canPrepare || !seats.every((x) => x.lease.standby))) return false;
+		if (
+			canPrepare &&
+			['cascade', 'quality', 'consolidate', 'maintenance', 'standby'].includes(reason)
 		) {
 			const pending = { id: nonce(), from, to, reason, until: Date.now() + 28000 };
 			m.preparing = pending;
 			for (const [id, member] of r.members) {
 				if (!active(member)) continue;
 				member.next = {
-					...member.lease,
+					until: member.lease.until,
+					warm: member.lease.warm,
+					standby: member.lease.standby,
 					epoch: nonce(),
 					route: plan?.get(id) || to,
 					sessions: [],
@@ -525,7 +558,7 @@ export class MeetingDirectory {
 		}
 		for (const [id, member] of r.members) {
 			if (!active(member)) continue;
-			const { until, scores, sampledAt, probed, paths, warm, probeAt } = member.lease;
+			const { until, scores, sampledAt, probed, paths, warm, standby, probeAt } = member.lease;
 			release(r, member);
 			member.lease = {
 				epoch: nonce(),
@@ -539,6 +572,7 @@ export class MeetingDirectory {
 				probeAt,
 				paths,
 				warm,
+				standby,
 				route: plan?.get(id) || to,
 			};
 		}
@@ -659,11 +693,19 @@ export class MeetingDirectory {
 			if (id === state.owner && resume) frame.resume = resume;
 			if (direct) Object.assign(frame, { requestId, ok: !error, error, token, remaining, grant });
 			if (notice) frame.event = { type: notice };
+			if (notice === 'reroute' && room.members.get(id).lease) {
+				const lease = room.members.get(id).lease;
+				frame.event.token = this.backend.issue(id, room.meta, lease);
+				frame.event.remaining = lease.until - Date.now();
+				if (room.meta.mediaRoute !== 'cloud' && room.meta.mode.endsWith('sfu'))
+					frame.event.parallel = true;
+			}
 			if (notice === 'prepare' && room.members.get(id).next) {
 				const m = room.meta;
 				const next = room.members.get(id).next;
 				frame.event.token = this.backend.issue(id, { ...m, meetingId: m.preparing.id }, next);
 				frame.event.remaining = next.until - Date.now();
+				if (m.preparing.reason === 'standby') frame.event.standby = true;
 			}
 			this.send(id, frame);
 		}

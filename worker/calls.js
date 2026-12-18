@@ -573,6 +573,9 @@ export async function handleCallRequest(request, env, url, room) {
 			if (!fields(body) || room.activePermit(ticket) !== lease) return fail(403);
 			if (lease.until - Date.now() > 12 * 60000) return fail(409);
 		} else if (!validBody(action, body)) return fail(400);
+		const plan = room.mediaMeta(ticket)?.preparing;
+		const standby = plan?.reason === 'standby' && plan.id === ticket.meetingId;
+		if (standby && (renewing || action === 'ice')) return fail(403);
 		const privateSeat = sessionId && (lease.route || room.mediaMeta(ticket)?.mediaRoute);
 		if (privateSeat && privateSeat !== 'cloud') {
 			if (!localControlLimit(lease)) return fail(429);
@@ -669,7 +672,7 @@ export async function handleCallRequest(request, env, url, room) {
 		// Reserve before awaiting the provider so parallel requests cannot exceed
 		// the per-participant cap. No pending network operation enters an attachment.
 		const pending = issuing.get(lease) || 0;
-		if (pending + lease.sessions.length >= MAX_SFU_SESSIONS) return fail(429);
+		if (pending + lease.sessions.length >= (standby ? 2 : MAX_SFU_SESSIONS)) return fail(429);
 		issuing.set(lease, pending + 1);
 		try {
 			const data = node
