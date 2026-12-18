@@ -262,7 +262,14 @@ function capVideo(settings, role, available, outgoing) {
 
 // One sample per peer connection, not per participant or track. Adapt quickly
 // under congestion, but require three good samples before raising video quality.
-export function networkMonitor({ links, onQuality, onPublishing, onPressure, mesh = false }) {
+export function networkMonitor({
+	links,
+	onQuality,
+	onPublishing,
+	onPressure,
+	onInterruption,
+	mesh = false,
+}) {
 	const meter = trafficMeter();
 	let quality = 'auto';
 	let documentMode = false;
@@ -394,6 +401,7 @@ export function networkMonitor({ links, onQuality, onPublishing, onPressure, mes
 		}
 	}
 	const interval = setInterval(poll, 2500);
+	const stopWatch = onInterruption && watchReception(links, onInterruption);
 	return {
 		apply,
 		setQuality(value, documentPriority = false) {
@@ -408,6 +416,79 @@ export function networkMonitor({ links, onQuality, onPublishing, onPressure, mes
 		close() {
 			closed = true;
 			clearInterval(interval);
+			stopWatch?.();
 		},
+	};
+}
+
+// Detect transport silence without changing adaptation cadence. A missing
+// frame on a static slide is never by itself a reason to switch the room.
+export function watchReception(links, notify) {
+	const seen = new WeakMap();
+	let closed = false;
+	function sample(state, counter) {
+		const now = performance.now();
+		if (counter !== state.counter) {
+			state.counter = counter;
+			state.last = now;
+			state.signalled = false;
+		} else if (!state.signalled && now - state.last >= 720) {
+			state.signalled = true;
+			notify();
+		}
+	}
+	// Use the receiver's last delivered packet where available. Avoid frequent
+	// full getStats() snapshots across every connection in a large audio mesh.
+	function tick({ pc, incoming }) {
+		if (!incoming?.length) return;
+		const state = seen.get(pc) || {};
+		seen.set(pc, state);
+		if (state.reading) return;
+		if (pc.connectionState !== 'connected') {
+			if (
+				state.counter &&
+				!state.disconnected &&
+				['disconnected', 'failed'].includes(pc.connectionState)
+			) {
+				state.disconnected = true;
+				notify();
+			}
+			return;
+		}
+		state.disconnected = false;
+		let latest = 0;
+		for (const entry of incoming) {
+			const receiver = entry.transceiver?.receiver;
+			if (!receiver?.getSynchronizationSources) continue;
+			for (const source of receiver.getSynchronizationSources())
+				latest = Math.max(latest, source.timestamp);
+		}
+		if (latest > 0) return sample(state, latest);
+		state.reading = true;
+		pc.getStats()
+			.then((stats) => {
+				if (closed || pc.connectionState !== 'connected') return;
+				let packets = 0;
+				for (const item of stats.values())
+					if (item.type === 'inbound-rtp') packets += item.packetsReceived || 0;
+				if (packets) sample(state, packets);
+			})
+			.catch(() => {})
+			.finally(() => {
+				state.reading = false;
+			});
+	}
+	const timer = setInterval(() => {
+		for (const link of links()) {
+			try {
+				tick(link);
+			} catch {
+				/* Diagnostics cannot end a call. */
+			}
+		}
+	}, 250);
+	return () => {
+		closed = true;
+		clearInterval(timer);
 	};
 }

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { networkMonitor, trafficMeter } from '../../client/js/call-network.js';
+import { networkMonitor, trafficMeter, watchReception } from '../../client/js/call-network.js';
 
 const snapshot = (...items) => new Map(items.map((item) => [item.id, item]));
 const packet = (mid, bytesReceived, extra = {}) => ({
@@ -415,4 +415,31 @@ it('reduces large automatic SFU screen frames under severe pressure and restores
 	} finally {
 		monitor.close();
 	}
+});
+
+it('reports a sustained loss once, re-arms on reception and stops when closed', async () => {
+	vi.useFakeTimers();
+	let packets = 0;
+	const pc = {
+		connectionState: 'connected',
+		getStats: async () => new Map([[1, { type: 'inbound-rtp', packetsReceived: packets }]]),
+	};
+	const notify = vi.fn();
+	const stop = watchReception(() => [{ pc, incoming: [{}] }], notify);
+	await vi.advanceTimersByTimeAsync(2000);
+	expect(notify).not.toHaveBeenCalled();
+	packets = 100;
+	await vi.advanceTimersByTimeAsync(500);
+	packets++;
+	await vi.advanceTimersByTimeAsync(500);
+	expect(notify).not.toHaveBeenCalled();
+	await vi.advanceTimersByTimeAsync(6000);
+	expect(notify).toHaveBeenCalledTimes(1);
+	packets += 20;
+	await vi.advanceTimersByTimeAsync(1500);
+	expect(notify).toHaveBeenCalledTimes(2);
+	stop();
+	packets++;
+	await vi.advanceTimersByTimeAsync(3500);
+	expect(notify).toHaveBeenCalledTimes(2);
 });

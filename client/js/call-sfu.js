@@ -179,6 +179,9 @@ export async function createSFU({
 	onQuality,
 	onAnnouncement,
 	onRelay,
+	onInterruption,
+	parallel = false,
+	standby = false,
 	onPublishing,
 	canReceiveScreen = () => true,
 	signal: parent,
@@ -198,6 +201,7 @@ export async function createSFU({
 	const subscriptions = new Map();
 	let retryTimer,
 		refreshQueued = false;
+	let reserved;
 	let publisher,
 		subscriber,
 		focused = null;
@@ -207,7 +211,7 @@ export async function createSFU({
 		documentPriority = false;
 	let relay, relayRequest;
 	async function rescue(connection, error) {
-		if (!error?.pathFailure || !connection?.canRelay || signal.aborted) throw error;
+		if (standby || !error?.pathFailure || !connection?.canRelay || signal.aborted) throw error;
 		onRelay?.();
 		if (!relayRequest)
 			relayRequest = connection.api('ice', {}).then(({ iceServers }) => {
@@ -226,6 +230,7 @@ export async function createSFU({
 	let reconnecting = false;
 	let replacements = 0;
 	const monitor = networkMonitor({
+		onInterruption,
 		onPressure(next) {
 			if (pressure !== next) {
 				pressure = next;
@@ -234,6 +239,7 @@ export async function createSFU({
 		},
 		onPublishing,
 		links() {
+			if (standby) return [];
 			const links = [];
 			if (publisher) links.push({ pc: publisher.pc, outgoing: [...local.values()] });
 			if (subscriber) links.push({ pc: subscriber.pc, incoming: [...subscriptions.values()] });
@@ -241,6 +247,13 @@ export async function createSFU({
 		},
 		onQuality,
 	});
+	function connected() {
+		return (
+			!signal.aborted &&
+			(!publisher || publisher.pc.connectionState === 'connected') &&
+			(!subscriber || subscriber.pc.connectionState === 'connected')
+		);
+	}
 	function close() {
 		if (signal.aborted) return;
 		parent.removeEventListener('abort', close);
@@ -334,7 +347,8 @@ export async function createSFU({
 		const added = media.map(([role, track]) => {
 			const kind = kindOf(role);
 			if (kind !== track.kind) throw new Error('Invalid track kind');
-			const transceiver = pc.addTransceiver(track, {
+			// Negotiate the spare without ever attaching capture devices.
+			const transceiver = pc.addTransceiver(standby ? kind : track, {
 				direction: 'sendonly',
 				sendEncodings: [monitor.initial(role)],
 			});
@@ -368,7 +382,13 @@ export async function createSFU({
 		)
 			throw new Error('SFU publish failed');
 		await pc.setRemoteDescription(response.sessionDescription);
-		await publisher.ready();
+		// A private SFU registers all tracks before returning the answer.
+		// On failover, overlap publisher ICE with the encrypted subscriptions.
+		// A connectivity failure still takes the normal bounded retry path.
+		if (parallel && publisher.selfHosted && !relay) {
+			parallel = false;
+			publisher.ready().catch(fail);
+		} else await publisher.ready();
 		for (const entry of added) entry.live = true;
 		monitor.apply();
 		announce(false);
@@ -384,7 +404,7 @@ export async function createSFU({
 			if (!entry) {
 				if (track) additions.push([role, track]);
 			} else if (track) {
-				await entry.transceiver.sender.replaceTrack(track);
+				if (!standby) await entry.transceiver.sender.replaceTrack(track);
 			} else {
 				local.delete(role);
 				worker.postMessage({ tag: entry.tag });
@@ -432,7 +452,13 @@ export async function createSFU({
 		}
 	}
 	async function subscribeOnce(entries) {
-		if (!subscriber) subscriber = await connect(() => accessCode, signal, recover, relay);
+		if (!subscriber) {
+			const opening = reserved;
+			reserved = null;
+			subscriber = opening
+				? await opening
+				: await connect(() => accessCode, signal, recover, relay);
+		}
 		const { pc, api } = subscriber;
 		const tracks = entries.map(({ sessionId, trackName }) => ({
 			location: 'remote',
@@ -650,17 +676,31 @@ export async function createSFU({
 
 	try {
 		await waitFor(worker, 'message', () => ready, signal, 5000);
+		if (parallel) {
+			reserved = connect(() => accessCode, signal, recover, relay);
+			reserved.catch(fail);
+		}
 		await publish([...tracksByRole(stream, screenStream)]);
+		parallel = false;
 		return {
+			activate(currentStream, currentScreen) {
+				if (!standby || signal.aborted) return;
+				enqueue(async () => {
+					standby = false;
+					// Read the live sources again. A camera or share may have changed
+					// while the spare was completing its handshake.
+					const sources = tracksByRole(currentStream, currentScreen);
+					await update(roles.map((role) => [role, sources.get(role)]));
+					await monitor.apply();
+				});
+			},
+			connected,
 			async verified() {
 				if (signal.aborted) return false;
 				await queue;
-				if (signal.aborted || refreshQueued) return false;
+				if (refreshQueued || !connected()) return false;
 				for (const tag of desiredTracks().keys()) if (!subscriptions.has(tag)) return false;
-				return (
-					(!publisher || publisher.pc.connectionState === 'connected') &&
-					(!subscriber || subscriber.pc.connectionState === 'connected')
-				);
+				return true;
 			},
 			add(id) {
 				if (!signal.aborted && id !== selfId && !peers.has(id)) {

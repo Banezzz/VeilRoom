@@ -118,7 +118,12 @@ function showState() {
 				: '—',
 		],
 		[t('前端版本', 'Client build'), verificationLabel()],
-		[t('通话连接', 'Transport'), live ? route : t('未加入', 'Not joined')],
+		[
+			t('通话连接', 'Transport'),
+			live
+				? route + (current.standbyReady ? t(' · 备用线路已就绪', ' · Standby ready') : '')
+				: t('未加入', 'Not joined'),
+		],
 		[
 			t('媒体保护', 'Media protection'),
 			!live

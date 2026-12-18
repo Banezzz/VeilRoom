@@ -388,6 +388,8 @@ export function createCallView(actions) {
 		if (code.disabled) code.value = '';
 		get('warning').hidden = !direct || !available;
 		get('measure-label').hidden = direct || !available || !current.available.probes;
+		get('standby-label').hidden =
+			get('measure-label').hidden || current.mode !== 'sfu' || !get('measure').checked;
 		get('video').closest('label').hidden = current.voiceOnly;
 		get('preblur').closest('label').hidden = current.voiceOnly || !current.blurSupported;
 		get('start-muted').disabled = get('listen').checked;
@@ -409,7 +411,7 @@ export function createCallView(actions) {
 			updateForm();
 		};
 	}
-	consent.onchange = code.oninput = updateForm;
+	consent.onchange = code.oninput = get('measure').onchange = updateForm;
 	get('listen').onchange = () => {
 		devices.render(current);
 		updateForm();
@@ -424,6 +426,7 @@ export function createCallView(actions) {
 		const options = {
 			mode: current.mode,
 			measure: !get('measure-label').hidden && get('measure').checked,
+			standby: !get('standby-label').hidden && get('standby').checked,
 			voiceOnly: current.voiceOnly,
 			directConsent: current.mode === 'direct' && consent.checked,
 			listenOnly: get('listen').checked,
