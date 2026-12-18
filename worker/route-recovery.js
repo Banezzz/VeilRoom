@@ -7,6 +7,7 @@ import { routeSet, recoveryTarget } from './topology.js';
 
 const checks = new WeakMap();
 const retries = new WeakMap();
+const placed = new WeakMap();
 const COOLDOWN = 5000;
 
 export async function checkInterruption(meetings, env, channel, memberId, meetingId) {
@@ -77,7 +78,10 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 		r.mbps + seats * (kind === 'sfu' ? 3 : 1) <= r.capacity;
 	const reports = [...confirmed, ...spare];
 	const ready =
-		warm && room.meta.preparing?.ready && room.meta.preparing.to === warm.id && spare.some(fits);
+		readyId &&
+		room.meta.preparing?.ready &&
+		room.meta.preparing.to === readyId &&
+		reports.some((r) => r.id === readyId && fits(r));
 	if (warm && !ready) {
 		reports.push(
 			...(await inspectPool(
@@ -88,7 +92,7 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 		if (!active() || seats !== [...room.members.values()].filter((m) => m.lease).length) return;
 	}
 	const target = ready
-		? warm.id
+		? readyId
 		: recoveryTarget(room, reports.filter(fits), split ? undefined : mediaRoute);
 	if (!target) return;
 	meetings.migrate(
@@ -110,6 +114,17 @@ export function retryStandby(room) {
 	return true;
 }
 
+// After a successful cascade, use the next regular health reports once.
+// This does not bypass the placement cooldown or request extra probes.
+export function cascadeStandby(room, reports) {
+	const { meetingId, preparing, lastMove } = room.meta;
+	if (!meetingId || preparing || !lastMove || Date.now() - lastMove < 5000) return;
+	const retry = retryStandby(room);
+	if (!retry && placed.get(room) === meetingId) return;
+	placed.set(room, meetingId);
+	return standbyTarget(room, reports, retry);
+}
+
 // Only reserve a measured, verified private path with headroom for other rooms.
 export function standbyTarget(room, reports, retry = false) {
 	const { meta } = room;
@@ -118,8 +133,7 @@ export function standbyTarget(room, reports, retry = false) {
 		!meta.mediaRoute ||
 		meta.mediaRoute === 'cloud' ||
 		meta.preparing ||
-		(meta.moves || 0) >= 4 ||
-		routeSet(room).size !== 1
+		(meta.moves || 0) >= 4
 	)
 		return;
 	const seats = [...room.members.values()].map((m) => m.lease).filter(Boolean);
@@ -135,7 +149,15 @@ export function standbyTarget(room, reports, retry = false) {
 			n.load < 0.7 &&
 			seats.every((s) => freshProbe(s) && Number.isFinite(s.scores?.[n.id]))
 	);
-	const target = recoveryTarget(room, spare, meta.mediaRoute);
+	// Prefer an independent node. With no unused node, an ingress can
+	// still collapse the meeting locally if another ingress fails.
+	const used = routeSet(room);
+	const target =
+		recoveryTarget(
+			room,
+			spare.filter((n) => !used.has(n.id))
+		) ||
+		(used.size > 1 && recoveryTarget(room, spare, meta.mediaRoute));
 	if (!target && !retry && reports.some((n) => !n.ok))
 		retries.set(room, { id: meta.meetingId, at: Date.now() + 20000 });
 	else retries.delete(room);

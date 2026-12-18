@@ -4,7 +4,12 @@ import { MeetingDirectory, mediaSeat } from '../../shared/meeting.js';
 import { meetingAccess, readMeetingTicket } from '../../worker/calls.js';
 import { MEDIA_DIGEST } from '../../shared/media-release.js';
 import { mac } from '../../shared/media-gateway.js';
-import { checkInterruption, standbyTarget, retryStandby } from '../../worker/route-recovery.js';
+import {
+	cascadeStandby,
+	checkInterruption,
+	standbyTarget,
+	retryStandby,
+} from '../../worker/route-recovery.js';
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -286,4 +291,43 @@ it('keeps the active route when a single seat opts out and revokes an interrupte
 	expect(room.meta.mediaRoute).toBe('n2');
 	expect(room.meta.meetingId).not.toBe(cold);
 	expect(mediaSeat(room, { memberId: a, meetingId: cold, mode: 'sfu' })).toBeUndefined();
+});
+
+it('promotes a measured standby hosted on a surviving ingress after a split loses its primary', async () => {
+	const { room, meetings, alarm, frames, send } = spareRoom();
+	const id = room.meta.meetingId;
+	room.members.get(b).lease.route = 'n3';
+	room.meta.lastMove = Date.now();
+	const health = {
+		id: 'n3',
+		ok: true,
+		state: 'active',
+		verified: true,
+		weight: 1,
+		capacity: 100,
+		sessions: 2,
+		maxSessions: 32,
+		load: 0.1,
+		mbps: 3,
+		sfu: true,
+		ms: 5,
+		jitter: 0,
+		loss: 0,
+		current: { measured: true },
+	};
+	expect(cascadeStandby(room, [health])).toBeUndefined();
+	vi.advanceTimersByTime(8000);
+	expect(cascadeStandby(room, [health])).toBe('n3');
+	expect(cascadeStandby(room, [health])).toBeUndefined();
+	expect(standbyTarget(room, [health, { ...health, id: 'n2' }])).toBe('n2');
+	expect(meetings.migrate('room', id, 'n1', 'n3', 'standby')).toBe(true);
+	const next = room.meta.preparing.id;
+	for (const member of [a, b]) send(member, 'prepared', { meetingId: id, next, ready: true });
+	const check = alarm();
+	await vi.advanceTimersByTimeAsync(4000);
+	await check;
+	expect(room.meta.mediaRoute).toBe('n3');
+	expect(room.meta.meetingId).toBe(next);
+	expect(frames.get(a).event.type).toBe('promote');
+	expect(room.meta.cascadeBlocked).toBe(true);
 });

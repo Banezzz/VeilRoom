@@ -1,4 +1,4 @@
-import { checkInterruption, retryStandby, standbyTarget } from '../worker/route-recovery.js';
+import { cascadeStandby, checkInterruption, retryStandby, standbyTarget } from '../worker/route-recovery.js';
 import { globalPool, roomCandidates } from '../worker/directory.js';
 import {
 	findSource,
@@ -126,6 +126,13 @@ export function managedBackend(clients, send) {
 			}
 			if (report && eligible(report, r.meta.mode.endsWith('sfu') ? 'sfu' : 'turn', true)) {
 				r.failures = 0;
+				if (split.size > 1) {
+					const spare = cascadeStandby(r, list);
+					if (spare) {
+						meetings.migrate(channel, before, r.meta.mediaRoute, spare, 'standby');
+						return;
+					}
+				}
 				const group = groupScores(r);
 				const retry = retryStandby(r);
 				if (reconsider(r, group) || (retry && group)) {

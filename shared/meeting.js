@@ -487,6 +487,7 @@ export class MeetingDirectory {
 		delete meta.preparing;
 		meta.meetingId = p.id;
 		meta.mediaRoute = p.to;
+		if (p.reason === 'bridge') meta.cascadeBlocked = true;
 		meta.moves = (meta.moves || 0) + 1;
 		meta.lastMove = Date.now();
 		room.failures = 0;

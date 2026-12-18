@@ -1,4 +1,4 @@
-import { checkInterruption, retryStandby, standbyTarget } from './route-recovery.js';
+import { cascadeStandby, checkInterruption, retryStandby, standbyTarget } from './route-recovery.js';
 import { roomCandidates } from './directory.js';
 import {deflateSync,inflateSync} from 'fflate';
 import {findSource,topology,routeSet,maintenanceTarget,recoveryTarget} from './topology.js';
@@ -611,6 +611,13 @@ export class ChatRoom {
 				}
 				if (health && eligible(health, mode.endsWith('sfu') ? 'sfu' : 'turn', true)) {
 					room.failures = 0;
+					if (split.size > 1) {
+						const spare = cascadeStandby(room, all);
+						if (spare) {
+							this.meetings.migrate(channel, meetingId, mediaRoute, spare, 'standby');
+							return;
+						}
+					}
 					const group = groupScores(room);
 					const retry = retryStandby(room);
 					if (reconsider(room, group) || retry) {
