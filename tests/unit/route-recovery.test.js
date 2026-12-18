@@ -48,11 +48,15 @@ function fixture(mode = 'sfu', options = {}) {
 	expect(room.members.get(b).lease).toBeTruthy();
 	room.meta.mediaRoute = 'n1';
 	const log = [];
-	vi.stubGlobal('fetch', async (url, { body }) => {
+	vi.stubGlobal('fetch', async (url, { body, signal }) => {
 		const n = nodes.find((n) => url === n.control + '/v1/control');
 		const { nonce, payload } = JSON.parse(body);
 		expect(payload.op).toBe('health');
 		log.push(n.id);
+		if (options.slowSpare && n.id === 'n3') {
+			await new Promise((resolve) => setTimeout(resolve, 1250));
+			signal.throwIfAborted();
+		}
 		if (n.id === 'n1' && !options.healthy && (!options.transient || log.length === 1))
 			return new Response(null, { status: 503 });
 		const raw = JSON.stringify({
@@ -139,8 +143,8 @@ it.each(['healthy', 'transient', 'unsigned'])(
 		expect(room.meta.mediaRoute).toBe('n1');
 	}
 );
-function spareRoom() {
-	const state = fixture();
+function spareRoom(options) {
+	const state = fixture('sfu', options);
 	for (const id of [a, b]) {
 		const lease = state.room.members.get(id).lease;
 		Object.assign(lease, {
@@ -161,6 +165,17 @@ function spareRoom() {
 	};
 	return { ...state, arm };
 }
+
+it('uses the ready spare on the first alarm even when its signed health check takes 1.25s', async () => {
+	const { arm, alarm, room, log } = spareRoom({ slowSpare: true });
+	vi.useRealTimers();
+	const { next, prepare } = arm();
+	prepare(a);
+	prepare(b);
+	await alarm();
+	expect(room.meta.meetingId).toBe(next);
+	expect(log).not.toContain('n2');
+});
 
 it('keeps the old route until confirmed failure, then promotes only the verified reserved seats', async () => {
 	const { arm, alarm, room, frames, env } = spareRoom();

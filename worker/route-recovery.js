@@ -55,7 +55,9 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 	const warm = reserves.find((n) => n.id === readyId);
 	const spareChecks = inspectPool(warm ? [warm] : reserves, {
 		scope,
-		timeoutMs: reserves.length <= 2 || warm ? 1050 : 1800,
+		// This runs in parallel with confirmation. An intercontinental reply
+		// can take longer than the initial outage probe, even on a live spare.
+		timeoutMs: warm ? 2000 : 1800,
 		concurrency: Math.max(2, 5 - current.length),
 	});
 	const [confirmed, spare] = await Promise.all([
