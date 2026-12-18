@@ -139,6 +139,8 @@ docker compose --env-file /etc/veilroom/web.env -f deploy/standalone.yml up -d -
 
 ## 4. 调度、费用和故障处理
 
+[快速切换和备用容量](cluster.md#自建媒体快速切换)适用于 Worker 和独立控制端。下文的双活调度、健康检查和预算保护仍然有效。
+
 ### 双活与自动切换
 
 每条路径包含一个独立入口和一个 SFU。对第二条路径重复步骤 1–3，使用不同的公网 IPv4、控制域名和密钥，把新增记录以唯一编号加入同一个 `MEDIA_NODES`。保留原有票据密钥、编号和策略。先检查签名健康、TURN 回环、UDP 探测以及真实 ICE，再启用流量。使用单入口时仍有单点故障。

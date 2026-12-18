@@ -139,6 +139,8 @@ The private pool file is a JSON array of opaque IDs, gateway control origins, pu
 
 ## 4. Routing, budgets and recovery
 
+See [fast failover and spare capacity](cluster.en.md#private-media-fast-failover) for Workers and standalone controllers. The following routing, health checks and budget protections still apply.
+
 ### Active paths and failover
 
 Each path pairs a gateway with an SFU. Repeat steps 1–3 with different public IPv4 addresses, control origins and keys. Append the new unique entry to the same private pool, preserving the ticket secret, existing IDs and policies. Verify signed health, relay hairpin, UDP probes and actual selected ICE addresses. A single gateway remains a single point of failure.
