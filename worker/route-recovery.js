@@ -1,0 +1,165 @@
+// A browser can request an early health check, never choose a destination.
+// Keep these short-lived checks out of socket attachments and room snapshots.
+import { freshProbe } from './probes.js';
+import { providers, eligible, inspectPool } from './providers.js';
+import { roomCandidates } from './directory.js';
+import { routeSet, recoveryTarget } from './topology.js';
+
+const checks = new WeakMap();
+const retries = new WeakMap();
+const placed = new WeakMap();
+const COOLDOWN = 5000;
+
+export async function checkInterruption(meetings, env, channel, memberId, meetingId) {
+	const room = meetings.rooms.get(channel);
+	if (!room || !meetingId || room.meta.meetingId !== meetingId) return;
+	const { mediaRoute, mode } = room.meta;
+	const lease = room.members.get(memberId)?.lease;
+	if (
+		!mediaRoute ||
+		mediaRoute === 'cloud' ||
+		!lease ||
+		lease.until <= Date.now() ||
+		mode.endsWith('direct') ||
+		meetings.planActive(room)
+	)
+		return;
+	const previous = checks.get(room);
+	if (previous?.meetingId === meetingId && Date.now() - previous.at < COOLDOWN) return;
+	const state = { meetingId, at: Date.now() };
+	checks.set(room, state);
+	const active = () =>
+		meetings.rooms.get(channel) === room &&
+		room.meta.meetingId === meetingId &&
+		room.meta.mediaRoute === mediaRoute &&
+		checks.get(room) === state &&
+		room.members.get(memberId)?.lease === lease &&
+		lease.until > Date.now() &&
+		!meetings.planActive(room);
+
+	const paths = routeSet(room);
+	const split = paths.size > 1;
+	const kind = mode.endsWith('sfu') ? 'sfu' : 'turn';
+	const nodes = roomCandidates(providers(env), room).filter((n) => n[kind]);
+	const current = nodes.filter((n) => paths.has(n.id));
+	if (nodes.length < 2 || current.length !== paths.size) return;
+	const scope = split ? meetingId : undefined;
+	const failed = (r) => !eligible(r, kind, true) || (split && r.bridgeFailure);
+	const initial = await inspectPool(current, { scope, timeoutMs: 1050 });
+	const bad = new Set(initial.filter(failed).map((r) => r.id));
+	if (!bad.size || !active()) return;
+	// Confirm the same failure independently while checking reserve capacity.
+	// On inconclusive evidence leave the existing route and normal polling intact.
+	const reserves = nodes.filter((n) => !paths.has(n.id));
+	// A slow, unrelated candidate must not hold up a verified ready spare.
+	const readyId = room.meta.preparing?.ready ? room.meta.preparing.to : null;
+	const warm = reserves.find((n) => n.id === readyId);
+	const spareChecks = inspectPool(warm ? [warm] : reserves, {
+		scope,
+		// This runs in parallel with confirmation. An intercontinental reply
+		// can take longer than the initial outage probe, even on a live spare.
+		timeoutMs: warm ? 2000 : 1800,
+		concurrency: Math.max(2, 5 - current.length),
+	});
+	const [confirmed, spare] = await Promise.all([
+		(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 220));
+			if (!active()) return [];
+			return inspectPool(current, { scope, timeoutMs: 1400, concurrency: 3 });
+		})(),
+		spareChecks,
+	]);
+	if (!active() || !confirmed.some((r) => bad.has(r.id) && failed(r))) return;
+	const seats = [...room.members.values()].filter((m) => m.lease).length;
+	const fits = (r) =>
+		r.verified &&
+		!r.maintenance &&
+		eligible(r, kind) &&
+		r.mbps + seats * (kind === 'sfu' ? 3 : 1) <= r.capacity;
+	const reports = [...confirmed, ...spare];
+	const ready =
+		readyId &&
+		room.meta.preparing?.ready &&
+		room.meta.preparing.to === readyId &&
+		reports.some((r) => r.id === readyId && fits(r));
+	if (warm && !ready) {
+		reports.push(
+			...(await inspectPool(
+				reserves.filter((n) => n !== warm),
+				{ scope, timeoutMs: 1500 }
+			))
+		);
+		if (!active() || seats !== [...room.members.values()].filter((m) => m.lease).length) return;
+	}
+	const target = ready
+		? readyId
+		: recoveryTarget(room, reports.filter(fits), split ? undefined : mediaRoute);
+	if (!target) return;
+	meetings.migrate(
+		channel,
+		meetingId,
+		mediaRoute,
+		target,
+		split ? 'bridge' : 'unreachable',
+		split ? new Map() : undefined
+	);
+}
+
+// One later attempt for a slow health response, never a permanent polling loop.
+export function retryStandby(room) {
+	const retry = retries.get(room);
+	if (!retry || retry.id !== room.meta.meetingId || room.meta.preparing || retry.at > Date.now())
+		return false;
+	retries.delete(room);
+	return true;
+}
+
+// After a successful cascade, use the next regular health reports once.
+// This does not bypass the placement cooldown or request extra probes.
+export function cascadeStandby(room, reports) {
+	const { meetingId, preparing, lastMove } = room.meta;
+	if (!meetingId || preparing || !lastMove || Date.now() - lastMove < 5000) return;
+	const retry = retryStandby(room);
+	if (!retry && placed.get(room) === meetingId) return;
+	placed.set(room, meetingId);
+	return standbyTarget(room, reports, retry);
+}
+
+// Only reserve a measured, verified private path with headroom for other rooms.
+export function standbyTarget(room, reports, retry = false) {
+	const { meta } = room;
+	if (
+		!meta.mode?.endsWith('sfu') ||
+		!meta.mediaRoute ||
+		meta.mediaRoute === 'cloud' ||
+		meta.preparing ||
+		(meta.moves || 0) >= 4
+	)
+		return;
+	const seats = [...room.members.values()].map((m) => m.lease).filter(Boolean);
+	if (seats.length < 2 || !seats.every((s) => s.warm && s.standby && s.until > Date.now() + 120000))
+		return;
+	const spare = reports.filter(
+		(n) =>
+			n.verified &&
+			!n.maintenance &&
+			n.current?.measured &&
+			n.sessions + 2 * seats.length <= n.maxSessions * 0.75 &&
+			n.mbps + seats.length * 3 <= n.capacity * 0.75 &&
+			n.load < 0.7 &&
+			seats.every((s) => freshProbe(s) && Number.isFinite(s.scores?.[n.id]))
+	);
+	// Prefer an independent node. With no unused node, an ingress can
+	// still collapse the meeting locally if another ingress fails.
+	const used = routeSet(room);
+	const target =
+		recoveryTarget(
+			room,
+			spare.filter((n) => !used.has(n.id))
+		) ||
+		(used.size > 1 && recoveryTarget(room, spare, meta.mediaRoute));
+	if (!target && !retry && reports.some((n) => !n.ok))
+		retries.set(room, { id: meta.meetingId, at: Date.now() + 20000 });
+	else retries.delete(room);
+	return target;
+}

@@ -1,3 +1,4 @@
+import { cascadeStandby, checkInterruption, retryStandby, standbyTarget } from '../worker/route-recovery.js';
 import { globalPool, roomCandidates } from '../worker/directory.js';
 import {
 	findSource,
@@ -125,8 +126,16 @@ export function managedBackend(clients, send) {
 			}
 			if (report && eligible(report, r.meta.mode.endsWith('sfu') ? 'sfu' : 'turn', true)) {
 				r.failures = 0;
+				if (split.size > 1) {
+					const spare = cascadeStandby(r, list);
+					if (spare) {
+						meetings.migrate(channel, before, r.meta.mediaRoute, spare, 'standby');
+						return;
+					}
+				}
 				const group = groupScores(r);
-				if (reconsider(r, group)) {
+				const retry = retryStandby(r);
+				if (reconsider(r, group) || (retry && group)) {
 					const plan = topology(pool, list, r);
 					if (plan) {
 						meetings.migrate(
@@ -142,6 +151,10 @@ export function managedBackend(clients, send) {
 					if (split.size > 1) return;
 					const next = groupUpgrade(list, r, group);
 					if (next) meetings.migrate(channel, r.meta.meetingId, r.meta.mediaRoute, next, 'quality');
+					else {
+						const standby = standbyTarget(r, list, retry);
+						if (standby) meetings.migrate(channel, before, r.meta.mediaRoute, standby, 'standby');
+					}
 				}
 			} else if (
 				!report ||
@@ -203,5 +216,7 @@ export function managedBackend(clients, send) {
 			res.end();
 		}
 	}
-	return { meetings, handle, origin };
+	const interruption = (channel, id, meetingId) =>
+		checkInterruption(meetings, env, channel, id, meetingId);
+	return { meetings, handle, origin, interruption };
 }

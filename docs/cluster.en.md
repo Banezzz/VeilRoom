@@ -118,6 +118,15 @@ npm run cluster -- prepare "$inv" "$next" --from "$cluster"
 
 Rerun plan to update link measurements. Upgrade a single idle node at a time after checking spare capacity. Use the [node manual](../deploy/cluster/NODE.md) to perform upgrade or rollback. Keep controller deployment records. Restore a verified Worker version or rebuild Docker with the previous release and matching keys. Preserve current counters and volumes. For separated gateways and Cloudflare fallback, see [advanced deployments](private-media.en.md).
 
+## Private media fast failover
+
+If inbound media stalls, the browser sends only the current meeting identifier over the authenticated room channel. The server checks the seat and meeting generation and coalesces repeated notices. Early migration requires two failed checks of the same path and a signed, compatible replacement with spare capacity. Routine polling continues. A local connectivity loss follows the existing reconnect and consent rules.
+
+- At least two callers in a private SFU meeting must all enable measurement and fast failover and have valid samples for the same spare. Counting two sessions and 3 Mbps per caller, projected utilization must stay within 75% of both limits with load below 70%. A timed-out health read can trigger one further evaluation after 20 seconds. If no spare qualifies, the active call continues.
+- Cascaded meetings prefer an unused node. If none qualifies, a secondary ingress can reserve enough sessions to host the entire meeting if another ingress fails. Failure of that standby node itself still requires reconnecting on a healthy node.
+- A standby uses ICE, DTLS, keepalives and control traffic. Each standby seat allows two sessions without TURN issuance or renewal. It never provisions additional Cloudflare Realtime paths. Node-level room and session counts may include standbys. Do not sum them as unique callers. Setup, membership changes, renewals, full nodes, older clients or an opt-out can require a fresh connection.
+- The existing end-to-end media encryption applies throughout. Standby senders have no capture tracks attached. Promotion requires all seats to acknowledge readiness and uses the current media sources, preserving mute, paused presentation and camera state. Roster changes, rejection and timeouts cancel the reservation. Measured recovery times are not guarantees.
+
 ## Global routing and automatic tuning
 
 Above ten nodes, the controller uses a signed directory. Assign each node a region. The optional top-level fields below require ap, na and eu in the inventory.

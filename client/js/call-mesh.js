@@ -49,6 +49,7 @@ export function meshPeer({
 	onFailure,
 	onRelayUnavailable,
 	onQuality,
+	onInterruption,
 	onPublishing,
 }) {
 	const pc = new RTCPeerConnection({ ...config, bundlePolicy: 'max-bundle' });
@@ -81,6 +82,7 @@ export function meshPeer({
 	let retryAt = 0;
 	let timeout = setTimeout(expired, 30000);
 	const monitor = networkMonitor({
+		onInterruption,
 		onPublishing,
 		mesh: true,
 		links() {

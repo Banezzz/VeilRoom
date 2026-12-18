@@ -45,7 +45,10 @@ function displayError(name) {
 				'Screen sharing was not granted. If you did not cancel, check browser and system permissions.'
 			);
 		default:
-			return text('无法捕获屏幕，请重新选择共享来源。', 'Cannot capture the screen. Choose a source again.');
+			return text(
+				'无法捕获屏幕，请重新选择共享来源。',
+				'Cannot capture the screen. Choose a source again.'
+			);
 	}
 }
 const networkError = () =>
@@ -149,6 +152,7 @@ export function createRoomCall(room, render, available) {
 			roomName: room.roomName,
 			selfId: self(),
 			meeting,
+			standbyReady: !!(meeting?.standbyReady && s?.warm?.standby && s.warm.sfu?.connected()),
 			isOwner: owner(),
 			invitation: room.invitation,
 			collab: s?.collab,
@@ -406,6 +410,7 @@ export function createRoomCall(room, render, available) {
 				mode: s.mode,
 				meetingId: s.meetingId,
 				warm: true,
+				standby: s.standby,
 			});
 			if (session !== s || !s.suspended) return;
 			if (
@@ -439,7 +444,7 @@ export function createRoomCall(room, render, available) {
 	}
 	function networkChange() {
 		const s = active();
-		if (!s || s.suspended || s.reconnecting || s.warm) return;
+		if (!s || s.suspended || s.reconnecting || (s.warm && !s.warm.standby)) return;
 		clearTimeout(s.linkTimer);
 		s.linkTimer = setTimeout(() => {
 			if (session !== s || s.suspended) return;
@@ -464,7 +469,18 @@ export function createRoomCall(room, render, available) {
 			: [...s.peers.values()].map((p) => p.link).filter(Boolean);
 	}
 	function fanout(s, method, ...args) {
-		return Promise.all(transports(s).map((t) => t[method](...args)));
+		return Promise.all(
+			transports(s).map((t) => {
+				const w = s.warm;
+				if (w?.standby && w.sfu === t) {
+					if (method === 'renew') return;
+					// A broken spare must never interrupt the live meeting.
+					void Promise.resolve(t[method](...args)).catch(() => rejectWarm(s, w));
+					return;
+				}
+				return t[method](...args);
+			})
+		);
 	}
 	function visible(s) {
 		return !!s.pip || (!document.hidden && s.visible);
@@ -477,7 +493,7 @@ export function createRoomCall(room, render, available) {
 		if (
 			!s?.measure ||
 			s.retesting ||
-			s.warm ||
+			(s.warm && !s.warm.standby) ||
 			s.reconnecting ||
 			s.phase !== 'active' ||
 			Date.now() - s.lastProbe < 90000
@@ -512,7 +528,7 @@ export function createRoomCall(room, render, available) {
 			);
 		}
 		p.quality = report;
-		if (!s.warm && !s.reconnecting && s.measure) {
+		if ((!s.warm || s.warm.standby) && !s.reconnecting && s.measure) {
 			p.badSamples = degraded ? (p.badSamples || 0) + 1 : 0;
 			if (p.badSamples >= 3 || Date.now() - s.lastProbe > 135000) retest(s);
 		}
@@ -520,14 +536,16 @@ export function createRoomCall(room, render, available) {
 	}
 	// A server-authorized change replaces only the WebRTC transports. Keep local
 	// tracks, mute state, active screen and chat. Never re-open a capture device.
-	async function reroute(s, meetingId, resumed) {
+	async function reroute(s, meetingId, resumed, fast = false) {
+		fast = fast && [...s.peers.values()].some((p) => p.stream?.active || p.screenStream?.active);
 		s.meetingId = meetingId;
 		s.reconnecting = true;
 		s.nonce = crypto.randomUUID();
 		s.retries = 0;
 		clearTimeout(s.retryTimer);
 		const nonce = s.nonce;
-		const valid = () => session === s && s.meetingId === meetingId && s.nonce === nonce && !s.suspended;
+		const valid = () =>
+			session === s && s.meetingId === meetingId && s.nonce === nonce && !s.suspended;
 		s.sfu?.close();
 		s.sfu = null;
 		for (const [id, p] of s.peers) {
@@ -551,13 +569,13 @@ export function createRoomCall(room, render, available) {
 				throw Error('stale');
 			s.token = ticket.token;
 			s.renew?.(s.token, ticket.remaining ?? 55 * 60000);
-			if (s.mode.endsWith('sfu')) await startSFU(s);
+			if (s.mode.endsWith('sfu')) await startSFU(s, undefined, fast);
 			else {
 				// The route may still be settling just after the network returns.
 				// Retry one upstream outage, never an authorization or quota refusal.
 				const cfg = await meshConfig('relay', s.token, s.abort.signal).catch(async (err) => {
 					if (!resumed || !err.retryable || !valid()) throw err;
-					await new Promise(resolve => setTimeout(resolve, 1200));
+					await new Promise((resolve) => setTimeout(resolve, 1200));
 					if (!valid()) throw err;
 					return meshConfig('relay', s.token, s.abort.signal);
 				});
@@ -592,10 +610,11 @@ export function createRoomCall(room, render, available) {
 			.catch(() => {});
 	}
 	async function warmRoute(s, id, event) {
-		if (s.warm || !event.token || !id) return;
+		if (s.warm || !event.token || !id || (event.standby && !s.standby)) return;
 		const w = (s.warm = {
 			id,
 			token: event.token,
+			standby: event.standby === true,
 			remaining: event.remaining,
 			at: Date.now(),
 			queue: [],
@@ -619,6 +638,7 @@ export function createRoomCall(room, render, available) {
 				) {
 					if (s.warm !== w) return;
 					await controller.command('prepared', { next: id, meetingId: s.meetingId, ready: true });
+					if (w.standby) clearTimeout(w.timer);
 					return;
 				}
 				await new Promise((r) => setTimeout(r, 250));
@@ -629,13 +649,15 @@ export function createRoomCall(room, render, available) {
 	}
 	function promote(s, next) {
 		const w = s.warm;
-		if (!w?.ready || w.id !== next.meetingId) return false;
+		if (!w?.ready || w.id !== next.meetingId || (w.standby && !w.sfu.connected())) return false;
 		const old = s.sfu;
 		w.active = true;
 		clearTimeout(w.timer);
 		s.sfu = w.sfu;
+		if (w.standby) w.sfu.activate(s.stream, s.screenStream);
 		s.warm = null;
 		s.meetingId = w.id;
+		clearTimeout(s.retryTimer);
 		s.token = w.token;
 		s.renew?.(s.token, w.remaining - (Date.now() - w.at));
 		s.retries = 0;
@@ -666,6 +688,7 @@ export function createRoomCall(room, render, available) {
 			return;
 		}
 		if (s?.phase === 'active' && s.seated && event === 'prepare' && detail?.token) {
+			if (s.warm && s.warm.id !== next.preparing) clearWarm(s);
 			void warmRoute(s, next.preparing, detail);
 			return;
 		}
@@ -682,7 +705,10 @@ export function createRoomCall(room, render, available) {
 			next.meetingId &&
 			s.meetingId !== next.meetingId
 		) {
-			void reroute(s, next.meetingId);
+			const grant = detail?.token
+				? { token: detail.token, state: next, remaining: detail.remaining }
+				: undefined;
+			void reroute(s, next.meetingId, grant, detail?.parallel === true);
 			return;
 		}
 		if (s?.seated && (s.meetingId !== next?.meetingId || !next.participants.includes(self()))) {
@@ -723,7 +749,7 @@ export function createRoomCall(room, render, available) {
 		if (s.selected === selected) return;
 		s.selected = selected;
 		s.lastFocus = Date.now();
-		Promise.resolve(s.sfu.focus(selected)).catch(() => fail(s, networkError()));
+		fanout(s, 'focus', selected).catch(() => fail(s, networkError()));
 	}
 	function monitor(s) {
 		if (session !== s || s.suspended) return;
@@ -836,6 +862,9 @@ export function createRoomCall(room, render, available) {
 				send: (data) => {
 					if (current() && !signal(s, id, 'mesh', data)) failed();
 				},
+				onInterruption: s.mode.endsWith('relay')
+					? () => current() && requestRouteCheck(s)
+					: undefined,
 				onRelayUnavailable: async () => {
 					// Only replace a previously working relay lease after a member
 					// reconnects. Never replace an initial refusal or fall back to P2P.
@@ -1069,17 +1098,33 @@ export function createRoomCall(room, render, available) {
 		broadcast(s);
 		return fanout(s, 'setVideo', null).catch(() => fail(s, networkError()));
 	}
+	function requestRouteCheck(s) {
+		if (
+			session !== s ||
+			!s.seated ||
+			s.phase !== 'active' ||
+			s.suspended ||
+			(s.warm && !s.warm.standby) ||
+			s.mode.endsWith('direct') ||
+			navigator.onLine === false ||
+			s.meetingId !== controller.state?.meetingId
+		)
+			return;
+		if (s.lastInterruption > Date.now() - 2500) return;
+		s.lastInterruption = Date.now();
+		room.chat?.sendMeeting?.('budget', crypto.randomUUID(), { interruption: s.meetingId });
+	}
 	function waitForRoute(s, generation) {
 		if (session !== s || s.meetingId !== generation) return;
 		s.reconnecting = true;
-		room.chat?.sendMeeting?.('budget', crypto.randomUUID());
+		requestRouteCheck(s);
 		clearTimeout(s.retryTimer);
 		s.retryTimer = setTimeout(() => {
-			if (s.meetingId === generation) fail(s, networkError());
+			if (s.meetingId === generation && s.reconnecting) fail(s, networkError());
 		}, 28000);
 		render();
 	}
-	async function startSFU(s, w) {
+	async function startSFU(s, w, parallel = false) {
 		const generation = w?.id || s.meetingId;
 		const current = () =>
 			session === s && !s.suspended && (s.meetingId === generation || (!!w && s.warm === w));
@@ -1088,6 +1133,9 @@ export function createRoomCall(room, render, available) {
 			selfId: s.local.id,
 			voiceOnly: s.profile.voiceOnly,
 			accessCode: w?.token || s.token,
+			parallel,
+			recoveryPeers: parallel ? (controller.state?.participants?.length || 1) - 1 : 0,
+			standby: w?.standby === true,
 			onRelay() {
 				if (current() && !w && s.phase === 'joining') {
 					s.tryingRelay = true;
@@ -1137,6 +1185,7 @@ export function createRoomCall(room, render, available) {
 				if (current() && (!w || w.active)) qualityReport(s, id, report);
 			},
 			onAnnouncement: (id) => w?.heard.add(id),
+			onInterruption: () => current() && (!w || w.active) && requestRouteCheck(s),
 			onError: (e) => {
 				if (!current()) return;
 				if (w && !w.active) return rejectWarm(s, w);
@@ -1238,6 +1287,7 @@ export function createRoomCall(room, render, available) {
 			background: (!voiceOnly && options.background) || null,
 			audioPrefs: { noise: !!options.noise, mutedDetection: !!options.mutedDetection },
 			meetingId: m.meetingId,
+			standby: mode === 'sfu' && !!options.standby && !!options.measure && !!available.probes,
 		};
 		session = s;
 		error = '';
@@ -1256,6 +1306,7 @@ export function createRoomCall(room, render, available) {
 				mode: s.mode,
 				meetingId: m.meetingId,
 				warm: true,
+				standby: s.standby,
 			});
 			if (aborted()) return;
 			s.meetingId = ticket.state.meetingId;
@@ -1291,7 +1342,10 @@ export function createRoomCall(room, render, available) {
 						if (next) {
 							s.config = next;
 							await fanout(s, 'renew', next);
-						} else s.sfu?.renew(token);
+						} else {
+							if (s.warm?.standby) rejectWarm(s, s.warm);
+							s.sfu?.renew(token);
+						}
 						if (valid()) s.token = token;
 					},
 					notify: () => notice(s, text('续签暂未完成，正在重试。', 'Retrying call authorization.')),

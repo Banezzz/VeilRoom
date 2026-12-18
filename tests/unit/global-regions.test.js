@@ -111,11 +111,11 @@ it('keeps regional probes, backup admission, release checks and pinned rooms bou
 	expect(client.probes).toBe(4);
 	expect(JSON.stringify(client)).not.toMatch(/example|192\.0|region|[a-f0-9]{64}/);
 	const room = {
-		meta: { mediaRoute: 'n1000', meetingId: 'abcd' },
+		meta: { mediaRoute: 'n1000', meetingId: 'abcd', preparing: { reason: 'standby', to: 'n745' } },
 		members: new Map([['x', { lease: { route: 'n916' } }]]),
 	};
 	const checked = roomCandidates(pool, room);
-	expect(checked.map((n) => n.id)).toEqual(expect.arrayContaining(['n1000', 'n916']));
+	expect(checked.map((n) => n.id)).toEqual(expect.arrayContaining(['n1000', 'n916', 'n745']));
 	expect(checked.length).toBeLessThanOrEqual(10);
 	let fail = false;
 	const log = endpoints(nodes, (n) => fail && n.region !== 'eu');

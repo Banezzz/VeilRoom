@@ -1,3 +1,4 @@
+import { cascadeStandby, checkInterruption, retryStandby, standbyTarget } from './route-recovery.js';
 import { roomCandidates } from './directory.js';
 import {deflateSync,inflateSync} from 'fflate';
 import {findSource,topology,routeSet,maintenanceTarget,recoveryTarget} from './topology.js';
@@ -545,7 +546,7 @@ export class ChatRoom {
 		)
 			return;
 		room.checkedAt = Date.now();
- if(this.meetings.planActive(room))return;
+ if (this.meetings.planActive(room)) return;
 		this.meetings.observe?.(room);
 		const pool = providers(this.env);
 		if (pool.nodes.length) {
@@ -610,16 +611,32 @@ export class ChatRoom {
 				}
 				if (health && eligible(health, mode.endsWith('sfu') ? 'sfu' : 'turn', true)) {
 					room.failures = 0;
+					if (split.size > 1) {
+						const spare = cascadeStandby(room, all);
+						if (spare) {
+							this.meetings.migrate(channel, meetingId, mediaRoute, spare, 'standby');
+							return;
+						}
+					}
 					const group = groupScores(room);
-					if (reconsider(room, group)) {
+					const retry = retryStandby(room);
+					if (reconsider(room, group) || retry) {
 						const reports = all || await inspectPool(activePool, { known: health });
-						if (this.meetings.rooms.get(channel) !== room || room.meta.meetingId !== meetingId || room.meta.checkedSamples !== group.count) return;
-      const plan=topology(activePool,reports,room);
- if(plan){this.meetings.migrate(channel,meetingId,mediaRoute,plan.primary,plan.reason,plan.routes);return;}
- if(split.size>1)return;
- const preferred = groupUpgrade(reports, room, group);
-						if (preferred)
+						if (this.meetings.rooms.get(channel) !== room || room.meta.meetingId !== meetingId ||
+							!group || room.meta.checkedSamples !== group.count || this.meetings.planActive(room)) return;
+						const plan = topology(activePool, reports, room);
+						if (plan) {
+							this.meetings.migrate(channel, meetingId, mediaRoute, plan.primary, plan.reason, plan.routes);
+							return;
+						}
+						if (split.size > 1) return;
+						const preferred = groupUpgrade(reports, room, group);
+						if (preferred) {
 							this.meetings.migrate(channel, meetingId, mediaRoute, preferred, 'quality');
+						} else {
+							const standby = standbyTarget(room, reports, retry);
+							if (standby) this.meetings.migrate(channel, meetingId, mediaRoute, standby, 'standby');
+						}
 					}
 				} else if (
 					!node ||
@@ -976,7 +993,11 @@ isRoomSession(ticket,sessionId){
 				this.handleJoinChannel(clientId, decrypted);
 			} else if (action === 'meeting') {
 				if (decrypted.op === 'budget') {
-					this.state.waitUntil(this.checkLimit(client.channel));
+					this.state.waitUntil(
+						decrypted.interruption
+							? checkInterruption(this.meetings, this.env, client.channel, clientId, decrypted.interruption)
+							: this.checkLimit(client.channel)
+					);
 				} else if (decrypted.op === 'traffic') {
 					const member = this.meetings.rooms.get(client.channel)?.members.get(clientId);
 					const task = recordTraffic(this.env, member, decrypted.bytes);

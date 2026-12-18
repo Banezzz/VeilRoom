@@ -281,7 +281,10 @@ const processEncryptedMessage = (clientId, message) => {
 		} else if (action === 'j') {
 			handleJoinChannel(clientId, decrypted);
 		} else if (action === 'meeting') {
-			meetings.command(client.channel, clientId, decrypted);
+			if (decrypted.op === 'budget' && decrypted.interruption && managed) {
+				void managed.interruption(client.channel, clientId, decrypted.interruption)
+					.catch(() => logEvent('route-check-failed', [clientId], 'error'));
+			} else meetings.command(client.channel, clientId, decrypted);
 		} else if (action === 'c') {
 			handleClientMessage(clientId, decrypted);
 		} else if (action === 'w') {

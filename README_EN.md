@@ -1,4 +1,4 @@
-# VeilRoom 3.5.1
+# VeilRoom 3.6.0
 
 [简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author Banezzz](https://github.com/Banezzz)
 
@@ -38,7 +38,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 - **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
 - **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` supports `fflate` workers and same-origin media encryption workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
-## Security Architecture (v3.5.1)
+## Security Architecture (v3.6.0)
 
 VeilRoom separates end-to-end content protection from the encrypted client-to-relay channel. Both use `@noble/*` for hybrid key agreement.
 
@@ -134,6 +134,7 @@ Limits include the initiator and apply to the call only. In a ten-person call ea
 
 - An enabled probe can run again as quality degrades or periodically during the call. Live diagnostics include round-trip time, loss, jitter, resolution and probable bottlenecks. Automatic layouts follow the active speaker while respecting explicit pins.
 - Compatible self-hosted nodes receive two independently encrypted VP8 camera tracks, each with its own key and counter. Gallery tiles, document mode and constrained paths can select the smaller stream. Audio and presentations take priority over cameras.
+- **Fast failover.** For multi-node private SFU calls, preflight offers path tests and fast failover, both checked by default. With unanimous consent and spare capacity, a meeting can preconnect one measured private SFU. It sees the connection IP and consumes sessions and a small amount of control traffic. Capture tracks stay detached from its senders until promotion. Look for “Standby ready” under Transport in the privacy panel. Without a ready spare, clients must reconnect. TURN can also trigger early route checks and never silently switches to direct.
 - During media-only outages, direct and relay peers retry ICE. SFU publishing can restart twice within the existing session allowance using new keys and session identities. Severe congestion can temporarily reduce the resolution of a large SFU presentation on automatic quality. Managed recovery retries a temporary TURN server failure once. Admission failures and quota refusals require attention.
 - Presentation receipts clear during reconnection. A returning presenter waits for the old seat to clear before requesting it again. Mute and pause remain in effect. A previously working TURN pair with no usable replacement candidates may request one fresh configuration under the same admission and quota. Relay-only policy still applies.
 - Short managed-call interruptions suspend media for up to 20 seconds. Recovery requires admission to the same meeting. Direct calls need fresh consent. Reloading discards credentials and requires signing into the room again. A recent reload can reopen preflight for confirmation. A newly available microphone recovers muted. Camera restart requires confirmation.
