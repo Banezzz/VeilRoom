@@ -644,7 +644,7 @@ export function createRoomCall(room, render, available) {
 		try {
 			await startSFU(s, w);
 			if (s.warming.get(w.id) !== w) return;
-			for (const key of s.peers.keys()) w.sfu.add(key);
+			w.sfu.addMany(s.peers.keys());
 			if (s.focus && s.selected) w.sfu.focus(s.selected);
 			w.ready = true;
 			for (const [key, data] of w.queue.splice(0)) w.sfu.receive(key, data);
@@ -1163,6 +1163,14 @@ export function createRoomCall(room, render, available) {
 			parallel,
 			recoveryPeers: parallel ? (controller.state?.participants?.length || 1) - 1 : 0,
 			standby: w?.standby === true,
+			expectedTrack(id, role) {
+				const peer = s.peers.get(id);
+				if (!current() || !peer || s.reconnecting || s.suspended) return false;
+				if (role === 'mic') return !peer.listenOnly && !peer.muted;
+				if (role === 'screen' || role === 'system')
+					return peer.screen && !peer.sharePaused && presentingNow(id);
+				return peer.video;
+			},
 			onRelay() {
 				if (current() && !w && s.phase === 'joining') {
 					s.tryingRelay = true;
@@ -1242,7 +1250,7 @@ export function createRoomCall(room, render, available) {
 							if (!current()) return;
 							s.reconnecting = false;
 							broadcast(s);
-							for (const id of s.peers.keys()) s.sfu.add(id);
+							s.sfu.addMany(s.peers.keys());
 							for (const [id, info] of invites) attach(s, id, info);
 							select(s);
 						} catch {

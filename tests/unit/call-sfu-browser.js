@@ -12,6 +12,8 @@ const requireProof = createRequire(resolve('.wrangler/proof/package.json'));
 const { chromium } = requireProof('playwright-core');
 const { RTCPeerConnection } = requireProof('werift');
 const sessions = new Map();
+let stalled;
+let retired = 0;
 const publications = new Map();
 const { output } = await build({
 	configFile: false,
@@ -36,7 +38,7 @@ async function negotiate(req) {
 		});
 		const sessionId = randomBytes(32).toString('hex');
 		sessions.set(sessionId, pc);
-		return { sessionId, ownerToken: 'owner-' + sessionId };
+		return { sessionId, selfHosted: true, ownerToken: 'owner-' + sessionId };
 	}
 	assert.equal(req.headers['x-session-token'], 'owner-' + sid);
 	const pc = sessions.get(sid);
@@ -45,6 +47,13 @@ async function negotiate(req) {
 	for await (const chunk of req) data += chunk;
 	assert(!data.includes('secret'));
 	const { tracks, sessionDescription } = JSON.parse(data);
+	if (operation === 'retire') {
+		assert.equal(req.method, 'POST');
+		assert.deepEqual(JSON.parse(data), {});
+		await pc.close();
+		retired++;
+		return {};
+	}
 	if (operation === 'renegotiate') {
 		await pc.setRemoteDescription(sessionDescription);
 		return {};
@@ -55,7 +64,7 @@ async function negotiate(req) {
 			for (const { mid } of tracks) {
 				const tx = pc.getTransceivers().find((t) => t.mid === mid);
 				if (tx.direction === 'sendonly') {
-					tx.sender.stop({ keepTrack: true });
+					if (tx !== stalled) tx.sender.stop({ keepTrack: true });
 					tx.setDirection('inactive');
 				} else {
 					for (const [key, t] of publications) if (t === tx) publications.delete(key);
@@ -92,6 +101,15 @@ async function negotiate(req) {
 }
 
 const server = createServer(async (req, res) => {
+	// Lose one forwarding path without closing the transport or the publication.
+	if (req.url === '/stall-audio' && req.method === 'POST') {
+		const pc = Array.from(sessions.values()).at(-1);
+		stalled = pc.getTransceivers().find((t) => t.kind === 'audio' && t.direction === 'sendonly');
+		assert(stalled);
+		stalled.sender.stop({ keepTrack: true });
+		res.writeHead(204);
+		return res.end();
+	}
 	// Tear down the server-side transport without touching the browser's state.
 	if (req.url === '/disconnect-subscriber' && req.method === 'POST') {
 		await Array.from(sessions.values()).at(-1).close();
@@ -414,6 +432,41 @@ try {
 				cameraVideo.videoWidth * 3 === cameraVideo.videoHeight * 4
 			);
 		};
+		await wait(
+			async () =>
+				[...(await connections.at(-1).getStats()).values()].some(
+					(s) => s.type === 'inbound-rtp' && s.kind === 'audio' && s.totalAudioEnergy > 0
+				),
+			'initial listener audio'
+		);
+		const listenerPC = connections.at(-1);
+		const initial = incoming.get('5:4').srcObject;
+		await fetch('/stall-audio', { method: 'POST' });
+		await wait(
+			() =>
+				incoming
+					.get('5:4')
+					.srcObject.getAudioTracks()
+					.some((t) => t.id !== initial.getAudioTracks()[0].id),
+			'single-track recovery'
+		);
+		const restored = incoming.get('5:4').srcObject;
+		if (
+			restored.getVideoTracks()[0] !== initial.getVideoTracks()[0] ||
+			connections.at(-1) !== listenerPC
+		)
+			throw Error('Replaced a healthy video or transport');
+		await wait(
+			async () =>
+				Array.from((await listenerPC.getStats()).values()).some(
+					(s) =>
+						s.type === 'inbound-rtp' &&
+						s.trackIdentifier === restored.getAudioTracks()[0].id &&
+						s.totalAudioEnergy > 0
+				),
+			'repaired decoded audio'
+		);
+		console.log('Recovered lost audio while video stayed live on the same transport');
 		await calls[4].setScreen(presentation);
 		await new Promise((r) => setTimeout(r, 500));
 		if (shares.get('5:4').srcObject.getTracks().length) throw Error('Unauthorized presentation');
@@ -518,6 +571,7 @@ try {
 			throw new Error('Listener teardown failed');
 	}, entry);
 	assert.deepEqual(pageErrors, []);
+	assert.equal(retired, 1);
 } finally {
 	await browser?.close();
 	server.close();
