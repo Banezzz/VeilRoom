@@ -292,3 +292,37 @@ it.each(['sustained', 'transient', 'healthy', 'unsigned'])(
 		if (scenario === 'sustained') expect(reads).toBe(2);
 	}
 );
+
+it('keeps same-node ICE repair available after two private route losses in one minute', async () => {
+	const { tickets, move, tokens } = setup(64);
+	let grants = tickets.sfu;
+	let sequence = 0;
+	vi.stubGlobal('fetch', async (url, { body }) => {
+		const { payload } = JSON.parse(body);
+		if (payload.op === 'session')
+			return Response.json({ sessionId: (++sequence).toString(16).padStart(64, '0') });
+		if (payload.op === 'turn' && url.startsWith(nodes[2].control))
+			return Response.json({ username: '1:' + 'c'.repeat(32), credential: 'fixture', ttl: 60 });
+		return new Response(null, { status: 503 });
+	});
+	for (let j = 0; j < 3; j++) {
+		if (j) {
+			expect(move(nodes[j].id)).toBe(true);
+			grants = tokens();
+		}
+		const pairs = await openAll(grants);
+		const repair = (i) =>
+			call(grants[i], pairs[i * 2 + 1].sessionId + '/ice', pairs[i * 2 + 1].ownerToken);
+		const results = await Promise.all(grants.map((_, i) => repair(i)));
+		expect(results.map((x) => x.status)).toEqual(Array(16).fill(j === 2 ? 200 : 502));
+		if (j === 2) {
+			expect((await repair(0)).status).toBe(200);
+			expect((await repair(0)).status).toBe(200);
+			expect((await repair(0)).status).toBe(429);
+			const limit = vi.fn(async () => ({ success: false }));
+			config.CALL_LIMITER = { limit };
+			expect((await repair(1)).status).toBe(429);
+			expect(limit).toHaveBeenCalledWith({ key: 'turn' });
+		}
+	}
+});
