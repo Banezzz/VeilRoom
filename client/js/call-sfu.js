@@ -370,9 +370,9 @@ export async function createSFU({
 		for (const id of peers.keys()) monitor.reconnecting(id);
 		enqueue(async () => {
 			if (subscriber?.pc === pc) {
-				if (replacements === 2 && subscriber.canRelay && !relay) {
-					// A second receive path failure can use only the authenticated
-					// same-gateway TCP relay. Keep the healthy publisher untouched.
+				if ((replacements === 2 || peers.size >= 7) && subscriber.canRelay && !relay) {
+					// A failed high-fanout UDP path can recur immediately after ICE.
+					// Keep the publisher and use only this private node's TCP relay.
 					await rescue(
 						subscriber,
 						Object.assign(connectionError('Subscriber path unavailable'), { pathFailure: true })
