@@ -1,2 +1,2 @@
 // Generated from runtime sources and dependency manifests.
-export const MEDIA_DIGEST = 'e08b83d5151bb0e899cf3553a946931684fb6c7f7d6c8eb4f69a109e25387983';
+export const MEDIA_DIGEST = 'a77560fd0b35e224f88a43f27171906063396b517eca335f349c29eadc2ad9bf';

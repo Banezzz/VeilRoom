@@ -9,7 +9,7 @@ import { serviceUsage } from './pressure.mjs';
 
 export function workerCount(requested = process.env.SFU_WORKERS) {
 	const size =
-		requested === undefined
+		requested === undefined || requested === 'auto'
 			? Math.min(4, Math.max(1, Math.floor(serviceUsage().cores)))
 			: Number(requested);
 	if (!Number.isInteger(size) || size < 1 || size > 4) throw Error('Invalid SFU_WORKERS');
@@ -17,6 +17,7 @@ export function workerCount(requested = process.env.SFU_WORKERS) {
 }
 
 export async function instances({ bind, ingress, size = workerCount() }) {
+	if (!Number.isInteger(size) || size < 1 || size > 4) throw Error('Invalid worker count');
 	const routes = new Map(),
 		slots = [],
 		bridges = links();
@@ -121,7 +122,7 @@ export async function instances({ bind, ingress, size = workerCount() }) {
 		if (op === 'session') {
 			if (routes.size >= 64) throw Error('Full');
 			const slot = home ?? slots.filter((s) => s.ready).sort((a, b) => a.count - b.count)[0];
-			if (!slot) throw Error('No instance');
+			if (!slot || !slot.ready || slot.jobs.size >= 256) throw Error('No instance');
 			const id = randomBytes(32).toString('hex');
 			routes.set(id, { scope, owner, slot });
 			slot.count++;

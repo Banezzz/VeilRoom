@@ -1,3 +1,4 @@
+import { admissions } from './admission.mjs';
 import { runningDigest } from './release.mjs';
 import { forwardPipe } from './bridge.mjs';
 import { pressureMonitor } from './pressure.mjs';
@@ -41,7 +42,7 @@ const state = existsSync(stateFile)
 			weight: 1,
 			capacity: Number(process.env.CAPACITY_MBPS || 100),
 			limitGB: Number(process.env.LIMIT_GB || 500),
-			maxSessions: Number(process.env.MAX_SESSIONS || 32),
+			maxSessions: Number(process.env.MAX_SESSIONS || 48),
 		};
 if (!valid(state) || !Number.isSafeInteger(state.bytes) || state.bytes < 0)
 	throw Error('Invalid node policy');
@@ -133,8 +134,7 @@ function probeRoute() {
 let lastProbe,
 	loss = 0,
 	jitter = 0,
-	busy = 0,
-	reservations = 0;
+	busy = 0;
 async function health(check = false, details = false, scope) {
 	const [turn, r, delta] = await Promise.all([
 		turnReady(),
@@ -147,7 +147,13 @@ async function health(check = false, details = false, scope) {
 		lastProbe = delta;
 	}
 	loss = 0.9 * loss + (delta === null ? 10 : 0);
-	const sfu = delta !== null && !!r && r.ingress === ingress;
+	const counted =
+		r?.signatureValid === true &&
+		r.ingress === ingress &&
+		Number.isSafeInteger(r.sessions) &&
+		r.sessions >= 0 &&
+		r.sessions <= 64;
+	const sfu = delta !== null && counted;
 	if (check)
 		state.originBytes += metrics.probe(
 			Date.now(),
@@ -168,8 +174,8 @@ async function health(check = false, details = false, scope) {
 		// Older routers use load for both paths. Only SFU needs the origin.
 		load: sfu ? Math.max(edge.load, originLoad) : edge.load,
 		turnLoad: edge.load,
-		sessions: (sfu ? r.sessions : 0) + leases.size,
-		rooms: sfu ? r.rooms : 0,
+		sessions: (counted ? r.sessions : 0) + leases.size,
+		rooms: counted ? r.rooms : 0,
 		loss,
 		jitter,
 		mbps,
@@ -179,7 +185,7 @@ async function health(check = false, details = false, scope) {
 		people: r?.people ?? 0,
 		bridge: r?.bridge ?? null,
 		artifact: runningDigest,
-		originArtifact: r?.signatureValid ? r.artifact : null,
+		originArtifact: counted ? r.artifact : null,
 		maintenance: state.maintenance === true,
 		turnLeases: leases.size,
 		current: {
@@ -214,6 +220,33 @@ async function monitor() {
 }
 monitor().catch(() => {});
 setInterval(() => monitor().catch(() => {}), 15000).unref();
+const admission = admissions(
+	() => health(),
+	(msg, report, issued) => {
+		const turn = msg.op === 'turn';
+		return (
+			!blocked() &&
+			msg.expires > Date.now() &&
+			report.originArtifact &&
+			(turn || (state.originState !== 'off' && !full())) &&
+			report.sessions + issued < state.maxSessions &&
+			mbps < state.capacity &&
+			(turn ? report.turnLoad : report.load) < 1 &&
+			(turn ? report.turn : report.sfu)
+		);
+	},
+	(msg) => {
+		if (msg.op === 'session') return control(origin, msg, 7000);
+		const ttl = Math.min(3300, Math.floor((msg.expires - Date.now()) / 1000));
+		const username = Math.floor(msg.expires / 1000) + ':' + randomBytes(16).toString('hex');
+		leases.set(username, msg.expires);
+		return {
+			ttl,
+			username,
+			credential: createHmac('sha1', turnKey).update(username).digest('base64'),
+		};
+	}
+);
 serve({
 	key: edgeKey,
 	host: process.env.CONTROL_BIND || '127.0.0.1',
@@ -264,6 +297,7 @@ serve({
 			}
 			return health();
 		}
+		if (msg.op === 'release') admission.cancel(msg);
 		if (msg.op === 'release' || msg.op === 'retire' || msg.op === 'tracks/close')
 			return control(origin, msg);
 		if (blocked() || (msg.op !== 'turn' && (state.originState === 'off' || full()))) throw Error();
@@ -296,33 +330,8 @@ serve({
 				busy--;
 			}
 		}
-		if (['session', 'turn'].includes(msg.op)) {
-			const report = await health();
-			if (
-				blocked() ||
-				report.sessions + reservations >= state.maxSessions ||
-				mbps >= state.capacity ||
-				(msg.op === 'turn' ? report.turnLoad : report.load) >= 1 ||
-				!report[msg.op === 'turn' ? 'turn' : 'sfu']
-			)
-				throw Error();
-		}
-		if (msg.op === 'turn') {
-			const ttl = Math.min(3300, Math.floor((msg.expires - Date.now()) / 1000));
-			const username = Math.floor(msg.expires / 1000) + ':' + randomBytes(16).toString('hex');
-			leases.set(username, msg.expires);
-			return {
-				ttl,
-				username,
-				credential: createHmac('sha1', turnKey).update(username).digest('base64'),
-			};
-		}
-		if (!['session', 'tracks/new', 'renegotiate'].includes(msg.op)) throw Error();
-		if (msg.op === 'session') reservations++;
-		try {
-			return await control(origin, msg, 7000);
-		} finally {
-			if (msg.op === 'session') reservations--;
-		}
+		if (['session', 'turn'].includes(msg.op)) return admission.start(msg);
+		if (!['tracks/new', 'renegotiate'].includes(msg.op)) throw Error();
+		return control(origin, msg, 7000);
 	},
 });
