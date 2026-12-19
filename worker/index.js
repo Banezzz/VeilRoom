@@ -1,4 +1,4 @@
-import { cascadeStandby, checkInterruption, retryStandby, standbyTarget } from './route-recovery.js';
+import { reserveStandby, cascadeStandby, checkInterruption, retryStandby, standbyTarget } from './route-recovery.js';
 import { roomCandidates } from './directory.js';
 import {deflateSync,inflateSync} from 'fflate';
 import {findSource,topology,routeSet,maintenanceTarget,recoveryTarget} from './topology.js';
@@ -61,7 +61,7 @@ const CONTENT_SECURITY_POLICY = [
 	"font-src 'self' data: https://fonts.gstatic.com",
 	"img-src 'self' data: blob:",
 	"media-src 'self' data: blob:",
-	"connect-src 'self' wss: ws: https://cdn.jsdelivr.net https://cloudflareinsights.com https://api.github.com/repos/"
+	"connect-src 'self' wss: ws: https://cloudflareinsights.com https://api.github.com/repos/"
 ].join('; ');
 
 const SECURITY_HEADERS = {
@@ -614,7 +614,7 @@ export class ChatRoom {
 					if (split.size > 1) {
 						const spare = cascadeStandby(room, all);
 						if (spare) {
-							this.meetings.migrate(channel, meetingId, mediaRoute, spare, 'standby');
+							reserveStandby(this.meetings, channel, room, all, spare);
 							return;
 						}
 					}
@@ -635,7 +635,7 @@ export class ChatRoom {
 							this.meetings.migrate(channel, meetingId, mediaRoute, preferred, 'quality');
 						} else {
 							const standby = standbyTarget(room, reports, retry);
-							if (standby) this.meetings.migrate(channel, meetingId, mediaRoute, standby, 'standby');
+							if (standby) reserveStandby(this.meetings, channel, room, reports, standby);
 						}
 					}
 				} else if (

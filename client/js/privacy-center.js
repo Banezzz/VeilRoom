@@ -121,7 +121,12 @@ function showState() {
 		[
 			t('通话连接', 'Transport'),
 			live
-				? route + (current.standbyReady ? t(' · 备用线路已就绪', ' · Standby ready') : '')
+				? route +
+					(current.standbyReady === 2
+						? t(' · 两条备用线路已就绪', ' · Two standby routes ready')
+						: current.standbyReady
+							? t(' · 备用线路已就绪', ' · Standby ready')
+							: '')
 				: t('未加入', 'Not joined'),
 		],
 		[

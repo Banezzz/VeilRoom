@@ -1,6 +1,6 @@
 {
   "name": "veilroom",
-  "version": "3.6.0",
+  "version": "3.7.0",
   "type": "module",
   "description": "VeilRoom · 支持混合后量子密钥交换的端到端加密聊天、音视频会议与屏幕共享",
   "main": "worker/index.js",
@@ -55,7 +55,8 @@
     "@sapphi-red/web-noise-suppressor": "0.4.2",
     "buffer": "^6.0.3",
     "dompurify": "^3.5.1",
-    "emoji-picker-element": "^1.26.3",
+    "emoji-picker-element": "1.26.3",
+    "emoji-picker-element-data": "1.9.0",
     "fflate": "^0.8.3",
     "qrcode": "1.5.4"
   }

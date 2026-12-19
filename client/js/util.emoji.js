@@ -4,7 +4,8 @@ import {
 	$,
 	on
 } from './util.dom.js';
-import 'emoji-picker-element';
+import Picker from 'emoji-picker-element/picker.js';
+import { emojiCatalog } from './emoji-catalog.js';
 // Add emoji picker styles to document
 // 向文档添加 emoji 选择器样式
 const addEmojiPickerStyles = () => {
@@ -27,36 +28,48 @@ export function setupEmojiPicker({
 		addEmojiPickerStyles();
 		const oldPicker = $('emoji-picker', btn.parentNode);
 		if (oldPicker) oldPicker.remove();
-		const picker = document.createElement('emoji-picker');
-		picker.style.display = 'none';
-		btn.parentNode.style.position = 'relative';
-		btn.parentNode.appendChild(picker);
-		// Emoji click event
-		// 监听 emoji 点击事件
-		picker.addEventListener('emoji-click', event => {
-			insertEmoji(input, event.detail.unicode);
-			hidePickerWithAnimation();
-		});
-		
+		let picker, hideTimer;
+		function createPicker() {
+			const dataSource = __VEILROOM_EMOJI__.source;
+			const database = emojiCatalog(__VEILROOM_EMOJI__);
+			// The pinned picker reuses the constructor database if its locale
+			// and dataSource agree. Never initialize its persistent default.
+			const element = new Picker({ locale: database.locale, dataSource, database });
+			btn.parentNode.style.position = 'relative';
+			btn.parentNode.appendChild(element);
+			element.addEventListener('emoji-click', event => {
+				insertEmoji(input, event.detail.unicode);
+				hidePickerWithAnimation();
+			});
+			return element;
+		}
+
 		function showPickerWithAnimation() {
+			clearTimeout(hideTimer);
+			if (picker?.database.failed) {
+				picker.remove();
+				picker = null;
+			}
+			if (!picker) picker = createPicker();
 			picker.style.display = 'block';
 			// 强制触发重绘，然后添加打开动画
 			picker.offsetHeight; // 强制重绘
 			picker.classList.add('show');
 		}
-		
+
 		function hidePickerWithAnimation() {
+			if (!picker?.classList.contains('show')) return;
 			picker.classList.remove('show');
-			setTimeout(() => {
+			hideTimer = setTimeout(() => {
 				picker.style.display = 'none';
 			}, 300);
 		}
-		
+
 		// Button click toggles picker
 		// 按钮点击切换选择器显示
 		on(btn, 'click', (ev) => {
 			ev.stopPropagation();
-			if (picker.style.display === 'none') {
+			if (!picker?.classList.contains('show')) {
 				showPickerWithAnimation();
 			} else {
 				hidePickerWithAnimation();
@@ -65,8 +78,8 @@ export function setupEmojiPicker({
 		// Hide picker when clicking outside
 		// 点击外部隐藏选择器
 		on(document, 'click', (ev) => {
-			if (!picker.contains(ev.target) && ev.target !== btn) {
-		hidePickerWithAnimation();
+			if (picker && !picker.contains(ev.target) && !btn.contains(ev.target)) {
+				hidePickerWithAnimation();
 			}
 		});
 	} catch (error) {

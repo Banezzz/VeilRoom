@@ -271,6 +271,7 @@ export function roomCandidates(pool, room) {
 	if (!globalPool(pool)) return pool.nodes;
 	const pinned = new Set([room.meta.mediaRoute]);
 	if (room.meta.preparing?.reason === 'standby') pinned.add(room.meta.preparing.to);
+	if (room.meta.alternate) pinned.add(room.meta.alternate.to);
 	const scores = {};
 	for (const member of room.members.values()) {
 		const l = member.lease;

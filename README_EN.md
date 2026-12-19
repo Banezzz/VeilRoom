@@ -1,4 +1,4 @@
-# VeilRoom 3.6.0
+# VeilRoom 3.7.0
 
 [简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author Banezzz](https://github.com/Banezzz)
 
@@ -27,6 +27,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 - **Connection and delivery.** Tap the title to see the full room name. The relay status is separate from authenticated peer connections. Messages without connected recipients are marked local only. If authentication fails, check passwords over a trusted channel. Connection status gives no read receipts.
 - **Notifications and preferences.** Desktop notifications default to off. Enabling them gives generic alerts. Public text and filenames require separate preview consent and can appear on lock screens or in notification history. Private content always stays hidden. When browser storage is unavailable preferences are temporary. Check identities again after reconnecting.
 
+- **Emoji picker.** The chat emoji picker loads a pinned, digest-checked catalog from the same site on first use. Favorites and skin tone stay in memory. Existing IndexedDB data from previous releases is left untouched.
 - **Replies and reactions.** Use the message menu to reply, react or pin on this device. Replies reference an ID. A recipient without the original cannot reconstruct the quote. Private interactions stay between the original peers.
 - **Search & media.** Search retained messages locally, filter files, photos and links, or jump to unread content. The meeting sidebar and room share unread state. Only messages visible in the focused window are marked read. Close an image using Escape, the backdrop or the close button.
 - **Retry.** Senders can retry failed transfers while the original recipients remain online. Group file recipients are fixed to authenticated peers when the picker opens. A membership or safety number change during reading, compression, volume transfer or retry stops further sends. Review recipients and select the file again. Already sent volumes cannot be recalled. Expiry or cleanup removes associated previews, pins and retry controls.
@@ -38,7 +39,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 - **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
 - **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` supports `fflate` workers and same-origin media encryption workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
-## Security Architecture (v3.6.0)
+## Security Architecture (v3.7.0)
 
 VeilRoom separates end-to-end content protection from the encrypted client-to-relay channel. Both use `@noble/*` for hybrid key agreement.
 
@@ -134,7 +135,7 @@ Limits include the initiator and apply to the call only. In a ten-person call ea
 
 - An enabled probe can run again as quality degrades or periodically during the call. Live diagnostics include round-trip time, loss, jitter, resolution and probable bottlenecks. Automatic layouts follow the active speaker while respecting explicit pins.
 - Compatible self-hosted nodes receive two independently encrypted VP8 camera tracks, each with its own key and counter. Gallery tiles, document mode and constrained paths can select the smaller stream. Audio and presentations take priority over cameras.
-- **Fast failover.** For multi-node private SFU calls, preflight offers path tests and fast failover, both checked by default. With unanimous consent and spare capacity, a meeting can preconnect one measured private SFU. It sees the connection IP and consumes sessions and a small amount of control traffic. Capture tracks stay detached from its senders until promotion. Look for “Standby ready” under Transport in the privacy panel. Without a ready spare, clients must reconnect. TURN can also trigger early route checks and never silently switches to direct.
+- **Fast failover.** For multi-node private SFU calls, preflight offers path tests and fast failover, both checked by default. With unanimous consent and spare capacity, a meeting can preconnect up to two measured private SFUs. A client that only supports one spare limits the room to one. Each spare sees the connection IP and consumes sessions and a small amount of control traffic. Capture tracks stay detached from its senders until promotion. Check the number of ready routes under Transport in the privacy panel. Without a ready spare, clients must reconnect. TURN can also trigger early route checks and never silently switches to direct.
 - During media-only outages, direct and relay peers retry ICE. SFU publishing can restart twice within the existing session allowance using new keys and session identities. Severe congestion can temporarily reduce the resolution of a large SFU presentation on automatic quality. Managed recovery retries a temporary TURN server failure once. Admission failures and quota refusals require attention.
 - Presentation receipts clear during reconnection. A returning presenter waits for the old seat to clear before requesting it again. Mute and pause remain in effect. A previously working TURN pair with no usable replacement candidates may request one fresh configuration under the same admission and quota. Relay-only policy still applies.
 - Short managed-call interruptions suspend media for up to 20 seconds. Recovery requires admission to the same meeting. Direct calls need fresh consent. Reloading discards credentials and requires signing into the room again. A recent reload can reopen preflight for confirmation. A newly available microphone recovers muted. Camera restart requires confirmation.
@@ -342,6 +343,8 @@ git fetch origin
 2. Choose **Compare with GitHub**. The browser checks the public commit status and main revision on GitHub and fetches about 13 MB of client files from this site. GitHub sees your IP, site origin, public repository and commit. Verification requests omit cookies, page paths, invitation fragments and room data. Opening the dialog alone makes no GitHub requests.
 3. **Client files match** means the fetched manifest matches the SHA-256 published by GitHub Actions. The check compares file lengths and hashes and checks the page’s script and style references. The current main revision is checked separately. Open **Build run** to compare the digest. A different revision could reflect a deployment in progress or an older open tab. Missing evidence, rate limits and network errors do not count as a match. If files differ, pause sensitive sharing and recheck after ending the meeting and refreshing.
 
+New Workers builds include a manifest template in the page. The browser verifier and CLI reconstruct the manifest from the same HTML response and check it against GitHub Actions and the actual assets. Independent requests to the legacy `/build-proof.json` endpoint can still straddle a rollout. An old open tab can report a version change until refreshed.
+
 **Independent verification.** An altered page could fake its own result. For sensitive meetings, go directly to GitHub on another trusted device, review the code and build a clean checkout with Node 22. The command below checks the latest main. To check an earlier release, replace `main` in the switch command with an independently confirmed full commit ID. Supply only the site origin. Never paste an invitation.
 
 ```bash
@@ -390,6 +393,8 @@ GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), using
 Use `npm run verify:e2e -- --voice --calls` to combine audio and video checks in a single local run.
 
 Run `node scripts/verify-microphone.mjs` after building with `PLAYWRIGHT_MODULE` pointing to a Playwright installation with WebKit and Chromium. Set `CHROME_BIN` to use an installed Chrome. Synthetic input covers permission delays, interruption, silent input, retry and capture disposal. Check the physical microphone separately in iPhone Safari.
+
+On macOS, run `node scripts/verify-compatibility.mjs "Desktop Safari"` and `node scripts/verify-compatibility.mjs iPhone` with Playwright 1.66.0 and WebKit 2405. Two separate browser processes use mock capture devices and verify a nominated host pair, audio energy and decoded video. This does not replace testing on an actual iPhone.
 
 With the corresponding browsers installed, run `node scripts/verify-microphone.mjs firefox webkit chromium` for all three engines. Run `node scripts/verify-compatibility.mjs Firefox` to verify rising audio energy, decoded video frames and playback clocks at both ends. Headless Linux needs a working audio clock such as a virtual PulseAudio sink. Run `node tests/unit/local-effects-browser.js webkit` or substitute `firefox` to check denoising, mute and cleanup.
 

@@ -1,5 +1,6 @@
 // A browser can request an early health check, never choose a destination.
 // Keep these short-lived checks out of socket attachments and room snapshots.
+import { pendingPlans } from '../shared/meeting.js';
 import { freshProbe } from './probes.js';
 import { providers, eligible, inspectPool } from './providers.js';
 import { roomCandidates } from './directory.js';
@@ -45,6 +46,7 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 	if (nodes.length < 2 || current.length !== paths.size) return;
 	const scope = split ? meetingId : undefined;
 	const failed = (r) => !eligible(r, kind, true) || (split && r.bridgeFailure);
+	const started = Date.now();
 	const initial = await inspectPool(current, { scope, timeoutMs: 1050 });
 	const bad = new Set(initial.filter(failed).map((r) => r.id));
 	if (!bad.size || !active()) return;
@@ -52,18 +54,21 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 	// On inconclusive evidence leave the existing route and normal polling intact.
 	const reserves = nodes.filter((n) => !paths.has(n.id));
 	// A slow, unrelated candidate must not hold up a verified ready spare.
-	const readyId = room.meta.preparing?.ready ? room.meta.preparing.to : null;
-	const warm = reserves.find((n) => n.id === readyId);
-	const spareChecks = inspectPool(warm ? [warm] : reserves, {
+	const readyIds = pendingPlans(room.meta)
+		.filter((p) => p.ready)
+		.map((p) => p.to);
+	const warm = reserves.filter((n) => readyIds.includes(n.id));
+	const spareChecks = inspectPool(warm.length ? warm : reserves, {
 		scope,
 		// This runs in parallel with confirmation. An intercontinental reply
 		// can take longer than the initial outage probe, even on a live spare.
-		timeoutMs: warm ? 2000 : 1800,
+		timeoutMs: warm.length ? 2000 : 1800,
 		concurrency: Math.max(2, 5 - current.length),
 	});
 	const [confirmed, spare] = await Promise.all([
 		(async () => {
-			await new Promise((resolve) => setTimeout(resolve, 220));
+			const delay = 220 - (Date.now() - started);
+			if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
 			if (!active()) return [];
 			return inspectPool(current, { scope, timeoutMs: 1400, concurrency: 3 });
 		})(),
@@ -77,22 +82,20 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 		eligible(r, kind) &&
 		r.mbps + seats * (kind === 'sfu' ? 3 : 1) <= r.capacity;
 	const reports = [...confirmed, ...spare];
-	const ready =
-		readyId &&
-		room.meta.preparing?.ready &&
-		room.meta.preparing.to === readyId &&
-		reports.some((r) => r.id === readyId && fits(r));
-	if (warm && !ready) {
+	const ready = pendingPlans(room.meta).find(
+		(p) => p.ready && p.until > Date.now() && reports.some((r) => r.id === p.to && fits(r))
+	);
+	if (warm.length && !ready) {
 		reports.push(
 			...(await inspectPool(
-				reserves.filter((n) => n !== warm),
+				reserves.filter((n) => !warm.includes(n)),
 				{ scope, timeoutMs: 1500 }
 			))
 		);
 		if (!active() || seats !== [...room.members.values()].filter((m) => m.lease).length) return;
 	}
 	const target = ready
-		? readyId
+		? ready.to
 		: recoveryTarget(room, reports.filter(fits), split ? undefined : mediaRoute);
 	if (!target) return;
 	meetings.migrate(
@@ -139,6 +142,29 @@ export function standbyTarget(room, reports, retry = false) {
 	const seats = [...room.members.values()].map((m) => m.lease).filter(Boolean);
 	if (seats.length < 2 || !seats.every((s) => s.warm && s.standby && s.until > Date.now() + 120000))
 		return;
+	const target = chooseStandby(room, reports, seats);
+	if (!target && !retry && reports.some((n) => !n.ok))
+		retries.set(room, { id: meta.meetingId, at: Date.now() + 20000 });
+	else retries.delete(room);
+	return target;
+}
+
+// Never expand the scope of an older client's single-spare consent.
+export function reserveStandby(meetings, channel, room, reports, first) {
+	const { meetingId, mediaRoute } = room.meta;
+	const seats = [...room.members.values()].map((m) => m.lease).filter(Boolean);
+	const alternate = seats.every((s) => s.dual)
+		? chooseStandby(
+				room,
+				reports.filter((n) => n.id !== first),
+				seats
+			)
+		: undefined;
+	return meetings.migrate(channel, meetingId, mediaRoute, first, 'standby', undefined, alternate);
+}
+
+function chooseStandby(room, reports, seats) {
+	const { meta } = room;
 	const spare = reports.filter(
 		(n) =>
 			n.verified &&
@@ -158,8 +184,5 @@ export function standbyTarget(room, reports, retry = false) {
 			spare.filter((n) => !used.has(n.id))
 		) ||
 		(used.size > 1 && recoveryTarget(room, spare, meta.mediaRoute));
-	if (!target && !retry && reports.some((n) => !n.ok))
-		retries.set(room, { id: meta.meetingId, at: Date.now() + 20000 });
-	else retries.delete(room);
 	return target;
 }

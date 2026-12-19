@@ -1,3 +1,4 @@
+import { mediaSeat } from '../shared/meeting.js';
 // Only compute a split when every seat has fresh measurements and the operator
 // supplied a link cost for each pair. No client can select a relay address.
 import { signedRequest } from '../shared/media-gateway.js';
@@ -103,11 +104,8 @@ export function bridgeTracks(nodes, room, ticket, destination, tracks) {
 }
 export function findSource(room, ticket, sid) {
 	if (!room || !ticket.meetingId) return;
-	const staged =
-		room.meta.preparing?.id === ticket.meetingId && room.meta.preparing.until > Date.now();
-	if (!staged && room.meta.meetingId !== ticket.meetingId) return;
-	for (const [id, m] of room.members) {
-		const l = staged ? m.next : m.lease;
+	for (const [id] of room.members) {
+		const l=mediaSeat(room, { meetingId:ticket.meetingId,mode:room.meta.mode,memberId:id })?.lease;
 		if (id !== ticket.memberId && l?.until > Date.now() && l.sessions.includes(sid))
 			return {
 				id: l.route || room.meta.mediaRoute || 'cloud',

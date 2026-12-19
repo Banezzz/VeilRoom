@@ -152,7 +152,12 @@ export function createRoomCall(room, render, available) {
 			roomName: room.roomName,
 			selfId: self(),
 			meeting,
-			standbyReady: !!(meeting?.standbyReady && s?.warm?.standby && s.warm.sfu?.connected()),
+			standbyReady:
+				meeting?.standbyReady && s
+					? (meeting.readyPaths || [meeting.preparing]).filter((id) =>
+							s.warming.get(id)?.sfu?.connected()
+						).length
+					: 0,
 			isOwner: owner(),
 			invitation: room.invitation,
 			collab: s?.collab,
@@ -411,6 +416,7 @@ export function createRoomCall(room, render, available) {
 				meetingId: s.meetingId,
 				warm: true,
 				standby: s.standby,
+				spareLimit: s.standby ? 2 : 0,
 			});
 			if (session !== s || !s.suspended) return;
 			if (
@@ -444,7 +450,7 @@ export function createRoomCall(room, render, available) {
 	}
 	function networkChange() {
 		const s = active();
-		if (!s || s.suspended || s.reconnecting || (s.warm && !s.warm.standby)) return;
+		if (!s || s.suspended || s.reconnecting || moving(s)) return;
 		clearTimeout(s.linkTimer);
 		s.linkTimer = setTimeout(() => {
 			if (session !== s || s.suspended) return;
@@ -465,14 +471,14 @@ export function createRoomCall(room, render, available) {
 	}
 	function transports(s) {
 		return s.sfu
-			? [s.sfu, s.warm?.sfu].filter(Boolean)
+			? [s.sfu, ...Array.from(s.warming.values(), (w) => w.sfu)].filter(Boolean)
 			: [...s.peers.values()].map((p) => p.link).filter(Boolean);
 	}
 	function fanout(s, method, ...args) {
 		return Promise.all(
 			transports(s).map((t) => {
-				const w = s.warm;
-				if (w?.standby && w.sfu === t) {
+				const w = [...s.warming.values()].find((x) => x.sfu === t);
+				if (w?.standby) {
 					if (method === 'renew') return;
 					// A broken spare must never interrupt the live meeting.
 					void Promise.resolve(t[method](...args)).catch(() => rejectWarm(s, w));
@@ -493,7 +499,7 @@ export function createRoomCall(room, render, available) {
 		if (
 			!s?.measure ||
 			s.retesting ||
-			(s.warm && !s.warm.standby) ||
+			moving(s) ||
 			s.reconnecting ||
 			s.phase !== 'active' ||
 			Date.now() - s.lastProbe < 90000
@@ -528,7 +534,7 @@ export function createRoomCall(room, render, available) {
 			);
 		}
 		p.quality = report;
-		if ((!s.warm || s.warm.standby) && !s.reconnecting && s.measure) {
+		if (!moving(s) && !s.reconnecting && s.measure) {
 			p.badSamples = degraded ? (p.badSamples || 0) + 1 : 0;
 			if (p.badSamples >= 3 || Date.now() - s.lastProbe > 135000) retest(s);
 		}
@@ -594,24 +600,35 @@ export function createRoomCall(room, render, available) {
 			if (valid()) fail(s, networkError());
 		}
 	}
-	function clearWarm(s) {
-		const w = s.warm;
-		if (!w) return;
-		s.warm = null;
+	function moving(s) {
+		return [...s.warming.values()].some((w) => !w.standby);
+	}
+	function clearWarm(s, keep = []) {
+		for (const w of s.warming.values()) if (!keep.includes(w.id)) closeWarm(s, w);
+	}
+	function closeWarm(s, w) {
+		s.warming.delete(w.id);
 		clearTimeout(w.timer);
 		w.sfu?.close();
 		w.queue.length = 0;
 	}
 	function rejectWarm(s, w) {
-		if (session !== s || s.warm !== w) return;
-		clearWarm(s);
+		if (session !== s || s.warming.get(w.id) !== w) return;
+		closeWarm(s, w);
 		controller
 			.command('prepared', { next: w.id, meetingId: s.meetingId, ready: false })
 			.catch(() => {});
 	}
 	async function warmRoute(s, id, event) {
-		if (s.warm || !event.token || !id || (event.standby && !s.standby)) return;
-		const w = (s.warm = {
+		if (
+			s.warming.has(id) ||
+			s.warming.size >= 2 ||
+			!event.token ||
+			!id ||
+			(event.standby && !s.standby)
+		)
+			return;
+		const w = {
 			id,
 			token: event.token,
 			standby: event.standby === true,
@@ -621,22 +638,23 @@ export function createRoomCall(room, render, available) {
 			streams: new Map(),
 			screens: new Map(),
 			heard: new Set(),
-		});
+		};
+		s.warming.set(id, w);
 		w.timer = setTimeout(() => rejectWarm(s, w), 24000);
 		try {
 			await startSFU(s, w);
-			if (s.warm !== w) return;
+			if (s.warming.get(w.id) !== w) return;
 			for (const key of s.peers.keys()) w.sfu.add(key);
 			if (s.focus && s.selected) w.sfu.focus(s.selected);
 			w.ready = true;
 			for (const [key, data] of w.queue.splice(0)) w.sfu.receive(key, data);
-			while (s.warm === w) {
+			while (s.warming.get(w.id) === w) {
 				const participants = controller.state?.participants || [];
 				if (
 					participants.every((key) => key === self() || w.heard.has(key)) &&
 					(await w.sfu.verified())
 				) {
-					if (s.warm !== w) return;
+					if (s.warming.get(w.id) !== w) return;
 					await controller.command('prepared', { next: id, meetingId: s.meetingId, ready: true });
 					if (w.standby) clearTimeout(w.timer);
 					return;
@@ -648,14 +666,15 @@ export function createRoomCall(room, render, available) {
 		}
 	}
 	function promote(s, next) {
-		const w = s.warm;
-		if (!w?.ready || w.id !== next.meetingId || (w.standby && !w.sfu.connected())) return false;
+		const w = s.warming.get(next.meetingId);
+		if (!w?.ready || (w.standby && !w.sfu.connected())) return false;
 		const old = s.sfu;
 		w.active = true;
 		clearTimeout(w.timer);
 		s.sfu = w.sfu;
 		if (w.standby) w.sfu.activate(s.stream, s.screenStream);
-		s.warm = null;
+		s.warming.delete(w.id);
+		clearWarm(s);
 		s.meetingId = w.id;
 		clearTimeout(s.retryTimer);
 		s.token = w.token;
@@ -688,12 +707,18 @@ export function createRoomCall(room, render, available) {
 			return;
 		}
 		if (s?.phase === 'active' && s.seated && event === 'prepare' && detail?.token) {
-			if (s.warm && s.warm.id !== next.preparing) clearWarm(s);
+			clearWarm(s, [next.preparing, next.alternate]);
 			void warmRoute(s, next.preparing, detail);
+			if (next.alternate && detail.standby && detail.alternateToken)
+				void warmRoute(s, next.alternate, {
+					standby: true,
+					token: detail.alternateToken,
+					remaining: detail.remaining,
+				});
 			return;
 		}
 		if (s && event === 'promote' && next.participants.includes(self()) && promote(s, next)) return;
-		if (s?.warm && s.warm.id !== next?.preparing) clearWarm(s);
+		if (s?.warming.size) clearWarm(s, [next?.preparing, next?.alternate]);
 		if (previous?.meetingId !== next?.meetingId) invites.clear();
 		if (
 			(event === 'reroute' || event === 'promote') &&
@@ -995,8 +1020,8 @@ export function createRoomCall(room, render, available) {
 			peer.confirmedRevision = s.shareRevision;
 			render();
 		}
-		if (type === 'warm' && s.warm && data?.id === s.warm.id) {
-			const w = s.warm;
+		if (type === 'warm' && s.warming.has(data?.id)) {
+			const w = s.warming.get(data.id);
 			if (!w.ready) {
 				if (w.queue.length < 96) w.queue.push([id, data.offer]);
 				return;
@@ -1104,7 +1129,7 @@ export function createRoomCall(room, render, available) {
 			!s.seated ||
 			s.phase !== 'active' ||
 			s.suspended ||
-			(s.warm && !s.warm.standby) ||
+			moving(s) ||
 			s.mode.endsWith('direct') ||
 			navigator.onLine === false ||
 			s.meetingId !== controller.state?.meetingId
@@ -1127,7 +1152,9 @@ export function createRoomCall(room, render, available) {
 	async function startSFU(s, w, parallel = false) {
 		const generation = w?.id || s.meetingId;
 		const current = () =>
-			session === s && !s.suspended && (s.meetingId === generation || (!!w && s.warm === w));
+			session === s &&
+			!s.suspended &&
+			(s.meetingId === generation || (!!w && s.warming.get(w.id) === w));
 		if (!current()) return;
 		const sfu = await createSFU({
 			selfId: s.local.id,
@@ -1271,6 +1298,7 @@ export function createRoomCall(room, render, available) {
 			nonce: crypto.randomUUID(),
 			abort: new AbortController(),
 			peers: new Map(),
+			warming: new Map(),
 			meter: speakerMeter(),
 			visible: true,
 			qualityMode: available.quality || 'auto',
@@ -1307,6 +1335,7 @@ export function createRoomCall(room, render, available) {
 				meetingId: m.meetingId,
 				warm: true,
 				standby: s.standby,
+				spareLimit: s.standby ? 2 : 0,
 			});
 			if (aborted()) return;
 			s.meetingId = ticket.state.meetingId;
@@ -1343,7 +1372,7 @@ export function createRoomCall(room, render, available) {
 							s.config = next;
 							await fanout(s, 'renew', next);
 						} else {
-							if (s.warm?.standby) rejectWarm(s, s.warm);
+							for (const w of s.warming.values()) if (w.standby) rejectWarm(s, w);
 							s.sfu?.renew(token);
 						}
 						if (valid()) s.token = token;

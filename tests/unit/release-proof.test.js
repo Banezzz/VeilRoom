@@ -188,3 +188,61 @@ it('retries changed bytes even at the expected length when a stale location answ
 	expect(await verifyRelease(build, origin)).toMatchObject({ state: 'match' });
 	expect(attempts).toBe(2);
 });
+
+async function serveEmbedded() {
+	const identity = { ...build, embedded: true };
+	const encode = (text) => new TextEncoder().encode(text);
+	const css = 'p{display:block}';
+	const style = { path: 'assets/app.css', bytes: css.length, sha256: await digest(encode(css)) };
+	const template = {
+		schema: 1,
+		...identity,
+		entry: { script: 'a'.repeat(43) + '=', style: 'b'.repeat(43) + '=' },
+		files: [style, null],
+	};
+	const html = '<meta name="veilroom-proof" content="' + btoa(JSON.stringify(template)) + '">你好';
+	const index = {
+		path: 'index.html',
+		sha256: await digest(encode(html)),
+		bytes: encode(html).length,
+	};
+	const expected = await digest(encode(JSON.stringify({ ...template, files: [style, index] })));
+	const fetcher = await serve({ record: { description: 'sha256:' + expected } });
+	const normal = fetcher.getMockImplementation();
+	let response = html;
+	fetcher.mockImplementation((url) => {
+		if (url === origin + '/') return new Response(response);
+		if (url.endsWith('/assets/app.css')) return new Response(css);
+		return normal(url);
+	});
+	return { identity, html, fetcher, replace: (value) => (response = value) };
+}
+
+it('uses the verified document for both its manifest and its live page check during edge skew', async () => {
+	const { identity, html, fetcher } = await serveEmbedded();
+	const page = vi.fn(async (doc) => doc === html);
+	expect(await verifyRelease(identity, origin, undefined, undefined, page)).toMatchObject({
+		state: 'match',
+		total: 2,
+	});
+	expect(page).toHaveBeenCalledTimes(1);
+	expect(fetcher.mock.calls.map(([url]) => url).filter((url) => url.startsWith(origin))).toEqual([
+		origin + '/',
+		origin + '/assets/app.css',
+	]);
+});
+
+it('fails closed before fetching assets when the embedded document differs or the proof is missing', async () => {
+	const { identity, html, fetcher, replace } = await serveEmbedded();
+	replace(html + ' ');
+	expect(await verifyRelease(identity, origin)).toMatchObject({
+		state: 'mismatch',
+		file: 'index.html',
+	});
+	replace('<html></html>');
+	expect(await verifyRelease(identity, origin)).toMatchObject({ state: 'invalid' });
+	expect(fetcher.mock.calls.map(([url]) => url).filter((url) => url.startsWith(origin))).toEqual([
+		origin + '/',
+		origin + '/',
+	]);
+});

@@ -20,6 +20,10 @@ const sourceDir = new URL('./client/public/effects/', import.meta.url);
 for (const name of readdirSync(sourceDir).sort()) include(name, readFileSync(new URL(name, sourceDir)));
 for (const [name, bytes] of effects) include(name, bytes);
 const group = digest.digest('hex').slice(0, 32);
+const emojiDir = new URL('./node_modules/emoji-picker-element-data/', import.meta.url);
+const emoji = readFileSync(new URL('en/emojibase/data.json', emojiDir));
+const emojiHash = createHash('sha256').update(emoji).digest('hex');
+const emojiFile = 'assets/emoji-' + emojiHash.slice(0, 32) + '.json';
 
 export default defineConfig(({ mode }) => ({
 	// Root directory
@@ -30,7 +34,26 @@ export default defineConfig(({ mode }) => ({
 	base: './',
 	// Plugins
 	// 插件
+	define: {
+		__VEILROOM_EMOJI__: JSON.stringify({ source: '/' + emojiFile, sha256: emojiHash })
+	},
 	plugins: [buildProof(mode, group), {
+		name: 'local-emoji',
+		configureServer(server) {
+			server.middlewares.use('/' + emojiFile, (_, res) => {
+				res.setHeader('Content-Type', 'application/json');
+				res.end(emoji);
+			});
+		},
+		generateBundle() {
+			this.emitFile({ type: 'asset', fileName: emojiFile, source: emoji });
+			this.emitFile({
+				type: 'asset',
+				fileName: 'assets/emoji-LICENSE.txt',
+				source: readFileSync(new URL('LICENSE', emojiDir))
+			});
+		}
+	}, {
 		name: 'bundled-resources',
 		apply: 'build',
 		generateBundle() {

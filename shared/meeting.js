@@ -69,7 +69,11 @@ function snapshot(room) {
 		presenters: [...presenters],
 		directOnly: !!room.meta.directOnly,
 		preparing: room.meta.preparing?.id,
-		standbyReady: room.meta.preparing?.reason === 'standby' && room.meta.preparing.ready === true,
+		alternate: room.meta.alternate?.id,
+		standbyReady: !!room.meta.preparing?.ready || !!room.meta.alternate?.ready,
+		readyPaths: pendingPlans(room.meta)
+			.filter((p) => p.ready)
+			.map((p) => p.id),
 		inviteUntil: room.meta.invite?.e || 0,
 		authorized,
 		admitted: [],
@@ -92,29 +96,51 @@ function release(room, member) {
 	member.lease = null;
 }
 
-// Tickets for a prepared topology can address only that topology. They expire
-// with their original seat or sooner if preparation is abandoned.
+// Retain the original single-plan representation for hibernating rooms.
+// Both slots are independently revocable and addressed only by generation.
+export function pendingPlans(meta) {
+	return [meta.preparing, meta.alternate].filter(Boolean);
+}
+
+function pendingSeat(room, member, plan) {
+	return plan === room.meta.preparing ? member?.next : member?.alternate;
+}
+
 export function mediaSeat(room, ticket) {
 	const m = room?.meta,
 		member = room?.members?.get(ticket.memberId);
 	if (!member?.lease || m.mode !== ticket.mode) return;
 	if (m.meetingId === ticket.meetingId) return { meta: m, lease: member.lease };
-	if (m.preparing?.id === ticket.meetingId && m.preparing.until > Date.now() && member.next)
+	const p = pendingPlans(m).find((x) => x.id === ticket.meetingId);
+	if (!p || p.until <= Date.now()) return;
+	const lease = pendingSeat(room, member, p);
+	if (lease)
 		return {
-			meta: { ...m, meetingId: m.preparing.id, mediaRoute: m.preparing.to },
-			lease: member.next,
+			meta: { ...m, preparing: p, meetingId: p.id, mediaRoute: p.to },
+			lease,
 			preparing: true,
 		};
 }
-function abortPlan(room) {
-	const pending = room.meta.preparing;
-	if (!pending) return;
-	delete room.meta.preparing;
-	for (const member of room.members.values())
-		if (member.next) {
-			room.release?.({ ...room.meta, meetingId: pending.id, mediaRoute: pending.to }, member.next);
+function discardPlan(room, plan) {
+	const { meta } = room;
+	for (const member of room.members.values()) {
+		const lease = pendingSeat(room, member, plan);
+		if (!lease) continue;
+		room.release?.({ ...meta, meetingId: plan.id, mediaRoute: plan.to }, lease);
+		if (plan === meta.preparing) {
 			delete member.next;
+			if (member.alternate) member.next = member.alternate;
 		}
+		delete member.alternate;
+	}
+	if (plan === meta.preparing) {
+		delete meta.preparing;
+		if (meta.alternate) meta.preparing = meta.alternate;
+	}
+	delete meta.alternate;
+}
+function abortPlan(room) {
+	for (const p of pendingPlans(room.meta)) discardPlan(room, p);
 }
 function stop(room) {
 	abortPlan(room);
@@ -242,6 +268,7 @@ function admitParticipant(room, id, msg, backend) {
 			until: managed ? Date.now() + LEASE_MS : 0,
 			warm: msg.warm === true,
 			standby: msg.standby === true,
+			dual: msg.standby === true && msg.spareLimit === 2,
 			sessions: [],
 			turns: 0,
 		};
@@ -440,29 +467,32 @@ export class MeetingDirectory {
 	// Only the server's metering path may change the room transport guard.
 	// A direct meeting is never restarted or switched behind a user's back.
 	planActive(room) {
-		const p = room.meta.preparing;
-		if (!p) return false;
-		if (p.until > Date.now()) return p.reason !== 'standby';
-		abortPlan(room);
-		room.meta.lastMove = Date.now();
-		this.notify(room, { changed: true, event: 'abandon' });
-		return false;
+		const expired = pendingPlans(room.meta).filter((p) => p.until <= Date.now());
+		if (expired.length) {
+			for (const p of expired) discardPlan(room, p);
+			room.meta.lastMove = Date.now();
+			this.notify(room, { changed: true, event: 'abandon' });
+		}
+		return pendingPlans(room.meta).some((p) => p.reason !== 'standby');
 	}
 	settle(channel, id, msg) {
-		const room = this.rooms.get(channel),
-			p = room.meta.preparing,
-			member = room.members.get(id);
-		if (!p || p.id !== msg.next || !member?.next || msg.meetingId !== room.meta.meetingId)
-			return { error: 'stale' };
+		const room = this.rooms.get(channel);
+		const p = pendingPlans(room.meta).find((x) => x.id === msg.next);
+		const lease = p && pendingSeat(room, room.members.get(id), p);
+		if (!lease || msg.meetingId !== room.meta.meetingId) return { error: 'stale' };
 		if (!msg.ready || p.until <= Date.now()) {
-			abortPlan(room);
+			discardPlan(room, p);
 			room.meta.lastMove = Date.now();
 			return { changed: true, event: 'abandon' };
 		}
-		member.next.ready = true;
+		lease.ready = true;
 		const seats = Array.from(room.members.values()).filter(active);
-		if (!seats.every((m) => m.next?.ready)) return { changed: true };
-		if (!seats.every((m) => m.lease.until > Date.now() && m.next.until === m.lease.until)) {
+		if (!seats.every((m) => pendingSeat(room, m, p)?.ready)) return { changed: true };
+		if (
+			!seats.every(
+				(m) => m.lease.until > Date.now() && pendingSeat(room, m, p).until === m.lease.until
+			)
+		) {
 			abortPlan(room);
 			return { changed: true, event: 'abandon' };
 		}
@@ -494,7 +524,7 @@ export class MeetingDirectory {
 		this.observe?.(room, { from: p.from, to: p.to, reason: p.reason });
 		return { changed: true, event: 'promote' };
 	}
-	migrate(channel, expected, from, to, reason, plan) {
+	migrate(channel, expected, from, to, reason, plan, alternate) {
 		const r = this.rooms.get(channel),
 			m = r?.meta;
 		if (
@@ -513,15 +543,18 @@ export class MeetingDirectory {
 		}
 		const seats = Array.from(r.members.values()).filter(active);
 		if (m.preparing) {
-			const p = m.preparing;
-			if (p.reason !== 'standby' || reason === 'standby') return false;
+			if (m.preparing.reason !== 'standby' || reason === 'standby') return false;
+			const p = pendingPlans(m).find((x) => x.to === to);
 			if (
-				p.ready &&
-				p.to === to &&
+				p?.ready &&
 				p.until > Date.now() &&
 				!plan?.size &&
-				seats.every((x) => x.next?.ready && x.lease.until === x.next.until)
+				seats.every((x) => {
+					const next = pendingSeat(r, x, p);
+					return next?.ready && x.lease.until === next.until;
+				})
 			) {
+				for (const other of pendingPlans(m)) if (other !== p) discardPlan(r, other);
 				this.notify(r, this.promote(r, { ...p, reason }));
 				return true;
 			}
@@ -541,25 +574,38 @@ export class MeetingDirectory {
 		) {
 			const pending = { id: nonce(), from, to, reason, until: Date.now() + 28000 };
 			m.preparing = pending;
+			if (
+				reason === 'standby' &&
+				alternate &&
+				alternate !== from &&
+				alternate !== to &&
+				alternate !== 'cloud' &&
+				seats.every((x) => x.lease.dual)
+			)
+				m.alternate = { ...pending, id: nonce(), to: alternate };
 			for (const [id, member] of r.members) {
 				if (!active(member)) continue;
-				member.next = {
+				const reserve = (route) => ({
 					until: member.lease.until,
 					warm: member.lease.warm,
 					standby: member.lease.standby,
+					dual: member.lease.dual,
 					epoch: nonce(),
-					route: plan?.get(id) || to,
+					route,
 					sessions: [],
 					turns: 0,
 					recoveryUntil: pending.until,
-				};
+				});
+				member.next = reserve(plan?.get(id) || to);
+				if (m.alternate) member.alternate = reserve(m.alternate.to);
 			}
 			this.notify(r, { changed: true, event: 'prepare' });
 			return true;
 		}
 		for (const [id, member] of r.members) {
 			if (!active(member)) continue;
-			const { until, scores, sampledAt, probed, paths, warm, standby, probeAt } = member.lease;
+			const { until, scores, sampledAt, probed, paths, warm, standby, dual, probeAt } =
+				member.lease;
 			release(r, member);
 			member.lease = {
 				epoch: nonce(),
@@ -574,6 +620,7 @@ export class MeetingDirectory {
 				paths,
 				warm,
 				standby,
+				dual,
 				route: plan?.get(id) || to,
 			};
 		}
@@ -707,6 +754,13 @@ export class MeetingDirectory {
 				frame.event.token = this.backend.issue(id, { ...m, meetingId: m.preparing.id }, next);
 				frame.event.remaining = next.until - Date.now();
 				if (m.preparing.reason === 'standby') frame.event.standby = true;
+				const alternate = room.members.get(id).alternate;
+				if (m.alternate && alternate)
+					frame.event.alternateToken = this.backend.issue(
+						id,
+						{ ...m, meetingId: m.alternate.id },
+						alternate
+					);
 			}
 			this.send(id, frame);
 		}

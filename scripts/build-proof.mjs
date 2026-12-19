@@ -132,7 +132,7 @@ function embedEntry(dir, operator) {
 
 export function buildProof(mode, group) {
 	const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-	const identity = { ...buildIdentity(mode), version };
+	const identity = { ...buildIdentity(mode), version, embedded: mode === 'production' };
 	return {
 		name: 'veilroom-build-proof',
 		apply: 'build',
@@ -165,17 +165,29 @@ export function buildProof(mode, group) {
 					.map((entry) => relative(dir, join(entry.parentPath, entry.name)).split(sep).join('/'))
 					.filter((path) => !/^(?:usage\/|assets\/usage-|build-proof\.json$)/.test(path))
 					.sort();
-				const files = paths.map((path) => {
+				const describe = (path) => {
 					const bytes = readFileSync(join(dir, path));
 					return { path, sha256: sha256(bytes), bytes: bytes.length };
-				});
-				const proof = JSON.stringify({
+				};
+				// Avoid a self-reference: the template leaves one hole for the raw
+				// HTML bytes. Both verifiers fill it before comparing the CI digest.
+				const index = paths.indexOf('index.html');
+				const proof = {
 					schema: 1,
 					...identity,
 					entry: room,
-					files,
-				});
-				writeFileSync(join(dir, 'build-proof.json'), proof);
+					files: paths.map((path, i) => (i === index ? null : describe(path))),
+				};
+				const template = Buffer.from(JSON.stringify(proof)).toString('base64');
+				const file = join(dir, 'index.html');
+				const html = readFileSync(file, 'utf8');
+				const charset = '<meta charset="UTF-8">';
+				if (index < 0 || !html.includes(charset)) throw Error('Missing document or charset');
+				const tag = '<meta name="veilroom-proof" content="' + template + '">';
+				writeFileSync(file, html.replace(charset, charset + '\n\t' + tag));
+				proof.files[index] = describe('index.html');
+				// Continue publishing the original standalone format for CI and old tabs.
+				writeFileSync(join(dir, 'build-proof.json'), JSON.stringify(proof));
 				// Cloudflare consumes _headers at upload. Only X-VeilRoom-Build is a
 				// consistency hint only. GitHub's digest remains the trust anchor.
 				const headers = [
