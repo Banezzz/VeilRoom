@@ -12,7 +12,7 @@ const retries = new WeakMap();
 const placed = new WeakMap();
 const COOLDOWN = 5000;
 
-export async function checkInterruption(meetings, env, channel, memberId, meetingId) {
+export async function checkInterruption(meetings, env, channel, memberId, meetingId, deniedNode) {
 	const room = meetings.rooms.get(channel);
 	if (!room || !meetingId || room.meta.meetingId !== meetingId) return;
 	const { mediaRoute, mode } = room.meta;
@@ -27,8 +27,19 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 	)
 		return;
 	const previous = checks.get(room);
-	if (previous?.meetingId === meetingId && Date.now() - previous.at < COOLDOWN) return;
-	const state = { meetingId, at: Date.now() };
+	const denied =
+		!!deniedNode &&
+		mode.endsWith('sfu') &&
+		pendingPlans(room.meta).some((p) => p.reason === 'standby' && p.ready && p.until > Date.now());
+	if (deniedNode && !denied) return;
+	// One provider refusal may supersede an earlier browser-only alarm.
+	if (
+		previous?.meetingId === meetingId &&
+		Date.now() - previous.at < COOLDOWN &&
+		(!denied || previous.denied)
+	)
+		return;
+	const state = { meetingId, at: Date.now(), denied };
 	checks.set(room, state);
 	const active = () =>
 		meetings.rooms.get(channel) === room &&
@@ -46,7 +57,13 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 	const current = nodes.filter((n) => paths.has(n.id));
 	if (nodes.length < 2 || current.length !== paths.size) return;
 	const scope = split ? meetingId : undefined;
-	const failed = (r) => !eligible(r, kind, true) || (split && r.bridgeFailure);
+	const down = (r) => !eligible(r, kind, true) || (split && r.bridgeFailure);
+	const blocked = (r) =>
+		denied &&
+		r.id === deniedNode &&
+		r.verified &&
+		(r.load >= 1 || r.mbps >= r.capacity || r.sessions >= r.maxSessions);
+	const failed = (r) => down(r) || blocked(r);
 	const started = Date.now();
 	const initial = await inspectPool(current, { scope, timeoutMs: 1050 });
 	const bad = new Set(initial.filter(failed).map((r) => r.id));
@@ -84,6 +101,15 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 		r.mbps + seats * (kind === 'sfu' ? 3 : 1) <= r.capacity;
 	const reports = [...confirmed, ...spare];
 	const ready = readyTarget(room, reports, split ? undefined : mediaRoute);
+	// Capacity pressure alone never starts a cold migration. Only take over
+	// acknowledged private seats after two signed observations of the block.
+	const outage = confirmed.some((r) => down(r) && initial.some((a) => a.id === r.id && down(a)));
+	if (
+		!outage &&
+		(!ready ||
+			!confirmed.some((r) => blocked(r) && initial.some((a) => a.id === r.id && blocked(a))))
+	)
+		return;
 	if (warm.length && !ready) {
 		reports.push(
 			...(await inspectPool(

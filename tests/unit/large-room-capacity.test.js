@@ -238,3 +238,57 @@ it('replaces failed private handshakes without a third simultaneous spare or con
 	expect(move('n3')).toBe(true);
 	await openAll(tokens());
 });
+
+it.each(['sustained', 'transient', 'healthy', 'unsigned'])(
+	'checks %s gateway pressure after a real repair refusal',
+	async (scenario) => {
+		const { mac } = await import('../../shared/media-gateway.js');
+		const { MEDIA_DIGEST } = await import('../../shared/media-release.js');
+		const { room, r, reports, command, tickets } = setup(64);
+		const sessions = await openAll(tickets.sfu);
+		reserveStandby(room.meetings, channel, r, reports, 'n2');
+		const { meetingId, preparing } = r.meta;
+		for (let i = 0; i < 16; i++)
+			command('sfu', i, 'prepared', { meetingId, next: preparing.id, ready: true });
+		expect(preparing.ready).toBe(true);
+		let reads = 0;
+		const tasks = [];
+		room.state.waitUntil = (task) => tasks.push(task);
+		vi.stubGlobal('fetch', async (url, { body }) => {
+			const { nonce, payload } = JSON.parse(body);
+			if (payload.op !== 'health') return new Response(null, { status: 503 });
+			const n = nodes.find((x) => url === x.control + '/v1/control');
+			if (n.id === 'n1') reads++;
+			const load =
+				n.id === 'n1' && scenario !== 'healthy' && (scenario !== 'transient' || reads === 1)
+					? 1
+					: 0;
+			const raw = JSON.stringify({
+				...reports.find((x) => x.id === n.id),
+				usedGB: 0,
+				rooms: 1,
+				limitGB: 0,
+				uptime: 10,
+				load,
+				artifact: MEDIA_DIGEST,
+				originArtifact: MEDIA_DIGEST,
+			});
+			return new Response(raw, {
+				headers: {
+					'x-veil-response':
+						scenario === 'unsigned' ? 'invalid' : mac(n.key, 'reply:' + nonce + ':' + raw),
+				},
+			});
+		});
+		const result = await Promise.all(
+			[0, 1, 2].map((i) =>
+				call(tickets.sfu[i], sessions[2 * i].sessionId + '/ice', sessions[2 * i].ownerToken)
+			)
+		);
+		expect(result.map((x) => x.status)).toEqual([502, 502, 502]);
+		await vi.advanceTimersByTimeAsync(3000);
+		await Promise.all(tasks);
+		expect(r.meta.mediaRoute).toBe(scenario === 'sustained' ? 'n2' : 'n1');
+		if (scenario === 'sustained') expect(reads).toBe(2);
+	}
+);
