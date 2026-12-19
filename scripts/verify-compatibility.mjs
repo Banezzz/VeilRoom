@@ -1,5 +1,7 @@
 // Run after npm run build with an isolated Playwright installation.
 // Only the local Worker and synthetic sources are used, with no external STUN.
+// macOS WebKit direct tests require the verified mock-capture build shipped
+// with Playwright 1.66.0 (WebKit 2405). Do not use a system browser here.
 // Pass --mixed for Firefox and Chromium with both room creation orders.
 // --upgrade starts Firefox in listen-only mode before explicitly opening devices.
 import assert from 'node:assert/strict';
@@ -64,6 +66,9 @@ const local = loopback
 const origin = loopback ? 'http://localhost' : 'http://127.0.0.1:' + local.port;
 async function checkCollapsedCallBar(page) {
 	await page.waitForSelector('#call-panel[data-phase="idle"] #call-toggle[aria-expanded="false"]');
+	// A security notice can occupy a row for up to five seconds after a
+	// peer leaves. Measure the actual empty state without hiding a real gap.
+	await page.waitForSelector('#call-notice:empty', { state: 'attached', timeout: 6500 });
 	const gap = await page.evaluate(() => {
 		const chat = document.querySelector('#chat-area').getBoundingClientRect();
 		const bar = document.querySelector('#call-panel .call-bar').getBoundingClientRect();
@@ -224,10 +229,47 @@ function useFirefoxFakeCapture() {
 	};
 }
 
+// A canvas and oscillator do not enter WebKit's native capture state. In
+// that state two local WebKit instances may only see unpaired mDNS hosts.
+// Use the bundled headless mock cameras/microphones on explicit app capture.
+// No permission, capture or ICE changes are made in the application.
+function useWebKitMockCapture() {
+	const media = navigator.mediaDevices;
+	media.getUserMedia = async (options) => {
+		const stream = await MediaDevices.prototype.getUserMedia.call(media, options);
+		const tracks = stream.getTracks();
+		if (tracks.some((t) => !/^Mock (audio|video) device \d+$/.test(t.label))) {
+			for (const t of tracks) t.stop();
+			throw Error('Expected the Playwright WebKit mock devices');
+		}
+		window.checkMedia.captured.push(...tracks);
+		return stream;
+	};
+}
+
+async function directHostPair() {
+	for (const pc of window.checkMedia.peers) {
+		if (pc.connectionState !== 'connected') continue;
+		const stats = await pc.getStats();
+		for (const pair of stats.values()) {
+			if (
+				pair.type === 'candidate-pair' &&
+				pair.state === 'succeeded' &&
+				pair.nominated &&
+				stats.get(pair.localCandidateId)?.candidateType === 'host' &&
+				stats.get(pair.remoteCandidateId)?.candidateType === 'host'
+			)
+				return true;
+		}
+	}
+	return false;
+}
+
 let failed = false;
 try {
 	for (const [host, device, guest = host] of scenarios) {
 		if (!mixed && process.argv[2] && !device.includes(process.argv[2])) continue;
+		const webkitDirect = host === 'webkit' && !managed && process.platform === 'darwin';
 		const mobile = !mixed && !device.startsWith('Desktop');
 		const browsers = new Map();
 		let phase = 'launch';
@@ -238,13 +280,22 @@ try {
 			for (let i = 0; i < 2; i++) {
 				const engine = i ? guest : host;
 				phase = 'launch ' + engine;
-				if (!browsers.has(engine)) browsers.set(engine, await launch(engine));
-				const browser = browsers.get(engine);
+				// WebKit mutes the first tab's mock tracks when another context
+				// captures in the same browser. Use one browser per caller.
+				if (webkitDirect)
+					assert(
+						pw.webkit.executablePath().endsWith('/webkit-2405/pw_run.sh'),
+						'Use Playwright 1.66.0 with its bundled mock WebKit for macOS direct calls'
+					);
+				const key = webkitDirect ? engine + '-' + i : engine;
+				if (!browsers.has(key)) browsers.set(key, await launch(engine));
+				const browser = browsers.get(key);
 				phase = 'open lobby ' + i;
 				const ctx = await browser.newContext({
 					...(mobile ? pw.devices[device] : { viewport: { width: 1340, height: 840 } }),
 					locale: 'en-US',
 				});
+				if (webkitDirect) await ctx.grantPermissions(['camera', 'microphone'], { origin });
 				const p = await ctx.newPage();
 				pages.push(p);
 				p.setDefaultTimeout(15500);
@@ -273,6 +324,7 @@ try {
 							? synthetic.replace('super({ ...config, iceServers: [] });', 'super(config);')
 							: synthetic
 					);
+				if (support && webkitDirect) await p.evaluate(useWebKitMockCapture);
 				if (support && engine === 'firefox') await p.evaluate(useFirefoxFakeCapture);
 				if (support && mobile && i)
 					await p.evaluate(() => {
@@ -437,6 +489,8 @@ try {
 				const before = await sample();
 				await new Promise((resolve) => setTimeout(resolve, 2000));
 				const after = await sample();
+				if (webkitDirect)
+					assert(await p.evaluate(directHostPair), 'Expected a direct WebKit host pair');
 				assert(
 					after.playing && after.audio > before.audio && after.video > before.video,
 					'Remote playback stalled'
