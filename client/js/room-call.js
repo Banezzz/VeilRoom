@@ -417,6 +417,7 @@ export function createRoomCall(room, render, available) {
 				warm: true,
 				standby: s.standby,
 				spareLimit: s.standby ? 2 : 0,
+				keepSpare: s.standby,
 			});
 			if (session !== s || !s.suspended) return;
 			if (
@@ -674,7 +675,7 @@ export function createRoomCall(room, render, available) {
 		s.sfu = w.sfu;
 		if (w.standby) w.sfu.activate(s.stream, s.screenStream);
 		s.warming.delete(w.id);
-		clearWarm(s);
+		clearWarm(s, [next.preparing]);
 		s.meetingId = w.id;
 		clearTimeout(s.retryTimer);
 		s.token = w.token;
@@ -1344,6 +1345,7 @@ export function createRoomCall(room, render, available) {
 				warm: true,
 				standby: s.standby,
 				spareLimit: s.standby ? 2 : 0,
+				keepSpare: s.standby,
 			});
 			if (aborted()) return;
 			s.meetingId = ticket.state.meetingId;

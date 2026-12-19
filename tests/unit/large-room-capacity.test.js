@@ -34,9 +34,11 @@ const call = (token, action = 'new', owner) =>
 		}),
 		config
 	);
-let config;
+let config, fixtureMinute = 0;
 function setup(maxSessions) {
 	vi.useFakeTimers();
+	// Each scenario has its own minute. No resets between waves of a scenario.
+	vi.setSystemTime(Date.UTC(2026, 0, 1, 12, fixtureMinute++));
 	config = {
 		MEDIA_PROVIDER: 'self-hosted',
 		MEDIA_NODES: JSON.stringify(nodes),
@@ -144,3 +146,31 @@ it('retires only the authenticated private session and revokes control immediate
 	expect([...r.members.values()][0].lease.sessions).toEqual([second.sessionId]);
 	expect(ops.at(-1)[1]).toBe('retire');
 });
+
+it.each(['n2', 'n3'])(
+	'keeps the surviving generation after promoting %s for a second outage',
+	async (first) => {
+		const { room, command, r, reports, tokens, move } = setup(64);
+		for (const m of r.members.values()) m.lease.keepSpare = true;
+		reserveStandby(room.meetings, channel, r, reports, 'n2');
+		await openAll(tokens());
+		await openAll(tokens('alternateToken'));
+		const { meetingId, preparing, alternate } = r.meta;
+		for (const next of [alternate.id, preparing.id])
+			for (let i = 0; i < 16; i++) command('sfu', i, 'prepared', { next, meetingId, ready: true });
+		const [a, b] = first === 'n2' ? [preparing, alternate] : [alternate, preparing];
+		expect(move(first)).toBe(true);
+		expect(r.meta.meetingId).toBe(a.id);
+		expect(r.meta.preparing.id).toBe(b.id);
+		expect(r.release).toHaveBeenCalledTimes(16);
+		expect(move(b.to)).toBe(true);
+		expect(r.meta.meetingId).toBe(b.id);
+		expect(r.meta.preparing).toBeUndefined();
+		expect(r.release).toHaveBeenCalledTimes(32);
+		expect(
+			[...r.members.values()].every(
+				(m) => m.lease.sessions.length === 2 && m.lease.route === b.to && !m.next && !m.alternate
+			)
+		).toBe(true);
+	}
+);

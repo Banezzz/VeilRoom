@@ -269,6 +269,7 @@ function admitParticipant(room, id, msg, backend) {
 			warm: msg.warm === true,
 			standby: msg.standby === true,
 			dual: msg.standby === true && msg.spareLimit === 2,
+			keepSpare: msg.keepSpare === true,
 			sessions: [],
 			turns: 0,
 		};
@@ -503,18 +504,24 @@ export class MeetingDirectory {
 		}
 		return this.promote(room, p);
 	}
-	promote(room, p) {
+	promote(room, p, reserve) {
 		for (const m of room.members.values()) {
 			if (!active(m)) continue;
 			const { scores, paths, sampledAt, probeAt, probed } = m.lease;
+			const target = room.meta.preparing.id === p.id ? m.next : m.alternate;
+			const retained = reserve && pendingSeat(room, m, reserve);
 			release(room, m);
-			Object.assign(m.next, { scores, paths, sampledAt, probeAt, probed });
-			m.lease = m.next;
+			Object.assign(target, { scores, paths, sampledAt, probeAt, probed });
+			m.lease = target;
 			delete m.next;
+			delete m.alternate;
+			if (retained) m.next = retained;
 			delete m.lease.ready;
 		}
 		const meta = room.meta;
 		delete meta.preparing;
+		delete meta.alternate;
+		if (reserve) meta.preparing = { ...reserve, from: p.to };
 		meta.meetingId = p.id;
 		meta.mediaRoute = p.to;
 		if (p.reason === 'bridge') meta.cascadeBlocked = true;
@@ -554,8 +561,18 @@ export class MeetingDirectory {
 					return next?.ready && x.lease.until === next.until;
 				})
 			) {
-				for (const other of pendingPlans(m)) if (other !== p) discardPlan(r, other);
-				this.notify(r, this.promote(r, { ...p, reason }));
+				// The unused transport already has an independent scope and independent
+				// keys. Only retain it when the same roster acknowledged both grants.
+				const other = pendingPlans(m).find((x) => x !== p);
+				const keep =
+					other?.ready &&
+					other.until > Date.now() &&
+					seats.every((x) => {
+						const next = pendingSeat(r, x, other);
+						return x.lease.keepSpare && next?.ready && next.until === x.lease.until;
+					});
+				if (other && !keep) discardPlan(r, other);
+				this.notify(r, this.promote(r, { ...p, reason }, keep ? other : undefined));
 				return true;
 			}
 			abortPlan(r);
@@ -590,6 +607,7 @@ export class MeetingDirectory {
 					warm: member.lease.warm,
 					standby: member.lease.standby,
 					dual: member.lease.dual,
+					keepSpare: member.lease.keepSpare,
 					epoch: nonce(),
 					route,
 					sessions: [],
@@ -604,7 +622,7 @@ export class MeetingDirectory {
 		}
 		for (const [id, member] of r.members) {
 			if (!active(member)) continue;
-			const { until, scores, sampledAt, probed, paths, warm, standby, dual, probeAt } =
+			const { until, scores, sampledAt, probed, paths, warm, standby, dual, keepSpare, probeAt } =
 				member.lease;
 			release(r, member);
 			member.lease = {
@@ -621,6 +639,7 @@ export class MeetingDirectory {
 				warm,
 				standby,
 				dual,
+				keepSpare,
 				route: plan?.get(id) || to,
 			};
 		}
