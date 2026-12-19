@@ -6,7 +6,7 @@ const live = new Set();
 const occupied = new Set();
 let cursor = 51102;
 export async function echoProbe(bind, ingress, hello) {
-	if (live.size >= 18) throw Error('Busy');
+	if (live.size >= 18 || occupied.size >= 24) throw Error('Busy');
 	const offer = probeOffer(hello);
 	while (occupied.has(cursor)) cursor = cursor === 51125 ? 51102 : cursor + 1;
 	const port = cursor;

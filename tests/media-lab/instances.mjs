@@ -8,6 +8,7 @@ const id = () => randomBytes(16).toString('hex');
 const scope = id(),
 	expires = Date.now() + 120000;
 const seats = Array.from({ length: 16 }, () => ({ scope, expires, owner: id() }));
+assert.ok(workerCount('auto') >= 1);
 assert.throws(() => workerCount('0'));
 assert.throws(() => workerCount('5'));
 const pool = await instances({ bind: '127.0.0.1', ingress: '192.0.2.12', size: 4 });
@@ -38,6 +39,18 @@ try {
 	assert.notEqual(replacement.sessionId, retire.sessionId);
 	await pool.handle(retire);
 	assert.equal(pool.health().sessions, 64);
+	// A failed negotiation must not consume a slot or revoke sibling sessions.
+	await assert.rejects(
+		pool.handle({
+			...seats[0],
+			op: 'tracks/new',
+			sessionId: replacement.sessionId,
+			body: { tracks: [] },
+		})
+	);
+	assert.equal(pool.health().sessions, 63);
+	await pool.handle({ ...retire, sessionId: replacement.sessionId });
+	assert.equal(pool.health().sessions, 63);
 	await pool.handle({ ...seats[0], op: 'release' });
 	assert.equal(pool.health().sessions, 60);
 	assert.equal(pool.health().people, 15);
