@@ -109,6 +109,13 @@ function history(input, size, count) {
 	}
 	return out;
 }
+function workerCounts(list, limit) {
+	return Array.isArray(list) &&
+		list.length <= 4 &&
+		list.every((n) => Number.isInteger(n) && n >= 0 && n <= limit)
+		? list
+		: undefined;
+}
 const HEALTH_TIMEOUT = 2500;
 export function inspectPool(
 	nodes,
@@ -183,6 +190,7 @@ export async function inspectNode(node, edit, details = false, scope, timeout = 
 					'sfuCpu',
 					'edgeLoop',
 					'sfuLoop',
+					'sfuWorkers',
 					'sfuHostCpu',
 					'cpu',
 					'memory',
@@ -197,6 +205,8 @@ export async function inspectNode(node, edit, details = false, scope, timeout = 
 					'turnMbps',
 					'sfuMbps',
 				]),
+				workerSessions: workerCounts(r.current?.workerSessions, 64),
+				workerLoops: workerCounts(r.current?.workerLoops, 100),
 				measured: r.current?.measured === true,
 			},
 			...(details && r.history

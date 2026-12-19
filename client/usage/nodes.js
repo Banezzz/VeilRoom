@@ -1,3 +1,4 @@
+import { standbySeats } from '../../shared/standby.js';
 import { bytes } from './operations.js';
 // Track only fields edited by this operator. Unedited limits always follow the
 // latest snapshot, even when another operator changes a different field.
@@ -166,6 +167,23 @@ export function nodePanel(container, snapshot, t, submit, drafts = new Map()) {
 							pct(current.edgeLoop) + ' / ' + pct(current.sfuLoop),
 						],
 					]),
+			[
+				t('可预留人数 · 首条 / 大会第二条', 'Reserve seats · first / second for 12+'),
+				standbySeats(n) + ' / ' + standbySeats(n, true),
+			],
+			...(current.sfuWorkers
+				? [
+						[t('SFU 实例数', 'SFU instances'), String(current.sfuWorkers)],
+						[
+							t('各实例会话数', 'Sessions per instance'),
+							current.workerSessions?.join(' / ') || '—',
+						],
+						[
+							t('各实例事件循环', 'Event loop per instance'),
+							current.workerLoops?.map(pct).join(' / ') || '—',
+						],
+					]
+				: []),
 			[t('当前出口', 'Current egress'), bytes(n.mbps * 125000) + '/s'],
 			[t('本月出站', 'Month to date'), bytes(n.usedGB * 1e9)],
 			[t('预计剩余天数', 'Estimated days left'), forecast],

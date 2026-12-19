@@ -1,4 +1,4 @@
-import { mediaSeat } from '../shared/meeting.js';
+import { mediaSeat, pendingPlans } from '../shared/meeting.js';
 // Only compute a split when every seat has fresh measurements and the operator
 // supplied a link cost for each pair. No client can select a relay address.
 import { signedRequest } from '../shared/media-gateway.js';
@@ -105,7 +105,11 @@ export function bridgeTracks(nodes, room, ticket, destination, tracks) {
 export function findSource(room, ticket, sid) {
 	if (!room || !ticket.meetingId) return;
 	for (const [id] of room.members) {
-		const l=mediaSeat(room, { meetingId:ticket.meetingId,mode:room.meta.mode,memberId:id })?.lease;
+		const l = mediaSeat(room, {
+			meetingId: ticket.meetingId,
+			mode: room.meta.mode,
+			memberId: id,
+		})?.lease;
 		if (id !== ticket.memberId && l?.until > Date.now() && l.sessions.includes(sid))
 			return {
 				id: l.route || room.meta.mediaRoute || 'cloud',
@@ -124,10 +128,32 @@ export function routeSet(room) {
 
 // A room includes chat-only members. Only leases need new media sessions.
 // A broken bridge does not disqualify a working SFU from hosting everyone.
+// An already negotiated reserve needs egress headroom but no additional
+// publisher/subscriber slots. Never count those seats a second time.
+export function readyTarget(room, reports, skip) {
+	const seats = [...room.members.values()].filter((m) => m.lease).length;
+	for (const plan of pendingPlans(room.meta)) {
+		if (!plan.ready || plan.until <= Date.now() || plan.to === skip) continue;
+		const n = reports.find((x) => x.id === plan.to);
+		if (
+			n?.verified &&
+			!n.maintenance &&
+			eligible(n, 'sfu', true) &&
+			n.state === 'active' &&
+			n.originState !== 'drain' &&
+			n.load < 1 &&
+			n.mbps + seats * 3 <= n.capacity
+		)
+			return n.id;
+	}
+}
+
 export function recoveryTarget(room, reports, skip) {
 	const kind = room.meta.mode.endsWith('sfu') ? 'sfu' : 'turn';
 	const seats = [...room.members.values()].filter((member) => member.lease).length;
-	return bestRoute(reports, kind, 0, skip, groupScores(room), seats);
+	return (
+		readyTarget(room, reports, skip) || bestRoute(reports, kind, 0, skip, groupScores(room), seats)
+	);
 }
 
 export function maintenanceTarget(room, reports) {
@@ -141,6 +167,8 @@ export function maintenanceTarget(room, reports) {
 		return;
 	if ((room.meta.moves || 0) >= 4 || room.meta.lastMove > Date.now() - 30000) return;
 	if (!reports.some((n) => paths.has(n.id) && n.maintenance)) return;
+	const ready = readyTarget(room, reports);
+	if (ready) return ready;
 	const choices = reports.filter(
 		(n) =>
 			!n.maintenance &&

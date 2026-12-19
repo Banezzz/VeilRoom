@@ -1,10 +1,11 @@
+import { standbySeats } from '../shared/standby.js';
 // A browser can request an early health check, never choose a destination.
 // Keep these short-lived checks out of socket attachments and room snapshots.
 import { pendingPlans } from '../shared/meeting.js';
 import { freshProbe } from './probes.js';
 import { providers, eligible, inspectPool } from './providers.js';
 import { roomCandidates } from './directory.js';
-import { routeSet, recoveryTarget } from './topology.js';
+import { routeSet, recoveryTarget, readyTarget } from './topology.js';
 
 const checks = new WeakMap();
 const retries = new WeakMap();
@@ -82,9 +83,7 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 		eligible(r, kind) &&
 		r.mbps + seats * (kind === 'sfu' ? 3 : 1) <= r.capacity;
 	const reports = [...confirmed, ...spare];
-	const ready = pendingPlans(room.meta).find(
-		(p) => p.ready && p.until > Date.now() && reports.some((r) => r.id === p.to && fits(r))
-	);
+	const ready = readyTarget(room, reports, split ? undefined : mediaRoute);
 	if (warm.length && !ready) {
 		reports.push(
 			...(await inspectPool(
@@ -94,9 +93,8 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 		);
 		if (!active() || seats !== [...room.members.values()].filter((m) => m.lease).length) return;
 	}
-	const target = ready
-		? ready.to
-		: recoveryTarget(room, reports.filter(fits), split ? undefined : mediaRoute);
+	const target =
+		ready || recoveryTarget(room, reports.filter(fits), split ? undefined : mediaRoute);
 	if (!target) return;
 	meetings.migrate(
 		channel,
@@ -156,7 +154,9 @@ export function reserveStandby(meetings, channel, room, reports, first) {
 	const alternate = seats.every((s) => s.dual)
 		? chooseStandby(
 				room,
-				reports.filter((n) => n.id !== first),
+				reports.filter(
+					(n) => n.id !== first && (seats.length < 12 || standbySeats(n, true) >= seats.length)
+				),
 				seats
 			)
 		: undefined;
@@ -167,12 +167,7 @@ function chooseStandby(room, reports, seats) {
 	const { meta } = room;
 	const spare = reports.filter(
 		(n) =>
-			n.verified &&
-			!n.maintenance &&
-			n.current?.measured &&
-			n.sessions + 2 * seats.length <= n.maxSessions * 0.75 &&
-			n.mbps + seats.length * 3 <= n.capacity * 0.75 &&
-			n.load < 0.7 &&
+			standbySeats(n) >= seats.length &&
 			seats.every((s) => freshProbe(s) && Number.isFinite(s.scores?.[n.id]))
 	);
 	// Prefer an independent node. With no unused node, an ingress can

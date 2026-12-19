@@ -21,10 +21,21 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 const REALTIME = 'https://rtc.live.cloudflare.com/v1';
 const MAX_SFU_SESSIONS = 6;
 const issuing = new WeakMap();
+// Reclaiming a live transport must not turn its concurrent limit into
+// unlimited creation. These windows are per server-issued seat, never per IP.
+const seatWindows = new WeakMap();
+function chargeSession(lease, standby) {
+	const minute = Math.floor(Date.now() / 60000);
+	const window = seatWindows.get(lease);
+	const used = window?.minute === minute ? window.count : 0;
+	if (used >= (standby ? 2 : MAX_SFU_SESSIONS)) return false;
+	seatWindows.set(lease, { minute, count: used + 1 });
+	return true;
+}
 const proofs = new WeakMap();
 const MAX_BODY_BYTES = 256 * 1024;
 const SESSION_PATH =
-	/^\/api\/calls\/sfu\/sessions\/([a-fA-F0-9]{32}(?:[a-fA-F0-9]{32})?)\/(tracks\/new|renegotiate|tracks\/close|ice)$/;
+	/^\/api\/calls\/sfu\/sessions\/([a-fA-F0-9]{32}(?:[a-fA-F0-9]{32})?)\/(tracks\/new|renegotiate|tracks\/close|ice|retire)$/;
 const isId = (id) => typeof id === 'string' && /^[a-f0-9]{32}$/i.test(id);
 const isSession = (id) => typeof id === 'string' && /^(?:[a-f0-9]{32}){1,2}$/i.test(id);
 const isSecret = (value) => typeof value === 'string' && /^[!-~]{16,512}$/.test(value);
@@ -100,16 +111,35 @@ function localControlLimit(lease) {
 	return ++bucket.count <= 160;
 }
 
-async function withinLimit(env, bucket, recovering = false) {
-	const scope = recovering && ['session', 'turn'].includes(bucket) ? 'recovery-' + bucket : bucket;
+// These bounded pools are only for self-hosted sessions authorized by
+// the room. A full 16-seat restore costs 32 openings. Speculative work
+// must never consume the budget for a subsequent emergency handoff.
+const privateLimits = new Map([
+	['private-standby', 64],
+	['private-move', 40],
+	['private-failover', 96],
+	['private-repair', 64],
+]);
+function privateLane(meta, lease, ticket) {
+	const path = lease.route || meta?.mediaRoute;
+	if (!path || path === 'cloud') return;
+	if (meta.preparing?.id === ticket.meetingId)
+		return meta.preparing.reason === 'standby' ? 'private-standby' : 'private-move';
+	if (lease.recoveryUntil > Date.now()) return 'private-failover';
+	if (lease.retired || lease.sessions.length >= 2) return 'private-repair';
+}
+async function withinLimit(env, bucket, recovering = false, lane) {
+	const scope =
+		lane || (recovering && ['session', 'turn'].includes(bucket) ? 'recovery-' + bucket : bucket);
 	const minute = Math.floor(Date.now() / 60000);
 	if (bursts.get(scope)?.minute !== minute) bursts.set(scope, { minute, count: 0 });
 	const current = bursts.get(scope);
 	// Each SFU member creates a publisher and a subscriber.
-	const limit = bucket === 'control' ? 600 : bucket === 'session' ? 40 : 20;
+	const limit =
+		privateLimits.get(scope) ?? (bucket === 'control' ? 600 : bucket === 'session' ? 40 : 20);
 	if (++current.count > limit) return false;
 	if (bucket !== 'control' && env.CALL_LIMITER) {
-		return (await env.CALL_LIMITER.limit({ key: bucket })).success === true;
+		return (await env.CALL_LIMITER.limit({ key: lane || bucket })).success === true;
 	}
 	return true;
 }
@@ -260,7 +290,8 @@ function validMid(mid) {
 }
 
 function validBody(action, body) {
-	if (action === 'session' || action === 'turn' || action === 'ice') return fields(body);
+	if (action === 'session' || action === 'turn' || action === 'ice' || action === 'retire')
+		return fields(body);
 	if (action === 'renegotiate') {
 		return fields(body, 'sessionDescription') && sdp(body.sessionDescription, 'answer');
 	}
@@ -313,7 +344,7 @@ function route(path) {
 	return {
 		sessionId: match[1],
 		action: match[2],
-		method: ['tracks/new', 'ice'].includes(match[2]) ? 'POST' : 'PUT',
+		method: ['tracks/new', 'ice', 'retire'].includes(match[2]) ? 'POST' : 'PUT',
 	};
 }
 
@@ -575,14 +606,20 @@ export async function handleCallRequest(request, env, url, room) {
 			if (!fields(body) || room.activePermit(ticket) !== lease) return fail(403);
 			if (lease.until - Date.now() > 12 * 60000) return fail(409);
 		} else if (!validBody(action, body)) return fail(400);
-		const plan = room.mediaMeta(ticket)?.preparing;
+		const meta = room.mediaMeta(ticket);
+		const plan = meta?.preparing;
 		const standby = plan?.reason === 'standby' && plan.id === ticket.meetingId;
-		if (standby && (renewing || action === 'ice')) return fail(403);
+		if (standby && (renewing || action === 'ice' || action === 'retire')) return fail(403);
 		const privateSeat = sessionId && (lease.route || room.mediaMeta(ticket)?.mediaRoute);
 		if (privateSeat && privateSeat !== 'cloud') {
 			if (!localControlLimit(lease)) return fail(429);
 		} else if (
-			!(await withinLimit(env, sessionId ? 'control' : action, lease.recoveryUntil > Date.now()))
+			!(await withinLimit(
+				env,
+				sessionId ? 'control' : action,
+				lease.recoveryUntil > Date.now(),
+				action === 'session' ? privateLane(meta, lease, ticket) : undefined
+			))
 		)
 			return fail(429);
 		const cfg = providers(env);
@@ -597,6 +634,19 @@ export async function handleCallRequest(request, env, url, room) {
 		if (!routeId || room.activePermit(ticket) !== lease) return fail(503);
 		const node = cfg.nodes.find((n) => n.id === routeId);
 		if (!node && routeId !== 'cloud') return fail(503);
+		if (action === 'retire') {
+			if (!node?.sfu || !sessionId || room.activePermit(ticket) !== lease) return fail(403);
+			// The gateway must acknowledge the exact scope, owner and ID first.
+			await nodeRequest(node, ticket, action, sessionId, {});
+			if (room.activePermit(ticket) !== lease) return fail(403);
+			const index = lease.sessions.indexOf(sessionId);
+			if (index >= 0) {
+				lease.sessions.splice(index, 1);
+				lease.retired = true;
+				room.savePermit(ticket);
+			}
+			return json({});
+		}
 		// A private SFU seat can request relay assistance only for its own session
 		// and only on the same gateway. No cloud spending or route change.
 		if (action === 'ice') {
@@ -675,13 +725,18 @@ export async function handleCallRequest(request, env, url, room) {
 		// the per-participant cap. No pending network operation enters an attachment.
 		const pending = issuing.get(lease) || 0;
 		if (pending + lease.sessions.length >= (standby ? 2 : MAX_SFU_SESSIONS)) return fail(429);
+		if (node && !chargeSession(lease, standby)) return fail(429);
 		issuing.set(lease, pending + 1);
 		try {
 			const data = node
 				? await nodeRequest(node, ticket, 'session')
 				: await upstream(path, method, env.SFU_APP_SECRET, undefined);
-			if (room.activePermit(ticket) !== lease) return fail(403);
 			if (!isSession(data?.sessionId)) return fail(502);
+			if (room.activePermit(ticket) !== lease) {
+				// A late new session can race revocation of a whole generation.
+				if (node) await nodeRequest(node, ticket, 'retire', data.sessionId, {}).catch(() => {});
+				return fail(403);
+			}
 			lease.sessions.push(data.sessionId);
 			room.savePermit(ticket);
 			return json({
