@@ -177,3 +177,20 @@ it('CLI refuses to touch a controller without explicit approval', () => {
 	expect(proc.stderr).toMatch(/No action/);
 	expect(proc.stderr + proc.stdout).not.toContain(ctx.pool[0].key);
 });
+
+it('uses 48 on new installs and keeps legacy 32-seat bundles intact during expansion', () => {
+	const one = bundle(inventory(1));
+	const file = join(one.dir, 'n1', 'node.env');
+	const original = readFileSync(file, 'utf8');
+	expect(original).toContain('MAX_SESSIONS=48');
+	writeFileSync(file, original.replace('MAX_SESSIONS=48', 'MAX_SESSIONS=32'));
+	expect(() => load(one.dir)).toThrow();
+	writeFileSync(join(one.dir, 'inventory.json'), JSON.stringify(inventory(1)));
+	const next = inventory(2);
+	next.nodes[1].sfuWorkers = 3;
+	const expanded = bundle(next, one.dir);
+	expect(readFileSync(join(expanded.dir, 'n1', 'node.env'), 'utf8')).toContain('MAX_SESSIONS=32');
+	expect(readFileSync(join(expanded.dir, 'n2', 'node.env'), 'utf8')).toContain('SFU_WORKERS=3');
+	next.nodes[1].sfuWorkers = 5;
+	expect(() => validate(next)).toThrow();
+});

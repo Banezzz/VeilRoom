@@ -266,6 +266,8 @@ export function networkMonitor({
 	links,
 	onQuality,
 	onPublishing,
+	onReceiving,
+	conferenceSize,
 	onPressure,
 	onInterruption,
 	mesh = false,
@@ -283,6 +285,34 @@ export function networkMonitor({
 	// getParameters carries a one-use transaction ID. A new write must wait for
 	// the previous one on this sender, including after a visibility change.
 	const changes = new WeakMap();
+	// Reserve headroom for Opus and keyframes in a large private meeting.
+	// Explicit quality settings and mesh budgets remain user-controlled.
+	let warmingScreen = 0;
+	function settingsFor(role, track) {
+		const cap = encoding(role, quality, level, mesh);
+		const size = conferenceSize?.() || 0;
+		if (quality !== 'auto' || size < 8) return cap;
+		if (role === 'screen') {
+			cap.maxBitrate = Math.min(cap.maxBitrate, size >= 12 ? 640000 : 850000);
+			cap.maxFramerate = Math.min(cap.maxFramerate, documentMode || warmingScreen ? 8 : 12);
+			// Negotiate the cap before the first large keyframe, including on
+			// a parked sender. Restore text detail only after stable polls.
+			const dimensions = track?.getSettings?.();
+			const longest = Math.max(dimensions?.width || 0, dimensions?.height || 0);
+			const target = warmingScreen || level === 2 ? 960 : 1280;
+			cap.scaleResolutionDownBy = Math.max(1, longest / target);
+			if (warmingScreen) cap.maxBitrate = Math.min(cap.maxBitrate, 520000);
+		}
+		if (role === 'camera') {
+			cap.maxBitrate = Math.min(cap.maxBitrate, size >= 12 ? 320000 : 450000);
+			cap.maxFramerate = Math.min(cap.maxFramerate, 15);
+		}
+		if (role === 'preview') {
+			cap.maxBitrate = Math.min(cap.maxBitrate, size >= 12 ? 48000 : 64000);
+			cap.maxFramerate = Math.min(cap.maxFramerate, 8);
+		}
+		return cap;
+	}
 	function apply() {
 		const jobs = [];
 		for (const { outgoing = [] } of links()) {
@@ -293,7 +323,7 @@ export function networkMonitor({
 						if (closed || !sender.track || transceiver.stopped) return;
 						const params = sender.getParameters();
 						if (!params.encodings?.length) return;
-						const settings = encoding(role, quality, level, mesh);
+						const settings = settingsFor(role, sender.track);
 						if (documentMode && role === 'screen')
 							settings.maxFramerate = Math.min(8, settings.maxFramerate);
 						if (documentMode && role === 'camera') {
@@ -309,7 +339,10 @@ export function networkMonitor({
 							if (!mesh && level === 2 && quality === 'auto') {
 								const size = sender.track.getSettings?.();
 								if (size?.width >= 1280 && size.height >= 720)
-									params.encodings[0].scaleResolutionDownBy = 1.5;
+									params.encodings[0].scaleResolutionDownBy = Math.max(
+										settings.scaleResolutionDownBy,
+										1.5
+									);
 							}
 							params.degradationPreference =
 								!documentMode && sender.track.contentHint === 'motion'
@@ -346,6 +379,7 @@ export function networkMonitor({
 				if (closed || pc.connectionState !== 'connected') return;
 				active = true;
 				const stats = currentStats(raw, outgoing);
+				if (incoming.length) onReceiving?.(pc, stats, incoming);
 				const { level: score, results, uplinkLoss: loss } = meter.sample(stats, incoming);
 				worst = Math.max(worst, score);
 				if (outgoing.length) {
@@ -384,6 +418,10 @@ export function networkMonitor({
 				report.quality = ratings.at(Math.max(ratings.indexOf(report.quality), sendLevel));
 				onQuality?.(id, report);
 			}
+			if (warmingScreen) {
+				if (worst === 2) warmingScreen = 3;
+				else if (--warmingScreen === 0) apply();
+			}
 			if (worst < level) {
 				if (++improving < 3) return;
 			}
@@ -410,7 +448,10 @@ export function networkMonitor({
 			documentMode = documentPriority;
 			return apply();
 		},
-		initial: (role) => encoding(role, quality, level, mesh),
+		beginPresentation() {
+			warmingScreen = 3;
+		},
+		initial: settingsFor,
 		reconnecting: (id) => onQuality?.(id, meter.reconnecting(id)),
 		forget: meter.forget,
 		close() {

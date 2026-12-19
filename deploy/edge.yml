@@ -36,7 +36,7 @@ services:
       TURN_SECRET_FILE: /run/secrets/turn_secret
       CAPACITY_MBPS: ${CAPACITY_MBPS:-100}
       LIMIT_GB: ${LIMIT_GB:-500}
-      MAX_SESSIONS: ${MAX_SESSIONS:-32}
+      MAX_SESSIONS: ${MAX_SESSIONS:-48}
     secrets: [edge_key, origin_key, turn_secret]
     volumes:
       - counters:/var/lib/veilroom

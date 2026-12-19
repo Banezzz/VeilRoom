@@ -116,6 +116,7 @@ export function validate(value) {
 			'uplinkMbps',
 			'capacityMbps',
 			'maxSessions',
+			'sfuWorkers',
 			'turnBps',
 			'turnMaxBps',
 		]);
@@ -161,6 +162,7 @@ export function validate(value) {
 		);
 		for (const [k, hi] of Object.entries({
 			maxSessions: 64,
+			sfuWorkers: 4,
 			capacityMbps: 100000,
 			uplinkMbps: 100000,
 			turnBps: 2147483647,
@@ -198,7 +200,8 @@ export function settings(n) {
 		TURN_MAX_BPS:
 			n.turnMaxBps ?? Math.min(pool, Math.max(300000, Math.min(600000, Math.floor(pool / 96)))),
 		CAPACITY_MBPS: capacity,
-		MAX_SESSIONS: n.maxSessions ?? 32,
+		MAX_SESSIONS: n.maxSessions ?? 48,
+		...(n.sfuWorkers ? { SFU_WORKERS: n.sfuWorkers } : {}),
 		LIMIT_GB: n.limitGB,
 	};
 }
@@ -245,6 +248,10 @@ export function load(path) {
 	const pool = inventory.nodes.map((n) => {
 		const bundle = privateFile(join(dir, n.id), true);
 		const body = read(join(bundle, 'node.env'));
+		// Prior releases omitted an explicit inventory limit but wrote 32
+		// to node.env. The full body still has to match the packaged settings.
+		if (n.maxSessions === undefined && body.split('\n').includes('MAX_SESSIONS=32'))
+			n.maxSessions = 32;
 		if (n.controlPort === undefined && !body.includes('CONTROL_PORT=')) {
 			n.controlPort = 443;
 			requireThat(
@@ -292,6 +299,8 @@ export function prepare(input, output, previous) {
 			'Cannot switch deployments or remove existing nodes'
 		);
 		for (const [i, old] of last.nodes.entries()) {
+			if (inventory.nodes[i].maxSessions === undefined && old.maxSessions !== undefined)
+				inventory.nodes[i].maxSessions = old.maxSessions;
 			if (inventory.nodes[i].controlPort === undefined)
 				inventory.nodes[i].controlPort = old.controlPort;
 			requireThat(
@@ -300,6 +309,9 @@ export function prepare(input, output, previous) {
 			);
 		}
 	}
+	// Persist the new default explicitly so future upgrades can distinguish
+	// a legacy omission from a changed node settings file.
+	for (const node of inventory.nodes) node.maxSessions ??= 48;
 	const target = outside(output);
 	requireThat(!existsSync(target), 'Refusing to replace a bundle');
 	const temp = mkdtempSync(join(dirname(target), '.veilroom-'));

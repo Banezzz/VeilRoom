@@ -15,8 +15,9 @@ services:
       driver: none
     mem_limit: 2g
     memswap_limit: 2g
-    cpus: 2
+    cpus: 4
     environment:
+      SFU_WORKERS: ${SFU_WORKERS:-auto}
       PRIVATE_BIND: local
       ENTRY_ADDRESS: ${ENTRY_ADDRESS:?public address required}
       ORIGIN_KEY_FILE: /run/secrets/origin_key

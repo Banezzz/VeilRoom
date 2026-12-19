@@ -1,0 +1,204 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { subscriptionHealth } from '../../client/js/call-subscription-health.js';
+import { networkMonitor } from '../../client/js/call-network.js';
+
+afterEach(() => vi.useRealTimers());
+
+function fixture() {
+	vi.useFakeTimers();
+	const screen = {
+		tag: 's',
+		id: 'presenter',
+		role: 'screen',
+		trackName: crypto.randomUUID(),
+		transceiver: { mid: '0' },
+		track: { id: 'a' },
+	};
+	const mic = {
+		tag: 'm',
+		id: 'speaker',
+		role: 'mic',
+		trackName: crypto.randomUUID(),
+		transceiver: { mid: '1' },
+		track: { id: 'b' },
+	};
+	const receiving = new Map([
+		[screen.tag, screen],
+		[mic.tag, mic],
+	]);
+	const send = vi.fn(),
+		repair = vi.fn();
+	const health = subscriptionHealth({
+		active: () => true,
+		send,
+		receiving,
+		expected: (e) => !e.paused,
+		repair,
+	});
+	function tick(frames, packets) {
+		const stats = new Map([
+			[
+				'v',
+				{ type: 'inbound-rtp', trackIdentifier: 'a', framesDecoded: frames, packetsReceived: 100 },
+			],
+			['a', { type: 'inbound-rtp', mid: '1', packetsReceived: packets, totalAudioEnergy: 0 }],
+		]);
+		health.sample(stats, [screen, mic]);
+		vi.advanceTimersByTime(2500);
+	}
+	return { screen, mic, health, send, repair, tick, receiving };
+}
+
+it('requires a fresh reply from the same publisher before repairing a stalled receiver', () => {
+	const { screen, health, tick, send, repair } = fixture();
+	tick(8, 10);
+	tick(8, 20);
+	tick(8, 30);
+	expect(send).toHaveBeenCalledTimes(1);
+	const [id, { check }] = send.mock.calls[0];
+	expect(id).toBe(screen.id);
+	expect(check.trackName).toBe(screen.trackName);
+	health.confirm('other', check.nonce);
+	tick(8, 40);
+	expect(repair).not.toHaveBeenCalled();
+	health.confirm(id, check.nonce);
+	tick(8, 50);
+	expect(repair).toHaveBeenCalledWith([screen], false);
+	health.confirm(id, check.nonce);
+	for (let i = 0; i < 6; i++) tick(8, 60 + i);
+	expect(repair).toHaveBeenCalledTimes(1);
+	expect(send).toHaveBeenCalledTimes(1);
+});
+
+it.each(['pause', 'resume', 'removed', 'late'])('cancels an obsolete repair after %s', (reason) => {
+	const { health, screen, tick, repair, send, receiving } = fixture();
+	tick(4, 1);
+	tick(4, 2);
+	tick(4, 3);
+	const [id, { check }] = send.mock.calls[0];
+	if (reason === 'pause') screen.paused = true;
+	if (reason === 'removed') receiving.delete(screen.tag);
+	if (reason === 'late') vi.advanceTimersByTime(6000);
+	health.confirm(id, check.nonce);
+	tick(reason === 'resume' ? 5 : 4, 4);
+	expect(repair).not.toHaveBeenCalled();
+});
+
+it('does not mistake a muted microphone, paused display, or silent audio samples for a delivery outage', () => {
+	const { mic, screen, tick, send, repair } = fixture();
+	screen.paused = true;
+	mic.paused = true;
+	for (let i = 0; i < 8; i++) tick(0, 5);
+	mic.paused = false;
+	for (let i = 0; i < 8; i++) tick(0, 6 + i);
+	expect(send).not.toHaveBeenCalled();
+	expect(repair).not.toHaveBeenCalled();
+});
+
+it('answers only when the current, active sender encoded new frames after a probe', async () => {
+	vi.useFakeTimers();
+	const send = vi.fn(),
+		track = { enabled: true, readyState: 'live' };
+	let frames = 3;
+	const sender = {
+		track,
+		getStats: async () =>
+			new Map([['video', { type: 'outbound-rtp', mid: '2', framesEncoded: frames }]]),
+	};
+	const screen = {
+		trackName: crypto.randomUUID(),
+		role: 'screen',
+		live: true,
+		transceiver: { sender, mid: '2' },
+	};
+	const publications = new Map([['screen', screen]]);
+	const health = subscriptionHealth({ active: () => true, send, publications });
+	const check = { nonce: crypto.randomUUID(), trackName: screen.trackName };
+	const probe = async (advance = 0) => {
+		const task = health.respond('bob', check);
+		await vi.advanceTimersByTimeAsync(50);
+		frames += advance;
+		await vi.advanceTimersByTimeAsync(2500);
+		await task;
+	};
+	await probe();
+	await probe(1);
+	track.enabled = false;
+	await probe(10);
+	expect(send).not.toHaveBeenCalled();
+	track.enabled = true;
+	await probe(3);
+	expect(send).toHaveBeenCalledWith('bob', { flow: check.nonce });
+	const task = probe(5);
+	publications.clear();
+	await task;
+	expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('keeps presentation priority and limits preview load for 16 people without lowering explicit quality', async () => {
+	let seats = 16;
+	const monitor = networkMonitor({ links: () => [], conferenceSize: () => seats });
+	try {
+		expect(monitor.initial('preview').maxBitrate).toBe(48000);
+		expect(monitor.initial('screen').maxBitrate).toBeGreaterThan(
+			monitor.initial('camera').maxBitrate
+		);
+		seats = 2;
+		expect(monitor.initial('screen').maxBitrate).toBe(1200000);
+		seats = 16;
+		await monitor.setQuality('high');
+		expect(monitor.initial('screen').maxBitrate).toBe(2600000);
+	} finally {
+		monitor.close();
+	}
+});
+
+it('groups confirmed losses on an otherwise silent subscriber into a single transport action', () => {
+	const { health, send, repair, screen, mic, tick } = fixture();
+	tick(5, 10);
+	tick(5, 10);
+	tick(5, 10);
+	expect(send).toHaveBeenCalledTimes(2);
+	for (const [id, { check }] of send.mock.calls) health.confirm(id, check.nonce);
+	tick(5, 10);
+	tick(5, 10);
+	expect(repair).toHaveBeenCalledTimes(1);
+	expect(repair).toHaveBeenCalledWith([screen, mic], true);
+});
+
+it('sizes large-room display keyframes before capture attachment and restores text detail after good samples', async () => {
+	vi.useFakeTimers();
+	const track = { getSettings: () => ({ width: 1280, height: 720 }) };
+	const sender = {
+		track,
+		getParameters: () => ({ encodings: [{}] }),
+		setParameters: vi.fn().mockResolvedValue(undefined),
+	};
+	const pc = { connectionState: 'connected', getStats: async () => new Map() };
+	const links = () => [{ pc, outgoing: [{ role: 'screen', transceiver: { sender, mid: '4' } }] }];
+	const monitor = networkMonitor({ links, conferenceSize: () => 16 });
+	try {
+		monitor.beginPresentation();
+		const initial = monitor.initial('screen', track);
+		expect(initial.maxBitrate).toBe(520000);
+		expect(1280 / initial.scaleResolutionDownBy).toBe(960);
+		await monitor.setQuality('auto', true);
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(
+			sender.setParameters.mock.lastCall[0].encodings[0].scaleResolutionDownBy
+		).toBeGreaterThan(1);
+		await vi.advanceTimersByTimeAsync(2500);
+		expect(sender.setParameters.mock.lastCall[0].encodings[0]).toMatchObject({
+			maxFramerate: 8,
+			scaleResolutionDownBy: 1,
+		});
+		monitor.beginPresentation();
+		await monitor.setQuality('high');
+		expect(monitor.initial('screen', track)).toMatchObject({
+			maxBitrate: 2600000,
+			scaleResolutionDownBy: 1,
+		});
+	} finally {
+		monitor.close();
+	}
+});

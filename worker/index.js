@@ -1,7 +1,7 @@
 import { reserveStandby, cascadeStandby, checkInterruption, retryStandby, standbyTarget } from './route-recovery.js';
 import { roomCandidates } from './directory.js';
 import {deflateSync,inflateSync} from 'fflate';
-import {findSource,topology,routeSet,maintenanceTarget,recoveryTarget} from './topology.js';
+import {findSource,topology,routeSet,maintenanceTarget,recoveryTarget,readyTarget} from './topology.js';
 import { groupScores, reconsider } from './probes.js';
 import { observeRoutes } from './activity.js';
 import { groupUpgrade, providers, inspectNode, inspectPool, eligible, releaseSeat, chooseRoute } from './providers.js';
@@ -568,6 +568,12 @@ export class ChatRoom {
 			}
 			if (!mediaRoute || !meetingId) return;
 			const replace = async (reason) => {
+				if (room.meta.preparing?.reason === 'standby') {
+					const list = await inspectPool(roomCandidates(pool, room));
+					if (room.meta.meetingId !== meetingId || this.meetings.rooms.get(channel) !== room) return;
+					const spare = readyTarget(room, list, mediaRoute);
+					if (spare && this.meetings.migrate(channel, meetingId, mediaRoute, spare, reason)) return;
+				}
 				const next = await chooseRoute(
 					this.env,
 					mode,

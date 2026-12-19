@@ -4,6 +4,10 @@ Use a dedicated Linux host with its own public IPv4 address, Docker Engine, Comp
 
 Use a trusted release checkout on each machine. Transfer only that machine's generated node directory over a secure channel. Keep it outside the checkout, at a permanent path, owned by the account running the commands. Use mode 0700 for the directory and `secrets/`, and 0600 for `node.env` and each secret. Keep every parent directory under trusted control. Use the original directory and regular, single-link files. The manager parses literal settings and never sources the file as shell code.
 
+## SFU capacity
+
+New packages default to 48 slots. Set inventory `sfuWorkers` to 1–4 or omit it to select by CPU. The Compose ceiling is four cores and 2 GiB. Each active and standby video seat usually takes two slots, and issued TURN credentials also consume capacity. An existing policy survives upgrades and rollbacks. Preserve the installed package, record the previous live limit and adjust it separately in the operator panel. Test both 48 and 64 slots under sustained media load before selecting a larger limit.
+
 ## Control port and TLS
 
 Point the control hostname directly at the host. Allow TCP on the configured control port, TCP/UDP 3478, UDP 51000–51126 and UDP 52000–52127. Keep 8090 on loopback and 8091 and UDP 51127 private. Check for conflicts with existing listeners, firewall rules and the host's ephemeral port allocator. The manager leaves firewall rules and kernel settings unchanged.

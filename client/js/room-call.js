@@ -417,6 +417,7 @@ export function createRoomCall(room, render, available) {
 				warm: true,
 				standby: s.standby,
 				spareLimit: s.standby ? 2 : 0,
+				keepSpare: s.standby,
 			});
 			if (session !== s || !s.suspended) return;
 			if (
@@ -644,7 +645,7 @@ export function createRoomCall(room, render, available) {
 		try {
 			await startSFU(s, w);
 			if (s.warming.get(w.id) !== w) return;
-			for (const key of s.peers.keys()) w.sfu.add(key);
+			w.sfu.addMany(s.peers.keys());
 			if (s.focus && s.selected) w.sfu.focus(s.selected);
 			w.ready = true;
 			for (const [key, data] of w.queue.splice(0)) w.sfu.receive(key, data);
@@ -674,7 +675,7 @@ export function createRoomCall(room, render, available) {
 		s.sfu = w.sfu;
 		if (w.standby) w.sfu.activate(s.stream, s.screenStream);
 		s.warming.delete(w.id);
-		clearWarm(s);
+		clearWarm(s, [next.preparing]);
 		s.meetingId = w.id;
 		clearTimeout(s.retryTimer);
 		s.token = w.token;
@@ -1161,8 +1162,17 @@ export function createRoomCall(room, render, available) {
 			voiceOnly: s.profile.voiceOnly,
 			accessCode: w?.token || s.token,
 			parallel,
+			rosterSize: () => controller.state?.participants?.length,
 			recoveryPeers: parallel ? (controller.state?.participants?.length || 1) - 1 : 0,
 			standby: w?.standby === true,
+			expectedTrack(id, role) {
+				const peer = s.peers.get(id);
+				if (!current() || !peer || s.reconnecting || s.suspended) return false;
+				if (role === 'mic') return !peer.listenOnly && !peer.muted;
+				if (role === 'screen' || role === 'system')
+					return peer.screen && !peer.sharePaused && presentingNow(id);
+				return peer.video;
+			},
 			onRelay() {
 				if (current() && !w && s.phase === 'joining') {
 					s.tryingRelay = true;
@@ -1242,7 +1252,7 @@ export function createRoomCall(room, render, available) {
 							if (!current()) return;
 							s.reconnecting = false;
 							broadcast(s);
-							for (const id of s.peers.keys()) s.sfu.add(id);
+							s.sfu.addMany(s.peers.keys());
 							for (const [id, info] of invites) attach(s, id, info);
 							select(s);
 						} catch {
@@ -1336,6 +1346,7 @@ export function createRoomCall(room, render, available) {
 				warm: true,
 				standby: s.standby,
 				spareLimit: s.standby ? 2 : 0,
+				keepSpare: s.standby,
 			});
 			if (aborted()) return;
 			s.meetingId = ticket.state.meetingId;
