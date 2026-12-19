@@ -512,6 +512,15 @@ export class ChatRoom {
 		this.meetings.unavailable(this.clients[ticket.memberId]?.channel, ticket);
 	}
 
+	repairDenied(ticket, node) {
+		const channel = this.clients[ticket.memberId]?.channel;
+		if (!channel) return;
+		this.state.waitUntil(
+			checkInterruption(this.meetings, this.env, channel, ticket.memberId, ticket.meetingId, node)
+				.catch(() => {})
+		);
+	}
+
 	clientScores(ticket) {
 		return groupScores(this.meetings.rooms.get(this.clients[ticket.memberId]?.channel));
 	}

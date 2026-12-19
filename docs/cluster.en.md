@@ -137,6 +137,8 @@ Use `--hold-ms 12000` for a longer sustained window or `--no-standby` for cold r
 
 ## Private media fast failover
 
+When a private SFU rejects relay assistance for an active seat or a replacement after retirement, the controller checks the gateway again. Capacity pressure triggers promotion only after two signed checks confirm blocked load, bandwidth or session capacity and an acknowledged standby still has headroom. A CPU spike or a browser report alone cannot trigger this promotion.
+
 If inbound media stalls, the browser sends only the current meeting identifier over the authenticated room channel. The server checks the seat and meeting generation and coalesces repeated notices. Early migration requires two failed checks of the same path and a signed, compatible replacement with spare capacity. Routine polling continues. A local connectivity loss follows the existing reconnect and consent rules.
 
 - At least two callers in a private SFU meeting must all enable measurement and fast failover and have valid samples for the same spare. Counting two sessions and 3 Mbps per caller, projected utilization must stay within 75% of both limits with load below 70%. A timed-out health read can trigger one further evaluation after 20 seconds. If no spare qualifies, the active call continues.

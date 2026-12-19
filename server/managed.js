@@ -47,6 +47,11 @@ export function managedBackend(clients, send) {
 		noRoute: (t) => meetings.unavailable(clients[t.memberId]?.channel, t),
 		clientScores: (t) => groupScores(meetings.rooms.get(clients[t.memberId]?.channel)),
 		mediaMeta: (t) => seat(t)?.meta,
+		repairDenied(t, node) {
+			const channel = clients[t.memberId]?.channel;
+			if (channel)
+				void checkInterruption(meetings, env, channel, t.memberId, t.meetingId, node).catch(() => {});
+		},
 		persistMedia(t) {
 			meetings.observe?.(meetings.rooms.get(clients[t.memberId]?.channel));
 		},

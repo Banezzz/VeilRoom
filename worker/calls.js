@@ -643,6 +643,21 @@ export async function handleCallRequest(request, env, url, room) {
 		if (!routeId || room.activePermit(ticket) !== lease) return fail(503);
 		const node = cfg.nodes.find((n) => n.id === routeId);
 		if (!node && routeId !== 'cloud') return fail(503);
+		// Only a failed allocation at the selected private provider can request
+		// a pressure check. No client-controlled flag can trigger a promotion.
+		async function allocate(op) {
+			try {
+				return await nodeRequest(node, ticket, op);
+			} catch (error) {
+				if (
+					!standby &&
+					(action === 'ice' || (action === 'session' && lease.retired)) &&
+					room.activePermit(ticket) === lease
+				)
+					room.repairDenied?.(ticket, node.id);
+				throw error;
+			}
+		}
 		if (action === 'retire') {
 			if (!node?.sfu || !sessionId || room.activePermit(ticket) !== lease) return fail(403);
 			// The gateway must acknowledge the exact scope, owner and ID first.
@@ -709,9 +724,7 @@ export async function handleCallRequest(request, env, url, room) {
 			if (remaining < 60 || lease.turns >= 3) return fail(429);
 			lease.turns++;
 			room.savePermit(ticket);
-			const result = node
-				? json(await nodeRequest(node, ticket, 'turn'))
-				: await turnCredentials(env, remaining);
+			const result = node ? json(await allocate('turn')) : await turnCredentials(env, remaining);
 			return room.activePermit(ticket) === lease ? result : fail(403);
 		}
 		if (action === 'tracks/new' && body.tracks[0].location === 'remote') {
@@ -742,7 +755,7 @@ export async function handleCallRequest(request, env, url, room) {
 		issuing.set(lease, pending + 1);
 		try {
 			const data = node
-				? await nodeRequest(node, ticket, 'session')
+				? await allocate('session')
 				: await upstream(path, method, env.SFU_APP_SECRET, undefined);
 			if (!isSession(data?.sessionId)) return fail(502);
 			if (room.activePermit(ticket) !== lease) {
