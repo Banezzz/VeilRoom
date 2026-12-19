@@ -20,7 +20,7 @@ const nodes = [1, 2, 3].map((i) => ({
 }));
 const channel = 'room-sfu',
 	base = '/api/calls/sfu/sessions/';
-const call = (token, action = 'new', owner) =>
+const call = (token, action = 'new', owner, body = {}) =>
 	worker.fetch(
 		new Request('https://room.example.com' + base + action, {
 			method: 'POST',
@@ -30,7 +30,7 @@ const call = (token, action = 'new', owner) =>
 				'Content-Type': 'application/json',
 				...(owner ? { 'X-Session-Token': owner } : {}),
 			},
-			body: '{}',
+			body: JSON.stringify(body),
 		}),
 		config
 	);
@@ -189,4 +189,26 @@ it('allows a confirmed repair after ordinary exhaustion, still respecting the op
 	config.CALL_LIMITER = { limit };
 	expect((await call(ticket)).status).toBe(429);
 	expect(limit).toHaveBeenCalledWith({ key: 'session' });
+});
+
+it('rejects stale mixed subscription batches atomically and reveals only the failed positions to the owner', async () => {
+	const { tickets, ops } = setup(64);
+	const [a, b, c] = tickets.sfu;
+	const subscriber = await (await call(a)).json();
+	const good = await (await call(b)).json();
+	const gone = await (await call(c)).json();
+	await call(c, gone.sessionId + '/retire', gone.ownerToken);
+	const tracks = [good, gone].map((v, i) => ({
+		location: 'remote',
+		trackName: crypto.randomUUID(),
+		sessionId: v.sessionId,
+	}));
+	const path = subscriber.sessionId + '/tracks/new';
+	const unknown = await call(b, path, subscriber.ownerToken, { tracks });
+	expect(unknown.status).toBe(403);
+	expect((await unknown.json()).invalidTracks).toBeUndefined();
+	const denied = await call(a, path, subscriber.ownerToken, { tracks });
+	expect(denied.status).toBe(403);
+	expect(await denied.json()).toEqual({ error: 'call_request_failed', invalidTracks: [1] });
+	expect(ops).toHaveLength(4);
 });

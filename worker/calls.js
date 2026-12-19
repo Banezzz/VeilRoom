@@ -705,12 +705,16 @@ export async function handleCallRequest(request, env, url, room) {
 				: await turnCredentials(env, remaining);
 			return room.activePermit(ticket) === lease ? result : fail(403);
 		}
-		if (
-			action === 'tracks/new' &&
-			body.tracks[0].location === 'remote' &&
-			!body.tracks.every((track) => room.isRoomSession(ticket, track.sessionId))
-		)
-			return fail(403);
+		if (action === 'tracks/new' && body.tracks[0].location === 'remote') {
+			// A publisher may retire while a 16-person batch is in flight.
+			// Reject the request atomically. Only return positions from the
+			// caller's own request, never IDs or information about other rooms.
+			const invalidTracks = [];
+			for (const [index, track] of body.tracks.entries()) {
+				if (!room.isRoomSession(ticket, track.sessionId)) invalidTracks.push(index);
+			}
+			if (invalidTracks.length) return json({ error: 'call_request_failed', invalidTracks }, 403);
+		}
 		const path =
 			'/apps/' + env.SFU_APP_ID + '/sessions/' + (sessionId ? sessionId + '/' + action : 'new');
 		if (sessionId) {
