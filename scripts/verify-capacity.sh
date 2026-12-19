@@ -3,14 +3,15 @@
 # production addresses, persistent profiles, or existing Docker volumes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-people=16 sessions=48 workers=2 failures=2 standby=1 rich=0 expected= grid=1
+hold=5500 people=16 sessions=48 workers=2 failures=2 standby=1 rich=0 expected= grid=1
 usage(){
-  echo 'Usage: bash scripts/verify-capacity.sh [--people 3|10|16] [--sessions 32|48|64] [--workers 1..4] [--failures 0..2] [--standbys 0..2] [--no-standby] [--rich] [--no-grid]'
+  echo 'Usage: bash scripts/verify-capacity.sh [--people 3|10|16] [--sessions 32|48|64] [--workers 1..4] [--hold-ms 5500..30000] [--failures 0..2] [--standbys 0..2] [--no-standby] [--rich] [--no-grid]'
 }
 while (($#)); do
   case "$1" in
     --people) people=$2; shift;;
     --sessions) sessions=$2; shift;;
+    --hold-ms) hold=$2; shift;;
     --workers) workers=$2; shift;;
     --failures) failures=$2; shift;;
     --standbys) expected=$2; shift;;
@@ -23,6 +24,7 @@ while (($#)); do
   shift
 done
 [[ "$people" =~ ^(3|10|16)$ && "$sessions" =~ ^(32|48|64)$ && "$workers" =~ ^[1-4]$ && "$failures" =~ ^[0-2]$ ]] || { usage >&2; exit 2; }
+[[ "$hold" =~ ^[1-9][0-9]{3,4}$ ]] && ((hold >= 5500 && hold <= 30000)) || { usage >&2; exit 2; }
 if [[ -z "$expected" ]];then
   expected=2
   if ((people == 16 && sessions == 48));then expected=1;fi
@@ -117,8 +119,8 @@ docker exec -d -e MEDIA_PROVIDER=self-hosted -e PUBLIC_ORIGIN=http://localhost -
 docker exec "$prefix-web" nginx
 for file in tests/capacity/*.cjs;do put qa "/qa/${file##*/}" < "$file";done
 sleep 2
-echo "Capacity test people=$people sessions=$sessions workers=$workers failures=$failures standbys>=$expected rich=$rich grid=$grid"
-docker exec -u nobody -e HOME=/tmp "$prefix-qa" node capacity.cjs "$people" "$failures" "$standby" "$expected" "$rich" "$grid" &
+echo "Capacity test people=$people sessions=$sessions workers=$workers failures=$failures standbys>=$expected rich=$rich grid=$grid hold=$hold"
+docker exec -u nobody -e HOME=/tmp "$prefix-qa" node capacity.cjs "$people" "$failures" "$standby" "$expected" "$rich" "$grid" "$hold" &
 pid=$!
 # Cut the selected disposable gateway only. Stopping its UDP forwarder
 # makes media and its end-to-end health probe fail together. The independent

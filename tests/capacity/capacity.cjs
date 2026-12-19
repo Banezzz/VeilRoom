@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const { randomBytes } = require('node:crypto');
 const { setTimeout: wait } = require('node:timers/promises');
 const { chromium } = require('playwright-core');
-const [count, failures, standby, expected, rich, grid] = process.argv.slice(2).map(Number);
+const [count, failures, standby, expected, rich, grid, hold] = process.argv.slice(2).map(Number);
 const ingress = fs.readFileSync('/tmp/lab-net', 'utf8').trim().split('\n');
 const pages = [],
 	browsers = [],
@@ -228,7 +228,7 @@ async function stable(
 		linked = 0,
 		lastLog = 0,
 		current;
-	while (Date.now() - start < timeout) {
+	while (Date.now() - start < timeout + hold - 5500) {
 		const frames = await read(),
 			t = Date.now();
 		// A blocked renderer cannot prove sustained playback during a gap.
@@ -254,7 +254,7 @@ async function stable(
 		}
 		if (pass) {
 			since ||= t;
-			if (t - since >= 5500) {
+			if (t - since >= hold) {
 				log('sustained', {
 					...current,
 					linkedMs: linked,
