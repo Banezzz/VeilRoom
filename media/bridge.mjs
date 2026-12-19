@@ -54,47 +54,6 @@ export function forwardPipe(origin, msg) {
 		}
 	};
 }
-export function publishPipe(session, pub, trackName, metrics) {
-	if (!pub || !session || session.direction !== 'publish' || metrics.outgoing >= 96)
-		throw Error('Unavailable track');
-	return (res) => {
-		const track = pub.receiver.track;
-		headers(res, pub.kind);
-		metrics.outgoing++;
-		const pli = () => {
-			if (session.published.get(trackName) !== pub || session.expires <= Date.now())
-				return res.end();
-			if (pub.kind === 'video' && track.ssrc) pub.receiver.sendRtcpPLI(track.ssrc).catch(() => {});
-		};
-		const timer = setInterval(pli, 3000);
-		const stop = () => res.end();
-		session.pipes.add(stop);
-		const { unSubscribe } = track.onReceiveRtp.subscribe((packet) => {
-			if (
-				res.destroyed ||
-				res.writableEnded ||
-				session.published.get(trackName) !== pub ||
-				session.expires <= Date.now()
-			)
-				return;
-			if (res.writableLength > 262144) return res.destroy();
-			const raw = packet.serialize();
-			if (raw.length > 4096) return;
-			const framed = Buffer.allocUnsafe(2 + raw.length);
-			framed.writeUInt16BE(raw.length);
-			raw.copy(framed, 2);
-			res.write(framed);
-			metrics.bytes += framed.length;
-		});
-		res.once('close', () => {
-			clearInterval(timer);
-			session.pipes.delete(stop);
-			unSubscribe();
-			metrics.outgoing--;
-		});
-		pli();
-	};
-}
 export function links() {
 	const feeds = new Map(),
 		broken = new Map();

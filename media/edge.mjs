@@ -190,6 +190,9 @@ async function health(check = false, details = false, scope) {
 			sfuCpu: r?.serviceCpu,
 			sfuScoped: r?.scoped,
 			sfuLoop: r?.loopBusy,
+			sfuWorkers: r?.workers,
+			workerSessions: r?.workerSessions,
+			workerLoops: r?.workerLoops,
 			sfuHostCpu: r?.host?.cpu,
 		},
 		originUsedGB: state.originBytes / 1e9,
@@ -261,7 +264,8 @@ serve({
 			}
 			return health();
 		}
-		if (msg.op === 'release' || msg.op === 'tracks/close') return control(origin, msg);
+		if (msg.op === 'release' || msg.op === 'retire' || msg.op === 'tracks/close')
+			return control(origin, msg);
 		if (blocked() || (msg.op !== 'turn' && (state.originState === 'off' || full()))) throw Error();
 		if (
 			!Number.isSafeInteger(msg.expires) ||
