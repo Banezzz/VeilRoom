@@ -846,6 +846,11 @@ export async function createSFU({
 					// while the spare was completing its handshake.
 					const sources = tracksByRole(currentStream, currentScreen);
 					await update(roles.map((role) => [role, sources.get(role)]));
+					// A peer's previous receive path can fail in the same turn.
+					// Reaffirm this generation's publications without changing the
+					// roster, sender keys, counters or the subscribed transceivers.
+					announce(false);
+					for (const id of peers.keys()) refresh(id);
 					await monitor.apply();
 				});
 			},

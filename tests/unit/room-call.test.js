@@ -20,7 +20,7 @@ const hello = () => ({
 	data: { video: false, screen: false, muted: false },
 });
 
-function example(policy = { connection: 'direct' }) {
+function example(policy = { connection: 'direct' }, probes = 0) {
 	vi.stubGlobal(
 		'MediaStream',
 		class {
@@ -71,7 +71,7 @@ function example(policy = { connection: 'direct' }) {
 		connectionState: 'connected',
 		userList: [{ clientId: 'bob' }],
 	};
-	const call = createRoomCall(room, () => {}, { relay: true, sfu: true });
+	const call = createRoomCall(room, () => {}, { relay: true, sfu: true, probes });
 	directory.connect('test', 'alice', { meet: 1, policy });
 	function add(id) {
 		directory.connect('test', id, { meet: 1 });
@@ -351,6 +351,72 @@ describe('room call privacy boundaries', () => {
 		} finally {
 			call.actions.leave();
 			create.mockRestore();
+		}
+	});
+
+	it('keeps an acknowledged spare bound to the peer when the old publisher fails just before promotion', async () => {
+		vi.useFakeTimers();
+		const { call, chat, join, directory } = example({ connection: 'sfu' }, 2);
+		const activate = vi.fn(),
+			receive = vi.fn();
+		vi.mocked(createSFU)
+			.mockClear()
+			.mockImplementation(async ({ onAnnouncement }) => ({
+				add() {},
+				addMany(ids) {
+					for (const id of ids) onAnnouncement?.(id);
+				},
+				activate,
+				receive,
+				close() {},
+				setQuality() {},
+				setVisible() {},
+				verified: async () => true,
+				connected: () => true,
+			}));
+		try {
+			await call.actions.join({
+				mode: 'sfu',
+				accessCode: 'deployment-only',
+				listenOnly: true,
+				measure: true,
+				standby: true,
+			});
+			join('bob');
+			const r = directory.rooms.get('test'),
+				current = r.meta.meetingId;
+			const peer = { ...hello(), mode: 'sfu', meetingId: current };
+			call.receive('bob', peer);
+			const latest = () =>
+				chat.sendCallSignal.mock.calls
+					.map(([, msg]) => msg)
+					.filter((m) => m.type === 'hello')
+					.at(-1).session;
+			const original = latest();
+			r.meta.mediaRoute = 'n1';
+			Object.assign(r.members.get('bob').lease, { standby: true, warm: true });
+			expect(directory.migrate('test', current, 'n1', 'n2', 'standby')).toBe(true);
+			await vi.advanceTimersByTimeAsync(300);
+			const next = r.meta.preparing.id;
+			directory.command('test', 'bob', {
+				op: 'prepared',
+				requestId: crypto.randomUUID(),
+				next,
+				meetingId: current,
+				ready: true,
+			});
+			expect(r.meta.preparing.ready).toBe(true);
+			createSFU.mock.calls[0][0].onError({ retryable: true });
+			await vi.advanceTimersByTimeAsync(1600);
+			expect(directory.migrate('test', current, 'n1', 'n2', 'unreachable')).toBe(true);
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(activate).toHaveBeenCalledTimes(1);
+			expect(latest()).toBe(original);
+			expect(createSFU).toHaveBeenCalledTimes(2);
+			call.receive('bob', { ...peer, meetingId: next, type: 'sfu', target: original });
+			expect(receive).toHaveBeenCalledOnce();
+		} finally {
+			call.actions.leave();
 		}
 	});
 
