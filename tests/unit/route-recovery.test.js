@@ -6,6 +6,7 @@ import { MEDIA_DIGEST } from '../../shared/media-release.js';
 import { mac } from '../../shared/media-gateway.js';
 import {
 	cascadeStandby,
+	reserveStandby,
 	checkInterruption,
 	standbyTarget,
 	retryStandby,
@@ -62,7 +63,10 @@ function fixture(mode = 'sfu', options = {}) {
 			await new Promise((resolve) => setTimeout(resolve, 1250));
 			signal.throwIfAborted();
 		}
-		if (n.id === 'n1' && !options.healthy && (!options.transient || log.length === 1))
+		if (
+			(options.secondDown && n.id === 'n2') ||
+			(n.id === 'n1' && !options.healthy && (!options.transient || log.length === 1))
+		)
 			return new Response(null, { status: 503 });
 		const raw = JSON.stringify({
 			ingress: n.ingress,
@@ -331,3 +335,83 @@ it('promotes a measured standby hosted on a surviving ingress after a split lose
 	expect(frames.get(a).event.type).toBe('promote');
 	expect(room.meta.cascadeBlocked).toBe(true);
 });
+
+function reservePair(options = {}) {
+	const state = spareRoom(options);
+	const { room, meetings, send } = state;
+	const id = room.meta.meetingId;
+	room.release = vi.fn((meta) => meta.meetingId);
+	for (const m of [a, b]) room.members.get(m).lease.dual = m === a || !options.old;
+	const reports = ['n1', 'n2', 'n3'].map((node) => ({
+		id: node,
+		ok: true,
+		state: 'active',
+		verified: true,
+		weight: 1,
+		capacity: 100,
+		sessions: node === 'n3' && options.full ? 22 : 2,
+		maxSessions: 32,
+		load: 0.1,
+		mbps: 3,
+		sfu: true,
+		ms: 5,
+		jitter: 0,
+		loss: 0,
+		current: { measured: true },
+	}));
+	expect(reserveStandby(meetings, 'room', room, reports, 'n2')).toBe(true);
+	const prepare = (next, ready = true) => {
+		for (const m of [a, b]) send(m, 'prepared', { next, ready, meetingId: id });
+	};
+	return { ...state, prepare, first: room.meta.preparing.id, second: room.meta.alternate?.id };
+}
+it.each(['old', 'full'])(
+	'retains one standby if a client is old or the second path is full (%s)',
+	(key) => {
+		const { second, frames } = reservePair({ [key]: true });
+		expect(second).toBeUndefined();
+		expect(frames.get(a).event.token).toBeTruthy();
+		expect(frames.get(a).event.alternateToken).toBeUndefined();
+	}
+);
+it('keeps independent authority when losing both the main SFU and the first spare', async () => {
+	const { room, frames, first, second, prepare, env, alarm } = reservePair({ secondDown: true });
+	const grant = readMeetingTicket(env, 'Bearer ' + frames.get(a).event.alternateToken);
+	expect(grant.meetingId).toBe(second);
+	expect(frames.get(spectator).event.alternateToken).toBeUndefined();
+	expect(grant.epoch).not.toBe(room.members.get(a).next.epoch);
+	expect(mediaSeat(room, grant).lease.route).toBe('n3');
+	prepare(first);
+	prepare(second);
+	expect(frames.get(a).state.readyPaths).toEqual([first, second]);
+	const check = alarm();
+	await vi.advanceTimersByTimeAsync(3000);
+	await check;
+	expect(frames.get(a).event.type).toBe('promote');
+	expect(room.meta.meetingId).toBe(second);
+	expect(room.members.get(a).lease.epoch).toBe(grant.epoch);
+	expect(room.meta.alternate).toBeUndefined();
+	expect(room.release).toHaveBeenCalledTimes(4);
+	expect(room.release.mock.results.map((result) => result.value)).not.toContain(second);
+});
+it.each(['reject', 'timeout', 'alternate'])(
+	'preserves the other ready standby on %s and releases both on departure',
+	(loss) => {
+		const { room, frames, first, second, prepare, meetings, send } = reservePair();
+		const good = loss === 'alternate' ? first : second;
+		const bad = loss === 'alternate' ? second : first;
+		prepare(good);
+		if (loss === 'timeout') {
+			vi.advanceTimersByTime(30000);
+			meetings.planActive(room);
+		} else send(a, 'prepared', { next: bad, meetingId: room.meta.meetingId, ready: false });
+		expect(frames.get(b).state.readyPaths).toEqual([good]);
+		expect(room.meta.preparing.id).toBe(good);
+		expect(room.meta.alternate).toBeUndefined();
+		expect(mediaSeat(room, { mode: 'sfu', meetingId: bad, memberId: b })).toBeUndefined();
+		expect(room.release).toHaveBeenCalledTimes(2);
+		send(b, 'leave');
+		expect(room.meta.preparing).toBeUndefined();
+		expect(room.release).toHaveBeenCalledTimes(5);
+	}
+);

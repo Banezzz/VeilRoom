@@ -253,3 +253,52 @@ it('still reaches a working late gateway when the first five never answer', asyn
 	expect(await chooseRoute(env(), 'relay', true)).toBe('n10');
 	expect(expired).toBe(5);
 });
+
+it('restores both isolated standby generations within the socket attachment budget', () => {
+	const config = env();
+	const { room } = managedFixture(config);
+	const channel = 'room-sfu',
+		r = room.meetings.rooms.get(channel);
+	r.meta.mediaRoute = 'n1';
+	for (const { lease } of r.members.values()) {
+		Object.assign(lease, {
+			warm: true,
+			standby: true,
+			dual: true,
+			sampledAt: Date.now(),
+			paths: Object.fromEntries(nodes.map((n, i) => [n.id, 155 + i * 19])),
+			scores: Object.fromEntries(nodes.map((n, i) => [n.id, 31 + i * 4])),
+		});
+	}
+	expect(
+		room.meetings.migrate(channel, r.meta.meetingId, 'n1', 'n2', 'standby', undefined, 'n3')
+	).toBe(true);
+	const id = '0000000000000001',
+		client = room.clients[id];
+	const member = r.members.get(id);
+	for (const lease of [member.lease, member.next, member.alternate]) {
+		for (let i = 0; i < 2; i++)
+			lease.sessions.push(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex'));
+	}
+	let saved;
+	client.sendSeq = 9;
+	client.lastRecvSeq = 12;
+	client.c2sKey = crypto.getRandomValues(new Uint8Array(32));
+	client.s2cKey = crypto.getRandomValues(new Uint8Array(32));
+	client.connection.serializeAttachment = (value) => {
+		saved = value;
+	};
+	room._persistAttachment(id);
+	expect(saved).toBeDefined();
+	expect(serialize(saved).byteLength).toBeLessThan(2048);
+	const restored = managedFixture(env()).room;
+	restored.meetings.rooms.delete(channel);
+	delete restored.clients[id];
+	restored.state.getWebSockets = () => [
+		{ deserializeAttachment: () => structuredClone(saved), readyState: 1 },
+	];
+	restored.restoreHibernatedSockets();
+	const m = restored.meetings.rooms.get(channel).members.get(id);
+	expect(m.next.sessions).toEqual(member.next.sessions);
+	expect(m.alternate.sessions).toEqual(member.alternate.sessions);
+});

@@ -1,4 +1,4 @@
-import { cascadeStandby, checkInterruption, retryStandby, standbyTarget } from '../worker/route-recovery.js';
+import { reserveStandby, cascadeStandby, checkInterruption, retryStandby, standbyTarget } from '../worker/route-recovery.js';
 import { globalPool, roomCandidates } from '../worker/directory.js';
 import {
 	findSource,
@@ -129,7 +129,7 @@ export function managedBackend(clients, send) {
 				if (split.size > 1) {
 					const spare = cascadeStandby(r, list);
 					if (spare) {
-						meetings.migrate(channel, before, r.meta.mediaRoute, spare, 'standby');
+						reserveStandby(meetings, channel, r, list, spare);
 						return;
 					}
 				}
@@ -153,7 +153,7 @@ export function managedBackend(clients, send) {
 					if (next) meetings.migrate(channel, r.meta.meetingId, r.meta.mediaRoute, next, 'quality');
 					else {
 						const standby = standbyTarget(r, list, retry);
-						if (standby) meetings.migrate(channel, before, r.meta.mediaRoute, standby, 'standby');
+						if (standby) reserveStandby(meetings, channel, r, list, standby);
 					}
 				}
 			} else if (
