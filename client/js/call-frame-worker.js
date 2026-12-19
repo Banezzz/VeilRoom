@@ -17,7 +17,10 @@ async function requestKeyFrame(receiver) {
 
 self.onrtctransform = ({ transformer }) => {
 	const { tag } = transformer.options;
-	let gap = false;
+	// A newly attached receiver can start in the middle of a GOP, even
+	// without a failed decryption. Only ask after an authenticated delta.
+	let gap = true;
+	let requests = 0;
 	let nextRequest = 0;
 	const filter = new TransformStream({
 		async transform(frame, controller) {
@@ -35,11 +38,21 @@ self.onrtctransform = ({ transformer }) => {
 			}
 			// A missing reference frame can stall the decoder across a key
 			// rotation. Wait for authenticated video before asking for a refresh.
-			if (gap && !cipher.encrypt && frame.type === 'delta' && performance.now() >= nextRequest) {
+			if (frame.type === 'key') {
+				gap = false;
+				requests = 0;
+			}
+			if (
+				gap &&
+				!cipher.encrypt &&
+				frame.type === 'delta' &&
+				requests < 2 &&
+				performance.now() >= nextRequest
+			) {
+				requests++;
 				nextRequest = performance.now() + 1000;
 				void requestKeyFrame(transformer);
 			}
-			gap = false;
 			controller.enqueue(frame);
 		},
 	});

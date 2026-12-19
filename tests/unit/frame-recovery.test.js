@@ -107,3 +107,15 @@ it('never requests refresh from the sending transform after an invalid input', a
 	expect(out).toHaveLength(1);
 	expect(request).not.toHaveBeenCalled();
 });
+
+it('solicits a keyframe on a late first authenticated delta even without an authentication gap', async () => {
+	const secret = key(),
+		enc = makeFrameCipher('camera', secret, true);
+	const first = frame('delta'),
+		second = frame('delta'),
+		image = frame('key');
+	for (const item of [first, second, image]) await enc(item);
+	const request = vi.fn();
+	expect(await run([secret, first, second, image], request)).toHaveLength(3);
+	expect(request).toHaveBeenCalledTimes(1);
+});

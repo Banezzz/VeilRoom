@@ -196,6 +196,7 @@ export async function createSFU({
 	expectedTrack = () => true,
 	parallel = false,
 	recoveryPeers = 0,
+	rosterSize,
 	standby = false,
 	onPublishing,
 	canReceiveScreen = () => true,
@@ -264,7 +265,8 @@ export async function createSFU({
 	});
 	const monitor = networkMonitor({
 		onInterruption,
-		conferenceSize: () => (publisher?.selfHosted ? peers.size + 1 : 0),
+		conferenceSize: () =>
+			publisher?.selfHosted ? Math.max(peers.size + 1, rosterSize?.() || 0) : 0,
 		onReceiving(pc, stats, incoming) {
 			if (subscriber?.pc === pc) health.sample(stats, incoming);
 		},
@@ -401,6 +403,7 @@ export async function createSFU({
 		if (!media.length) return;
 		if (!publisher) publisher = await connect(() => accessCode, signal, fail, relay);
 		const { pc, api, sessionId } = publisher;
+		if (media.some(([role]) => role === 'screen')) monitor.beginPresentation();
 		// Separate encoded senders have separate authenticated frame counters and
 		// keys. The low track always uses the already filtered camera source.
 		const camera = media.find(([role]) => role === 'camera');
@@ -411,7 +414,7 @@ export async function createSFU({
 			// Negotiate the spare without ever attaching capture devices.
 			const transceiver = pc.addTransceiver(standby ? kind : track, {
 				direction: 'sendonly',
-				sendEncodings: [monitor.initial(role)],
+				sendEncodings: [monitor.initial(role, track)],
 			});
 			transceiver.setCodecPreferences(codecs(kind));
 			const entry = { role, transceiver, trackName: crypto.randomUUID() };
@@ -778,6 +781,7 @@ export async function createSFU({
 				if (!standby || signal.aborted) return;
 				enqueue(async () => {
 					standby = false;
+					if (currentScreen) monitor.beginPresentation();
 					// Read the live sources again. A camera or share may have changed
 					// while the spare was completing its handshake.
 					const sources = tracksByRole(currentStream, currentScreen);

@@ -165,3 +165,40 @@ it('groups confirmed losses on an otherwise silent subscriber into a single tran
 	expect(repair).toHaveBeenCalledTimes(1);
 	expect(repair).toHaveBeenCalledWith([screen, mic], true);
 });
+
+it('sizes large-room display keyframes before capture attachment and restores text detail after good samples', async () => {
+	vi.useFakeTimers();
+	const track = { getSettings: () => ({ width: 1280, height: 720 }) };
+	const sender = {
+		track,
+		getParameters: () => ({ encodings: [{}] }),
+		setParameters: vi.fn().mockResolvedValue(undefined),
+	};
+	const pc = { connectionState: 'connected', getStats: async () => new Map() };
+	const links = () => [{ pc, outgoing: [{ role: 'screen', transceiver: { sender, mid: '4' } }] }];
+	const monitor = networkMonitor({ links, conferenceSize: () => 16 });
+	try {
+		monitor.beginPresentation();
+		const initial = monitor.initial('screen', track);
+		expect(initial.maxBitrate).toBe(520000);
+		expect(1280 / initial.scaleResolutionDownBy).toBe(960);
+		await monitor.setQuality('auto', true);
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(
+			sender.setParameters.mock.lastCall[0].encodings[0].scaleResolutionDownBy
+		).toBeGreaterThan(1);
+		await vi.advanceTimersByTimeAsync(2500);
+		expect(sender.setParameters.mock.lastCall[0].encodings[0]).toMatchObject({
+			maxFramerate: 8,
+			scaleResolutionDownBy: 1,
+		});
+		monitor.beginPresentation();
+		await monitor.setQuality('high');
+		expect(monitor.initial('screen', track)).toMatchObject({
+			maxBitrate: 2600000,
+			scaleResolutionDownBy: 1,
+		});
+	} finally {
+		monitor.close();
+	}
+});
