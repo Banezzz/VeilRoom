@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { checkProof, fetchBuildFile } from '../client/js/release-proof.js';
+import { checkProof, embeddedProof, fetchBuildFile } from '../client/js/release-proof.js';
 
 const local = process.argv[2] === '--local';
 const site = new URL(
@@ -92,7 +92,13 @@ async function compare(path, expectedSize, expectedHash) {
 }
 console.log(proof.repository, version, commit, local ? 'local build' : site.origin);
 console.log('Local manifest SHA-256', sha(bytes));
-await compare('build-proof.json', bytes.length, sha(bytes));
+// The remote page must match this local file byte-for-byte, including its
+// proof template. A separate mutable manifest URL could hit another build.
+if (proof.embedded) {
+	const page = readFileSync('dist/index.html');
+	if (sha(await embeddedProof(page)) !== sha(bytes))
+		throw Error('Embedded proof does not match the build manifest');
+} else await compare('build-proof.json', bytes.length, sha(bytes));
 for (const file of proof.files) await compare(file.path, file.bytes, file.sha256);
 console.log(
 	proof.files.length + ' client files match the local build. Server behavior is outside this check.'

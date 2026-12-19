@@ -1,6 +1,7 @@
 // Run against a locally built Worker. For the standalone Docker/SRI
 // deployment, pass --external after the local URL.
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -12,6 +13,51 @@ const dir = mkdtempSync(join(tmpdir(), 'vr-startup-'));
 const url = new URL(process.argv[2] || 'http://127.0.0.1:8787');
 assert(['127.0.0.1', 'localhost'].includes(url.hostname));
 url.hash = 'fragment-check';
+// A dependency upgrade must not restore off-site data or persisted emoji history.
+async function checkEmoji(browser, name) {
+	const page = await browser.newPage();
+	page.setDefaultTimeout(14000);
+	const external = [],
+		catalogs = [];
+	await page.addInitScript(() => {
+		window.emojiStores = 0;
+		const original = IDBFactory.prototype.open;
+		IDBFactory.prototype.open = function (name, ...args) {
+			if (/emoji/i.test(name)) window.emojiStores++;
+			return original.call(this, name, ...args);
+		};
+	});
+	await page.route('**/*', (route) => {
+		const target = new URL(route.request().url());
+		if (target.origin !== url.origin) {
+			external.push(target.origin);
+			return route.abort();
+		}
+		if (target.pathname.startsWith('/assets/emoji-')) catalogs.push(target.pathname);
+		return route.continue();
+	});
+	const document = await page.goto(url.origin);
+	assert(!document.headers()['content-security-policy']?.includes('cdn.jsdelivr.net'));
+	await page.fill('#userName', 'Picker');
+	await page.fill('#roomName', randomUUID());
+	await page.fill('#password', randomUUID());
+	await page.click('#login-form .login-btn');
+	await page.waitForSelector('#call-toggle');
+	assert.deepEqual(catalogs, []);
+	await page.click('.chat-emoji-btn');
+	await page.fill('emoji-picker input.search', 'unicorn');
+	await page.click('emoji-picker button[role=option]:has-text("🦄")');
+	assert((await page.locator('.input-message-input').first().innerText()).includes('🦄'));
+	await page.click('.chat-emoji-btn');
+	await page.waitForSelector('emoji-picker.show');
+	assert.equal(catalogs.length, 1);
+	assert.match(catalogs[0], /^\/assets\/emoji-[a-f0-9]{32}\.json$/);
+	assert.deepEqual(external, []);
+	assert.equal(await page.evaluate(() => window.emojiStores), 0);
+	await page.close();
+	console.log('PASS', name, 'on-demand same-origin emoji, search and insertion');
+}
+
 // Production entries must work even if every subrequest for executable
 // startup code would reach a location with an incompatible asset manifest.
 async function checkDocument(browser, name, admin) {
@@ -94,6 +140,7 @@ try {
 	for (const name of ['chromium', 'webkit', 'firefox']) {
 		const browser = await pw[name].launch(browserOptions(name, dir));
 		try {
+			await checkEmoji(browser, name);
 			if (!process.argv.includes('--external')) {
 				await checkDocument(browser, name, false);
 				await checkDocument(browser, name, true);
