@@ -1,4 +1,4 @@
-# VeilRoom 3.6.0
+# VeilRoom 3.7.0
 
 [简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author Banezzz](https://github.com/Banezzz)
 
@@ -27,6 +27,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 - **Connection and delivery.** Tap the title to see the full room name. The relay status is separate from authenticated peer connections. Messages without connected recipients are marked local only. If authentication fails, check passwords over a trusted channel. Connection status gives no read receipts.
 - **Notifications and preferences.** Desktop notifications default to off. Enabling them gives generic alerts. Public text and filenames require separate preview consent and can appear on lock screens or in notification history. Private content always stays hidden. When browser storage is unavailable preferences are temporary. Check identities again after reconnecting.
 
+- **Emoji picker.** The chat emoji picker loads a pinned, digest-checked catalog from the same site on first use. Favorites and skin tone stay in memory. Existing IndexedDB data from previous releases is left untouched.
 - **Replies and reactions.** Use the message menu to reply, react or pin on this device. Replies reference an ID. A recipient without the original cannot reconstruct the quote. Private interactions stay between the original peers.
 - **Search & media.** Search retained messages locally, filter files, photos and links, or jump to unread content. The meeting sidebar and room share unread state. Only messages visible in the focused window are marked read. Close an image using Escape, the backdrop or the close button.
 - **Retry.** Senders can retry failed transfers while the original recipients remain online. Group file recipients are fixed to authenticated peers when the picker opens. A membership or safety number change during reading, compression, volume transfer or retry stops further sends. Review recipients and select the file again. Already sent volumes cannot be recalled. Expiry or cleanup removes associated previews, pins and retry controls.
@@ -38,7 +39,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 - **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
 - **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` supports `fflate` workers and same-origin media encryption workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
-## Security Architecture (v3.6.0)
+## Security Architecture (v3.7.0)
 
 VeilRoom separates end-to-end content protection from the encrypted client-to-relay channel. Both use `@noble/*` for hybrid key agreement.
 

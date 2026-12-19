@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-VeilRoom (`v3.6.0`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
+VeilRoom (`v3.7.0`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
 
 ## Project identity and compatibility
 
@@ -68,7 +68,7 @@ SERVER (two deployment options)
   └── server/server.js  # Node.js 22 ESM WebSocket server (ws@^8, imports ../shared/relay-crypto-core.js)
 ```
 
-### Security Model (Full-Stack Post-Quantum v3.6.0)
+### Security Model (Full-Stack Post-Quantum v3.7.0)
 
 VeilRoom strictly separates peer-to-peer content encryption from relay signaling, using audited `@noble/*` pure-JS cryptography on both layers:
 
@@ -127,7 +127,7 @@ VeilRoom strictly separates peer-to-peer content encryption from relay signaling
 
 ### Deployment verification
 
-`scripts/build-proof.mjs` embeds the exact clean build identity. Workers production builds place the script and stylesheet inside their document, pin the exact startup bytes through CSP hashes from the asset binding, then fingerprint the sorted public client files. The Workers verifier reconstructs the manifest from the same response as the HTML. The template omits its own document hash and size. Fill those from the raw bytes and compare the whole manifest against GitHub before following any paths. The separate JSON remains for compatibility. Never derive allowed hashes from request headers or fetched HTML. Standalone and managed Docker builds use SRI on external room assets. Exclude the operator bundle and the manifest itself. Keep build paths and timestamps out of output. Configure Workers Builds with the correct public `VEILROOM_REPOSITORY`. The main-only status job publishes the verified manifest digest with no checkout. Never give pull request builds write credentials. Preserve the HTML no-transform directive.
+`scripts/build-proof.mjs` embeds the exact clean build identity. Workers production builds place the script and stylesheet inside their document, pin the exact startup bytes through CSP hashes from the asset binding, then fingerprint the sorted public client files. The Workers verifier reconstructs the manifest from the same response as the HTML. The template omits its own document hash and size. Fill those from the raw bytes and compare the whole manifest against GitHub before following any paths. The separate JSON remains for compatibility. Load only the build-pinned same-origin emoji catalog and keep picker preferences in memory. Never derive allowed hashes from request headers or fetched HTML. Standalone and managed Docker builds use SRI on external room assets. Exclude the operator bundle and the manifest itself. Keep build paths and timestamps out of output. Configure Workers Builds with the correct public `VEILROOM_REPOSITORY`. The main-only status job publishes the verified manifest digest with no checkout. Never give pull request builds write credentials. Preserve the HTML no-transform directive.
 
 `client/js/release-dialog.js` and `release-proof.js` must contact GitHub only on explicit request. Never send location fragments, query strings or credentials. Do not describe a client match as proof of server behavior. Check a trusted build with `node scripts/verify-deployment.mjs https://privacy.curvlabs.xyz` from an independent clean checkout.
 
