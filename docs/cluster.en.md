@@ -34,7 +34,8 @@ Edit the JSON, replacing every example address. Do not enter passwords.
 | https / controlPort | Defaults to external and 41443. Bundled caddy requires certificates on high ports. Explicit 443 enables legacy automatic issuance |
 | limitGB | UTC calendar month admission guard in GB, default 500. Zero disables the guard. The provider may meter different traffic |
 | uplinkMbps | Optional sustained egress budget available for meetings, in Mbps |
-| capacityMbps / maxSessions | Optional new admission threshold and session plus credential limit. The latter defaults to 32, range 1–64 |
+| capacityMbps / maxSessions | Optional new admission threshold and session plus credential limit. New bundles default to 48 sessions, range 1–64. Existing values are preserved |
+| sfuWorkers | Optional integer from 1 to 4. Omit for automatic sizing based on available CPU |
 | turnBps / turnMaxBps | TURN pool and single allocation cap in **bytes per second**, defaults 6000000 and 300000 |
 
 Given an uplink budget, initial admission is 75% rounded down with a minimum of 1 Mbps. TURN uses 80% converted to bytes per second, capped at 60000000. The per-allocation recommendation divides the pool by 96, normally between 300000 and 600000 and never above the pool. Explicit settings win. For example, a 240 Mbps budget can use 180 Mbps admission and an explicitly larger TURN pool of 60000000 with 600000 per allocation. A configured pool does not guarantee throughput or represent a user count. Admission and monthly settings initialize new volumes only. Manage ongoing limits in /stats.
@@ -117,6 +118,20 @@ npm run cluster -- prepare "$inv" "$next" --from "$cluster"
 ```
 
 Rerun plan to update link measurements. Upgrade a single idle node at a time after checking spare capacity. Use the [node manual](../deploy/cluster/NODE.md) to perform upgrade or rollback. Keep controller deployment records. Restore a verified Worker version or rebuild Docker with the previous release and matching keys. Preserve current counters and volumes. For separated gateways and Cloudflare fallback, see [advanced deployments](private-media.en.md).
+
+## Large meeting capacity tests
+
+Each caller generally needs a publisher and a subscriber on each live or reserved SFU. With 16 callers, 32 sessions leave no room for retries or TURN. An idle node with 48 slots can host a first standby. With 64 slots another independent node can also host a second standby. From 12 callers, the second standby requires projected bandwidth and sessions at or below 60% and load below 55%. The first uses the existing 75% and 70% thresholds. If the unchanged roster acknowledges both reservations and all clients support retention, the second can survive the first takeover. Roster changes and revocation still release reservations.
+
+Check the busiest instance, per-instance sessions and estimated spare capacity in the protected /stats panel. Existing installations retain their policy. Back up settings before adjusting the live limit. Do not edit an installed bundle. Run these tests on an isolated Docker engine with room for 16 browser pages and three private nodes.
+
+```bash
+args=(--people 16 --workers 4 --rich --failures 2)
+bash scripts/verify-capacity.sh "${args[@]}" --sessions 48
+bash scripts/verify-capacity.sh "${args[@]}" --sessions 64
+```
+
+Use `--hold-ms 12000` for a longer sustained window or `--no-standby` for cold recovery. The lab verifies individual decoded streams, changing presentation pixels and tab audio, consecutive UDP outages, post-share playback and cleanup. It does not predict public network latency.
 
 ## Private media fast failover
 
