@@ -251,7 +251,11 @@ export async function createSFU({
 		documentPriority = false;
 	let relay, relayRequest;
 	async function rescue(connection, error) {
-		if (standby || !error?.pathFailure || !connection?.canRelay || signal.aborted) throw error;
+		if (!error?.pathFailure || signal.aborted) throw error;
+		// A standby may replace one failed handshake per direction, on the
+		// same private node, before acknowledging readiness. Never request TURN.
+		if (standby && connection?.selfHosted) return;
+		if (standby || !connection?.canRelay) throw error;
 		onRelay?.();
 		if (!relayRequest)
 			relayRequest = connection.api('ice', {}).then(({ iceServers }) => {

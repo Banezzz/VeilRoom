@@ -28,7 +28,7 @@ function chargeSession(lease, standby) {
 	const minute = Math.floor(Date.now() / 60000);
 	const window = seatWindows.get(lease);
 	const used = window?.minute === minute ? window.count : 0;
-	if (used >= (standby ? 2 : MAX_SFU_SESSIONS)) return false;
+	if (used >= (standby ? 4 : MAX_SFU_SESSIONS)) return false;
 	seatWindows.set(lease, { minute, count: used + 1 });
 	return true;
 }
@@ -116,6 +116,7 @@ function localControlLimit(lease) {
 // must never consume the budget for a subsequent emergency handoff.
 const privateLimits = new Map([
 	['private-standby', 64],
+	['private-spare-retry', 16],
 	['private-move', 40],
 	['private-failover', 96],
 	['private-repair', 64],
@@ -124,7 +125,11 @@ function privateLane(meta, lease, ticket) {
 	const path = lease.route || meta?.mediaRoute;
 	if (!path || path === 'cloud') return;
 	if (meta.preparing?.id === ticket.meetingId)
-		return meta.preparing.reason === 'standby' ? 'private-standby' : 'private-move';
+		return meta.preparing.reason === 'standby'
+			? lease.retired
+				? 'private-spare-retry'
+				: 'private-standby'
+			: 'private-move';
 	if (lease.recoveryUntil > Date.now()) return 'private-failover';
 	if (lease.retired) return 'private-repair';
 }
@@ -609,7 +614,11 @@ export async function handleCallRequest(request, env, url, room) {
 		const meta = room.mediaMeta(ticket);
 		const plan = meta?.preparing;
 		const standby = plan?.reason === 'standby' && plan.id === ticket.meetingId;
-		if (standby && (renewing || action === 'ice' || action === 'retire')) return fail(403);
+		if (
+			standby &&
+			(renewing || action === 'ice' || (action === 'retire' && (plan.ready || lease.ready)))
+		)
+			return fail(403);
 		const privateSeat = sessionId && (lease.route || room.mediaMeta(ticket)?.mediaRoute);
 		if (privateSeat && privateSeat !== 'cloud') {
 			if (!localControlLimit(lease)) return fail(429);

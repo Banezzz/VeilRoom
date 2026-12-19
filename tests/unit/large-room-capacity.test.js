@@ -212,3 +212,29 @@ it('rejects stale mixed subscription batches atomically and reveals only the fai
 	expect(await denied.json()).toEqual({ error: 'call_request_failed', invalidTracks: [1] });
 	expect(ops).toHaveLength(4);
 });
+
+it('replaces failed private handshakes without a third simultaneous spare or consuming handoff capacity', async () => {
+	const { r, room, tokens, reports, move, command } = setup(64);
+	reserveStandby(room.meetings, channel, r, reports, 'n2');
+	const initial = tokens(),
+		alt = tokens('alternateToken');
+	const first = await openAll(initial);
+	await openAll(alt);
+	const ticket = initial[0];
+	const retire = (s) => call(ticket, s.sessionId + '/retire', s.ownerToken);
+	expect((await retire(first[0])).ok).toBe(true);
+	const attempts = await Promise.all([call(ticket), call(ticket)]);
+	expect(attempts.map((x) => x.status).sort()).toEqual([200, 429]);
+	const replacement = await attempts.find((x) => x.ok).json();
+	expect((await call(ticket, replacement.sessionId + '/ice', replacement.ownerToken)).status).toBe(
+		403
+	);
+	command('sfu', 0, 'prepared', {
+		meetingId: r.meta.meetingId,
+		next: r.meta.preparing.id,
+		ready: true,
+	});
+	expect((await retire(replacement)).status).toBe(403);
+	expect(move('n3')).toBe(true);
+	await openAll(tokens());
+});

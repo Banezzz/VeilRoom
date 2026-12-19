@@ -643,6 +643,18 @@ export function createRoomCall(room, render, available) {
 		s.warming.set(id, w);
 		w.timer = setTimeout(() => rejectWarm(s, w), 24000);
 		try {
+			// Spread simultaneous publisher and subscriber ICE handshakes
+			// without extending the reservation deadline.
+			if (w.standby && s.peers.size >= 7) {
+				const rank = controller.state.participants.indexOf(self());
+				await new Promise((resolve) =>
+					setTimeout(
+						resolve,
+						Math.max(0, rank) * 90 + (controller.state.alternate === id ? 650 : 0)
+					)
+				);
+				if (s.warming.get(id) !== w || session !== s) return;
+			}
 			await startSFU(s, w);
 			if (s.warming.get(w.id) !== w) return;
 			w.sfu.addMany(s.peers.keys());
