@@ -19,6 +19,7 @@ export function checkProof(manifest, build) {
 		manifest.repository !== build.repository ||
 		manifest.commit !== build.commit ||
 		manifest.version !== build.version ||
+		(build.embedded && (manifest.embedded !== true || !manifest.entry)) ||
 		!Array.isArray(manifest.files) ||
 		!manifest.files.length ||
 		manifest.files.length > 256
@@ -51,6 +52,27 @@ export function checkProof(manifest, build) {
 					(hash) => typeof hash === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(hash)
 				))
 	);
+}
+
+// The page is untrusted. No file path in this template may be used until
+// its completed manifest matches the independent GitHub Actions digest.
+const maxPageBytes = 4 * 1024 * 1024;
+export async function embeddedProof(bytes) {
+	if (bytes.byteLength > maxPageBytes) throw Error('Document exceeds verification limit');
+	const html = new TextDecoder().decode(bytes);
+	const value = html.match(/<meta name="veilroom-proof" content="([A-Za-z0-9+/]+=*)">/)?.[1];
+	if (!value || value.length > 180000) throw Error('Invalid proof template');
+	const decoded = Uint8Array.from(atob(value), (ch) => ch.charCodeAt(0));
+	const proof = JSON.parse(new TextDecoder().decode(decoded));
+	const files = proof?.files;
+	if (!Array.isArray(files) || files.length > 256 || files.filter((f) => f === null).length !== 1)
+		throw Error('Invalid proof file list');
+	files[files.indexOf(null)] = {
+		path: 'index.html',
+		sha256: await digest(bytes),
+		bytes: bytes.byteLength,
+	};
+	return new TextEncoder().encode(JSON.stringify(proof));
 }
 
 const request = {
@@ -142,14 +164,20 @@ export async function verifyRelease(
 		return { state: 'offline' };
 	}
 	if (!record) return { state: 'unpublished' };
-	let proof;
+	let proof, page;
 	try {
-		const raw = await read(origin + '/build-proof.json', 128 * 1024, signal, commit);
+		// A deployment can change between two fetches. Read the document and
+		// its manifest together, then reuse these exact bytes for the page check.
+		if (build.embedded) page = await read(origin + '/', maxPageBytes, signal, commit);
+		const raw = page
+			? await embeddedProof(page)
+			: await read(origin + '/build-proof.json', 128 * 1024, signal, commit);
 		const fingerprint = await digest(raw);
 		if (fingerprint !== record.expected)
-			return { ...record, state: 'mismatch', file: 'build-proof.json' };
+			return { ...record, state: 'mismatch', file: page ? 'index.html' : 'build-proof.json' };
 		proof = JSON.parse(decode(raw));
 	} catch (error) {
+		if (page) return { ...record, state: 'invalid', file: 'index.html' };
 		return { ...record, state: error instanceof ReleaseChanged ? 'changed' : 'unavailable' };
 	}
 	if (!checkProof(proof, build)) return { ...record, state: 'invalid' };
@@ -159,13 +187,16 @@ export async function verifyRelease(
 		onProgress(done, total);
 		const path = file.path;
 		try {
-			const bytes = await read(
-				origin + '/' + (path === 'index.html' ? '' : path),
-				file.bytes + 1024 * 1024,
-				signal,
-				commit,
-				path === 'index.html' ? undefined : file
-			);
+			const bytes =
+				path === 'index.html' && page
+					? page
+					: await read(
+							origin + '/' + (path === 'index.html' ? '' : path),
+							file.bytes + 1024 * 1024,
+							signal,
+							commit,
+							path === 'index.html' ? undefined : file
+						);
 			if (
 				bytes.byteLength !== file.bytes ||
 				(await digest(bytes)) !== file.sha256 ||
