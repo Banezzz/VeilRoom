@@ -198,7 +198,7 @@ it('rejects stale mixed subscription batches atomically and reveals only the fai
 	const good = await (await call(b)).json();
 	const gone = await (await call(c)).json();
 	await call(c, gone.sessionId + '/retire', gone.ownerToken);
-	const tracks = [good, gone].map((v, i) => ({
+	const tracks = [good, gone].map((v) => ({
 		location: 'remote',
 		trackName: crypto.randomUUID(),
 		sessionId: v.sessionId,

@@ -7,9 +7,15 @@ export function probeNodes(nodes) {
 	return enabled.length === nodes.length && enabled.length > 1 ? enabled : [];
 }
 export async function startProbes(nodes, ticket, lease, offers, save) {
+	const now = Date.now();
+	const retry =
+		lease.probeRetryUntil > now &&
+		!lease.probeSlots &&
+		lease.sampledAt >= lease.probeAt &&
+		now - lease.probeAt >= 3000;
 	if (
 		!nodes.length ||
-		(lease.probed && (!lease.probeAt || Date.now() - lease.probeAt < 85000)) ||
+		(!retry && lease.probed && (!lease.probeAt || Date.now() - lease.probeAt < 85000)) ||
 		!Array.isArray(offers) ||
 		offers.length !== nodes.length
 	)
@@ -20,11 +26,14 @@ export async function startProbes(nodes, ticket, lease, offers, save) {
 		return null;
 	}
 	lease.probed = true;
-	lease.probeAt = Date.now();
+	delete lease.probeRetryUntil;
+	lease.fillingGaps = retry;
+	if (!retry) lease.probeAt = now;
 	delete lease.probeSlots;
 	save();
 	const answers = await mapPool(nodes, 2300, async (n, i, timeout) => {
-		if (!timeout) return null;
+		// An incomplete first measurement can only retry the missing nodes.
+		if (!timeout || (retry && Number.isFinite(lease.scores?.[n.id]))) return null;
 		try {
 			const d = await control(
 				n,
@@ -62,7 +71,19 @@ export function saveMeasurements(lease, values) {
 		);
 	}
 	delete lease.probeSlots;
+	const filling = lease.fillingGaps;
+	delete lease.fillingGaps;
+	if (filling) {
+		// A partial retry cannot refresh the age of earlier measurements.
+		if (freshProbe(lease)) {
+			Object.assign(lease.scores, scores);
+			Object.assign(lease.paths, paths);
+		}
+		return true;
+	}
 	if (Object.keys(scores).length) {
+		if (lease.standby && lease.probeAt && values.includes(null))
+			lease.probeRetryUntil = Date.now() + 15000;
 		lease.scores = scores;
 		lease.paths = paths;
 		lease.sampledAt = Date.now();

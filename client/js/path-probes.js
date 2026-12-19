@@ -103,8 +103,10 @@ export async function measurePaths(count, token, parent) {
 		const { answers } = await post('', offers, signal);
 		if (answers.length !== count) return;
 		const values = await Promise.all(links.map((link, i) => sample(link, answers.at(i), signal)));
-		if (values.some(Boolean) && !parent.aborted)
+		if (values.some(Boolean) && !parent.aborted) {
 			await post('/report', values, AbortSignal.any([parent, AbortSignal.timeout(1100)]));
+			return values.includes(null);
+		}
 	} catch {
 		// Probes are advisory. A blocked data channel cannot force a direct call or cloud use.
 	} finally {

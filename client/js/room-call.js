@@ -1363,8 +1363,15 @@ export function createRoomCall(room, render, available) {
 				if (options.measure && available.probes) {
 					s.measure = true;
 					s.lastProbe = Date.now();
-					await measurePaths(available.probes, s.token, s.abort.signal);
+					const partial = await measurePaths(available.probes, s.token, s.abort.signal);
 					if (aborted()) return;
+					if (partial && s.standby) {
+						const retry = setTimeout(() => {
+							if (session === s && !aborted() && !s.suspended && s.token === ticket.token)
+								void measurePaths(available.probes, s.token, s.abort.signal);
+						}, 3500);
+						s.abort.signal.addEventListener('abort', () => clearTimeout(retry), { once: true });
+					}
 				}
 				s.totals = mediaTotals((bytes) => {
 					if (s.meetingId === controller.state?.meetingId) {
