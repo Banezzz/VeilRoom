@@ -643,6 +643,18 @@ export function createRoomCall(room, render, available) {
 		s.warming.set(id, w);
 		w.timer = setTimeout(() => rejectWarm(s, w), 24000);
 		try {
+			// Spread simultaneous publisher and subscriber ICE handshakes
+			// without extending the reservation deadline.
+			if (w.standby && s.peers.size >= 7) {
+				const rank = controller.state.participants.indexOf(self());
+				await new Promise((resolve) =>
+					setTimeout(
+						resolve,
+						Math.max(0, rank) * 90 + (controller.state.alternate === id ? 650 : 0)
+					)
+				);
+				if (s.warming.get(id) !== w || session !== s) return;
+			}
 			await startSFU(s, w);
 			if (s.warming.get(w.id) !== w) return;
 			w.sfu.addMany(s.peers.keys());
@@ -1232,33 +1244,39 @@ export function createRoomCall(room, render, available) {
 					s.retries = (s.retries || 0) + 1;
 					s.reconnecting = true;
 					s.sfu = null;
-					s.nonce = crypto.randomUUID();
 					resetReceipts(s);
-					s.selected = null;
+					// A broken transport does not mean a new publisher exists.
+					// Peers have already authenticated the parked subscriptions using
+					// their current signal identities. Keep them until a cold rebuild
+					// succeeds, so a concurrent promotion cannot look like 16 rejoins.
+					const hasSpare = (controller.state?.readyPaths || []).some((id) => s.warming.has(id));
 					for (const p of s.peers.values()) {
-						// A rebuilt publisher has a new session and fresh track keys.
-						// Advance the per-peer signal identity too, so peers discard
-						// their old subscriptions before the replacement announcement.
-						p.localSession = s.nonce;
 						p.connected = false;
 						p.acknowledged = null;
 						p.observation?.cancel();
 						p.stream = p.screenStream = null;
 					}
 					render();
-					s.retryTimer = setTimeout(async () => {
-						try {
-							await startSFU(s);
-							if (!current()) return;
-							s.reconnecting = false;
-							broadcast(s);
-							s.sfu.addMany(s.peers.keys());
-							for (const [id, info] of invites) attach(s, id, info);
-							select(s);
-						} catch {
-							if (current()) waitForRoute(s, generation);
-						}
-					}, 1200);
+					s.retryTimer = setTimeout(
+						async () => {
+							try {
+								if (!current()) return;
+								await startSFU(s);
+								if (!current()) return;
+								s.nonce = crypto.randomUUID();
+								s.selected = null;
+								for (const p of s.peers.values()) p.localSession = s.nonce;
+								s.reconnecting = false;
+								broadcast(s);
+								s.sfu.addMany(s.peers.keys());
+								for (const [id, info] of invites) attach(s, id, info);
+								select(s);
+							} catch {
+								if (current()) waitForRoute(s, generation);
+							}
+						},
+						hasSpare ? 4500 : 1200
+					);
 				} else if (s.phase === 'active' && e?.retryable) waitForRoute(s, generation);
 				else fail(s, networkError());
 			},
@@ -1363,8 +1381,15 @@ export function createRoomCall(room, render, available) {
 				if (options.measure && available.probes) {
 					s.measure = true;
 					s.lastProbe = Date.now();
-					await measurePaths(available.probes, s.token, s.abort.signal);
+					const partial = await measurePaths(available.probes, s.token, s.abort.signal);
 					if (aborted()) return;
+					if (partial && s.standby) {
+						const retry = setTimeout(() => {
+							if (session === s && !aborted() && !s.suspended && s.token === ticket.token)
+								void measurePaths(available.probes, s.token, s.abort.signal);
+						}, 3500);
+						s.abort.signal.addEventListener('abort', () => clearTimeout(retry), { once: true });
+					}
 				}
 				s.totals = mediaTotals((bytes) => {
 					if (s.meetingId === controller.state?.meetingId) {

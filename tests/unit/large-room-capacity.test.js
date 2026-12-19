@@ -20,7 +20,7 @@ const nodes = [1, 2, 3].map((i) => ({
 }));
 const channel = 'room-sfu',
 	base = '/api/calls/sfu/sessions/';
-const call = (token, action = 'new', owner) =>
+const call = (token, action = 'new', owner, body = {}) =>
 	worker.fetch(
 		new Request('https://room.example.com' + base + action, {
 			method: 'POST',
@@ -30,7 +30,7 @@ const call = (token, action = 'new', owner) =>
 				'Content-Type': 'application/json',
 				...(owner ? { 'X-Session-Token': owner } : {}),
 			},
-			body: '{}',
+			body: JSON.stringify(body),
 		}),
 		config
 	);
@@ -189,4 +189,52 @@ it('allows a confirmed repair after ordinary exhaustion, still respecting the op
 	config.CALL_LIMITER = { limit };
 	expect((await call(ticket)).status).toBe(429);
 	expect(limit).toHaveBeenCalledWith({ key: 'session' });
+});
+
+it('rejects stale mixed subscription batches atomically and reveals only the failed positions to the owner', async () => {
+	const { tickets, ops } = setup(64);
+	const [a, b, c] = tickets.sfu;
+	const subscriber = await (await call(a)).json();
+	const good = await (await call(b)).json();
+	const gone = await (await call(c)).json();
+	await call(c, gone.sessionId + '/retire', gone.ownerToken);
+	const tracks = [good, gone].map((v) => ({
+		location: 'remote',
+		trackName: crypto.randomUUID(),
+		sessionId: v.sessionId,
+	}));
+	const path = subscriber.sessionId + '/tracks/new';
+	const unknown = await call(b, path, subscriber.ownerToken, { tracks });
+	expect(unknown.status).toBe(403);
+	expect((await unknown.json()).invalidTracks).toBeUndefined();
+	const denied = await call(a, path, subscriber.ownerToken, { tracks });
+	expect(denied.status).toBe(403);
+	expect(await denied.json()).toEqual({ error: 'call_request_failed', invalidTracks: [1] });
+	expect(ops).toHaveLength(4);
+});
+
+it('replaces failed private handshakes without a third simultaneous spare or consuming handoff capacity', async () => {
+	const { r, room, tokens, reports, move, command } = setup(64);
+	reserveStandby(room.meetings, channel, r, reports, 'n2');
+	const initial = tokens(),
+		alt = tokens('alternateToken');
+	const first = await openAll(initial);
+	await openAll(alt);
+	const ticket = initial[0];
+	const retire = (s) => call(ticket, s.sessionId + '/retire', s.ownerToken);
+	expect((await retire(first[0])).ok).toBe(true);
+	const attempts = await Promise.all([call(ticket), call(ticket)]);
+	expect(attempts.map((x) => x.status).sort()).toEqual([200, 429]);
+	const replacement = await attempts.find((x) => x.ok).json();
+	expect((await call(ticket, replacement.sessionId + '/ice', replacement.ownerToken)).status).toBe(
+		403
+	);
+	command('sfu', 0, 'prepared', {
+		meetingId: r.meta.meetingId,
+		next: r.meta.preparing.id,
+		ready: true,
+	});
+	expect((await retire(replacement)).status).toBe(403);
+	expect(move('n3')).toBe(true);
+	await openAll(tokens());
 });

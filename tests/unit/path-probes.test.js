@@ -283,3 +283,35 @@ it('does not move a live call using old path scores when refresh probes stop arr
 		vi.useRealTimers();
 	}
 });
+
+it('fills only missing standby measurements once without renewing prior samples', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] });
+	try {
+		const e = env(),
+			{ tickets, room } = managedFixture(e),
+			token = tickets.sfu[0];
+		const lease = [...room.meetings.rooms.get('room-sfu').members.values()][0].lease;
+		lease.standby = true;
+		const post = vi.fn(async () =>
+			Response.json({
+				type: 'answer',
+				sdp: 'v=0\r\na=candidate:1 1 udp 1 10.0.0.2 51001 typ host\r\n',
+			})
+		);
+		vi.stubGlobal('fetch', post);
+		const list = nodes.map(() => offer);
+		expect((await request(e, '', token, list)).ok).toBe(true);
+		expect((await request(e, '/report', token, [[24, 1, 0], null, [190, 3, 0]])).ok).toBe(true);
+		const initial = lease.sampledAt;
+		vi.setSystemTime(initial + 4000);
+		const result = await (await request(e, '', token, list)).json();
+		expect(result.answers.map(Boolean)).toEqual([false, true, false]);
+		expect(post).toHaveBeenCalledTimes(4);
+		expect((await request(e, '/report', token, [null, [45, 1, 0], null])).ok).toBe(true);
+		expect(Object.keys(lease.scores)).toHaveLength(3);
+		expect(lease.sampledAt).toBe(initial);
+		expect((await request(e, '', token, list)).status).toBe(403);
+	} finally {
+		vi.useRealTimers();
+	}
+});

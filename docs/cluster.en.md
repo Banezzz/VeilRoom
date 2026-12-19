@@ -121,6 +121,8 @@ Rerun plan to update link measurements. Upgrade a single idle node at a time aft
 
 ## Large meeting capacity tests
 
+A private SFU with eight or more callers can recover a failed receive transport over authorized TCP relay on that gateway without republishing. This consumes TURN allocations and credentials under existing bandwidth and monthly guards. Standby clients can retry missing path samples once after an incomplete measurement. A retry never refreshes the original timestamp or invents scores. Automatic quality bounds gallery previews and microphone bitrate at large sizes. Explicit quality, P2P and TURN calls are unchanged.
+
 Each caller generally needs a publisher and a subscriber on each live or reserved SFU. With 16 callers, 32 sessions leave no room for retries or TURN. An idle node with 48 slots can host a first standby. With 64 slots another independent node can also host a second standby. From 12 callers, the second standby requires projected bandwidth and sessions at or below 60% and load below 55%. The first uses the existing 75% and 70% thresholds. If the unchanged roster acknowledges both reservations and all clients support retention, the second can survive the first takeover. Roster changes and revocation still release reservations.
 
 Check the busiest instance, per-instance sessions and estimated spare capacity in the protected /stats panel. Existing installations retain their policy. Back up settings before adjusting the live limit. Do not edit an installed bundle. Run these tests on an isolated Docker engine with room for 16 browser pages and three private nodes.
