@@ -1,3 +1,4 @@
+import { subscriptionHealth } from './call-subscription-health.js';
 import {
 	roles,
 	kindOf,
@@ -64,7 +65,8 @@ async function request(accessCode, signal, session, operation, body) {
 	let response;
 	try {
 		response = await fetch(path, {
-			method: operation.endsWith('new') || operation === 'ice' ? 'POST' : 'PUT',
+			method:
+				operation.endsWith('new') || operation === 'ice' || operation === 'retire' ? 'POST' : 'PUT',
 			headers,
 			body: JSON.stringify(body),
 			redirect: 'error',
@@ -104,6 +106,16 @@ async function connect(accessCode, signal, fail, relay) {
 		iceServers: session.selfHosted ? relay || [] : [{ urls: 'stun:stun.cloudflare.com:3478' }],
 		...(session.selfHosted && relay ? { iceTransportPolicy: 'relay' } : {}),
 	});
+	let retired;
+	function retire() {
+		if (!session.selfHosted) return;
+		// Old gateways do not implement retirement. Keep their normal expiry
+		// and do not block recovery on a lost cleanup response.
+		retired ??= request(accessCode, AbortSignal.timeout(1800), session, 'retire', {}).catch(
+			() => {}
+		);
+		return retired;
+	}
 	let offline,
 		established = false;
 	const close = () => {
@@ -122,6 +134,7 @@ async function connect(accessCode, signal, fail, relay) {
 	return {
 		pc,
 		close,
+		retire,
 		sessionId: session.sessionId,
 		selfHosted: session.selfHosted === true,
 		dual: session.selfHosted === true && session.cameraLayers === 2,
@@ -180,6 +193,7 @@ export async function createSFU({
 	onAnnouncement,
 	onRelay,
 	onInterruption,
+	expectedTrack = () => true,
 	parallel = false,
 	recoveryPeers = 0,
 	standby = false,
@@ -230,8 +244,30 @@ export async function createSFU({
 	}
 	let reconnecting = false;
 	let replacements = 0;
+	const repairs = new Set();
+	const health = subscriptionHealth({
+		send,
+		active: () => !standby && !signal.aborted && !reconnecting,
+		publications: local,
+		receiving: subscriptions,
+		expected: (e) => expectedTrack(e.id, e.role),
+		repair(entries, all) {
+			if (!subscriber || subscriber.pc.connectionState !== 'connected') return;
+			if (all && entries.length > 1) {
+				onInterruption?.();
+				recover(connectionError('SFU transport stalled'), subscriber.pc);
+				return;
+			}
+			for (const e of entries) repairs.add(e.tag);
+			scheduleRefresh();
+		},
+	});
 	const monitor = networkMonitor({
 		onInterruption,
+		conferenceSize: () => (publisher?.selfHosted ? peers.size + 1 : 0),
+		onReceiving(pc, stats, incoming) {
+			if (subscriber?.pc === pc) health.sample(stats, incoming);
+		},
 		onPressure(next) {
 			if (pressure !== next) {
 				pressure = next;
@@ -268,6 +304,12 @@ export async function createSFU({
 	}
 	function fail(error) {
 		if (signal.aborted) return;
+		if (!standby && error?.retryable) {
+			publisher?.retire();
+			subscriber?.retire();
+			reserved?.then((connection) => connection.retire()).catch(() => {});
+			onInterruption?.();
+		}
 		close();
 		onError(error);
 	}
@@ -291,12 +333,14 @@ export async function createSFU({
 
 	function recover(error, pc) {
 		if (signal.aborted || reconnecting || subscriber?.pc !== pc) return;
-		if (++replacements > 1) return fail(error);
+		if (standby || ++replacements > 1) return fail(error);
 		reconnecting = true;
 		for (const id of peers.keys()) monitor.reconnecting(id);
 		enqueue(async () => {
 			if (subscriber?.pc === pc) {
 				subscriber.close();
+				await subscriber.retire();
+				signal.throwIfAborted();
 				subscriber = null;
 				subscriptions.clear();
 				await reconcile();
@@ -305,6 +349,21 @@ export async function createSFU({
 		});
 	}
 
+	function updateRoster(previousSize) {
+		const tier = (n) => (n >= 11 ? 2 : n >= 7 ? 1 : 0);
+		if (tier(previousSize) !== tier(peers.size)) monitor.apply();
+	}
+	// A standby is admitted for one fixed roster. Rotate once before
+	// notifying that batch instead of sending N*(N+1)/2 key announcements.
+	function addMany(ids) {
+		if (signal.aborted) return;
+		const size = peers.size;
+		for (const id of ids) if (id !== selfId && !peers.has(id)) peers.set(id, new Map());
+		if (size !== peers.size) {
+			announce(true);
+			updateRoster(size);
+		}
+	}
 	function rekey(entry) {
 		entry.secret = newSecret();
 		worker.postMessage({ tag: entry.tag, secret: entry.secret, encrypt: true });
@@ -330,6 +389,7 @@ export async function createSFU({
 		} catch (error) {
 			await rescue(publisher, error);
 			publisher.close();
+			await publisher.retire();
 			publisher = null;
 			for (const entry of local.values()) worker.postMessage({ tag: entry.tag });
 			local.clear();
@@ -447,6 +507,7 @@ export async function createSFU({
 		} catch (error) {
 			await rescue(subscriber, error);
 			subscriber.close();
+			await subscriber.retire();
 			subscriber = null;
 			subscriptions.clear();
 			await subscribeOnce(entries);
@@ -536,6 +597,7 @@ export async function createSFU({
 				subscriptions.set(entry.tag, {
 					id: entry.id,
 					role: entry.role,
+					trackName: entry.trackName,
 					tag: entry.tag,
 					transceiver,
 					track,
@@ -607,13 +669,21 @@ export async function createSFU({
 		}
 		refreshQueued = false;
 		const desired = desiredTracks();
-		const removals = Array.from(subscriptions.values()).filter((e) => !desired.has(e.tag));
+		const removals = Array.from(subscriptions.values()).filter(
+			(e) => !desired.has(e.tag) || (repairs.has(e.tag) && expectedTrack(e.id, e.role))
+		);
+		const repairing = repairs.size > 0;
+		repairs.clear();
 		if (removals.length) {
 			for (const entry of removals) subscriptions.delete(entry.tag);
-			await closeTracks(subscriber, removals, signal, !subscriptions.size);
+			// A repair can replace the BUNDLE-leading audio m-line even while
+			// video is active. Keep it inactive so the transport survives.
+			await closeTracks(subscriber, removals, signal, repairing || !subscriptions.size);
 			for (const id of new Set(removals.map((e) => e.id))) refresh(id);
 		}
-		const additions = Array.from(desired.values()).filter((entry) => !subscriptions.has(entry.tag));
+		const additions = Array.from(desiredTracks().values()).filter(
+			(entry) => !subscriptions.has(entry.tag)
+		);
 		for (let start = 0; start < additions.length; start += 32) {
 			await subscribe(additions.slice(start, start + 32));
 		}
@@ -621,7 +691,16 @@ export async function createSFU({
 
 	function receive(id, data) {
 		const previous = peers.get(id);
-		if (!previous || !Array.isArray(data?.tracks) || data.tracks.length > roles.length) return;
+		if (!previous) return;
+		if (data?.check) {
+			void health.respond(id, data.check).catch(() => {});
+			return;
+		}
+		if (data?.flow) {
+			health.confirm(id, data.flow);
+			return;
+		}
+		if (!Array.isArray(data?.tracks) || data.tracks.length > roles.length) return;
 		if (!data.tracks.length && data.sessionId === null) {
 			onAnnouncement?.(id);
 			// A listening peer owns no SFU publishing session or media key.
@@ -714,16 +793,14 @@ export async function createSFU({
 				for (const tag of desiredTracks().keys()) if (!subscriptions.has(tag)) return false;
 				return true;
 			},
-			add(id) {
-				if (!signal.aborted && id !== selfId && !peers.has(id)) {
-					peers.set(id, new Map());
-					announce(true);
-				}
-			},
+			add: (id) => addMany([id]),
+			addMany,
 			remove(id) {
 				const previous = peers.get(id);
 				if (!previous) return;
 				peers.delete(id);
+				health.forget(id);
+				updateRoster(peers.size + 1);
 				monitor.forget(id);
 				announce(true);
 				for (const tag of previous.keys()) worker.postMessage({ tag });
