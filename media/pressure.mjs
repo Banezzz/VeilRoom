@@ -39,7 +39,8 @@ export function pressureMonitor() {
 		cpu,
 		now = performance.now(),
 		usage = serviceUsage(),
-		loop = performance.eventLoopUtilization()
+		loop = performance.eventLoopUtilization(),
+		workerBusy = 0
 	) {
 		const before = previous;
 		previous = { now, usage, loop };
@@ -50,7 +51,10 @@ export function pressureMonitor() {
 			same && usage.used >= before.usage.used
 				? percent((usage.used - before.usage.used) / (elapsed * 1000 * usage.cores))
 				: undefined;
-		const loopBusy = percent(performance.eventLoopUtilization(loop, before.loop).utilization);
+		const loopBusy = Math.max(
+			workerBusy,
+			percent(performance.eventLoopUtilization(loop, before.loop).utilization)
+		);
 		const busy = Math.max(cpu, serviceCpu ?? 0, loopBusy);
 		if (!Number.isFinite(busy) || elapsed <= 0) {
 			high = low = 0;

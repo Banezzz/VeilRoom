@@ -8,7 +8,7 @@ import { mac } from '../shared/media-gateway.js';
 import { isIPv4 } from 'node:net';
 import { pressureMonitor } from './pressure.mjs';
 import { key, serve } from './control.mjs';
-import { forwarding } from './sfu.mjs';
+import { instances } from './instances.mjs';
 
 const { ENTRY_ADDRESS: ingress, PRIVATE_BIND: configured } = process.env;
 const bind =
@@ -35,13 +35,20 @@ probe.on('message', (msg, from) => {
 	probe.send(mac(originKey, 'pong:' + nonce), from.port, from.address);
 });
 probe.bind(51127, bind);
-const sfu = forwarding({ bind, ingress, last: 51126 });
+const sfu = await instances({ bind, ingress });
 const pressure = pressureMonitor();
 let host;
 function sampleHost() {
 	try {
 		host = machine();
-		pressure.sample(host.cpu);
+		sfu.sample();
+		pressure.sample(
+			host.cpu,
+			undefined,
+			undefined,
+			undefined,
+			Math.max(...sfu.health().workerLoops)
+		);
 	} catch {
 		// Leave the last sample to expire. Live sessions must keep forwarding.
 	}
@@ -58,11 +65,8 @@ serve({
 			return {
 				ingress,
 				host,
-				people: sfu.people(),
+				...sfu.health(msg.scope),
 				artifact: runningDigest,
-				bridge: sfu.bridge(msg.scope),
-				sessions: sfu.count(),
-				rooms: sfu.rooms(),
 				...pressure.current(),
 			};
 

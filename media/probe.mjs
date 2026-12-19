@@ -3,9 +3,14 @@ import { edgeSDP, probeOffer } from '../shared/media-gateway.js';
 
 // One short-lived unordered, unreliable channel. Never publish or subscribe to RTP.
 const live = new Set();
+const occupied = new Set();
+let cursor = 51102;
 export async function echoProbe(bind, ingress, hello) {
 	if (live.size >= 18) throw Error('Busy');
 	const offer = probeOffer(hello);
+	while (occupied.has(cursor)) cursor = cursor === 51125 ? 51102 : cursor + 1;
+	const port = cursor;
+	cursor = cursor === 51125 ? 51102 : cursor + 1;
 	const pc = new RTCPeerConnection({
 		iceServers: [],
 		iceUseDefaultStunServer: false,
@@ -13,16 +18,19 @@ export async function echoProbe(bind, ingress, hello) {
 		iceUseIpv4: true,
 		iceUseIpv6: false,
 		iceUseTcp: false,
-		icePortRange: [51000, 51126],
+		icePortRange: [port, port + 1],
 		iceInterfaceAddresses: { udp4: bind },
 		iceAdditionalHostAddresses: [bind],
 		bundlePolicy: 'max-bundle',
 	});
 	live.add(pc);
+	occupied.add(port);
 	const finish = () => {
 		if (!live.delete(pc)) return;
 		clearTimeout(timer);
-		pc.close().catch(() => {});
+		pc.close()
+			.catch(() => {})
+			.finally(() => occupied.delete(port));
 	};
 	const timer = setTimeout(finish, 6500);
 	timer.unref();
