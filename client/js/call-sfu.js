@@ -377,10 +377,17 @@ export async function createSFU({
 				if ((replacements === 2 || peers.size >= 7) && subscriber.canRelay && !relay) {
 					// A failed high-fanout UDP path can recur immediately after ICE.
 					// Keep the publisher and use only this private node's TCP relay.
-					await rescue(
-						subscriber,
-						Object.assign(connectionError('Subscriber path unavailable'), { pathFailure: true })
-					);
+					try {
+						await rescue(
+							subscriber,
+							Object.assign(connectionError('Subscriber path unavailable'), { pathFailure: true })
+						);
+					} catch (cause) {
+						// A rate limit on optional TURN assistance does not revoke
+						// the existing private SFU grant. Use the original UDP path
+						// under the same replacement limit, without requesting TURN again.
+						if (cause?.status !== 429) throw cause;
+					}
 				}
 				subscriber.close();
 				await subscriber.retire();

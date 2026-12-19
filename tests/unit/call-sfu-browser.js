@@ -13,7 +13,8 @@ const { chromium } = requireProof('playwright-core');
 const { RTCPeerConnection } = requireProof('werift');
 const sessions = new Map();
 let stalled;
-let retired = 0;
+let retired = 0,
+	limited = 0;
 let denials = 0;
 const departed = 'e'.repeat(64);
 const publications = new Map();
@@ -40,7 +41,7 @@ async function negotiate(req) {
 		});
 		const sessionId = randomBytes(32).toString('hex');
 		sessions.set(sessionId, pc);
-		return { sessionId, selfHosted: true, ownerToken: 'owner-' + sessionId };
+		return { sessionId, selfHosted: true, relayAvailable: true, ownerToken: 'owner-' + sessionId };
 	}
 	assert.equal(req.headers['x-session-token'], 'owner-' + sid);
 	const pc = sessions.get(sid);
@@ -129,6 +130,11 @@ const server = createServer(async (req, res) => {
 		'Content-Security-Policy',
 		"default-src 'self'; worker-src 'self' blob:; media-src 'self' blob:"
 	);
+	if (req.url.endsWith('/ice')) {
+		limited++;
+		res.writeHead(429);
+		return res.end();
+	}
 	if (req.url === '/') return res.end('<!doctype html><title>Local SFU</title>');
 	if (req.url === '/favicon.ico') {
 		res.writeHead(204);
@@ -590,6 +596,25 @@ try {
 			'recovered audio'
 		);
 		console.log('Encrypted subscriber reconnected after server-side disconnect');
+		// The second failure requests optional TCP assistance. A 429 should
+		// preserve the sender and allow the original private UDP transport.
+		const beforeLimit = connections.length;
+		await fetch('/disconnect-subscriber', { method: 'POST' });
+		await wait(
+			() =>
+				connections.length > beforeLimit &&
+				connections.at(-1).connectionState === 'connected' &&
+				incoming.get('5:4').videoWidth > 0,
+			'subscription recovery'
+		);
+		await wait(
+			async () =>
+				[...(await connections.at(-1).getStats()).values()].some(
+					(s) => s.type === 'inbound-rtp' && s.kind === 'audio' && s.totalAudioEnergy > 0
+				),
+			'recovered audio'
+		);
+		console.log('Encrypted subscriber reconnected after TURN assistance was rate limited');
 		await calls[5].setAudio(stream.getAudioTracks()[0]);
 		await wait(
 			() => incoming.get('4:5').srcObject.getAudioTracks().length === 1,
@@ -644,7 +669,8 @@ try {
 			throw new Error('Listener teardown failed');
 	}, entry);
 	assert.deepEqual(pageErrors, []);
-	assert.equal(retired, 1);
+	assert.equal(retired, 2);
+	assert.equal(limited, 1);
 	assert.equal(denials, 1);
 } finally {
 	await browser?.close();
