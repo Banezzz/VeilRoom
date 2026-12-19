@@ -79,8 +79,31 @@ async function request(accessCode, signal, session, operation, body) {
 		throw connectionError('SFU request failed');
 	}
 	if (response.status >= 500) throw connectionError('SFU upstream failed');
-	if (!response.ok)
-		throw Object.assign(new Error('SFU HTTP ' + response.status), { status: response.status });
+	if (!response.ok) {
+		const error = Object.assign(new Error('SFU HTTP ' + response.status), {
+			status: response.status,
+		});
+		// Only the deployment's explicit retired-track denial can invalidate
+		// a subset. A missing, malformed or general refusal still fails closed.
+		if (
+			response.status === 403 &&
+			operation === 'tracks/new' &&
+			body?.tracks?.every((t) => t.location === 'remote')
+		) {
+			const denied = await response.json().catch(() => null);
+			const bad = denied?.invalidTracks;
+			if (
+				denied?.error === 'call_request_failed' &&
+				Array.isArray(bad) &&
+				bad.length > 0 &&
+				bad.length <= body.tracks.length &&
+				new Set(bad).size === bad.length &&
+				bad.every((i) => Number.isInteger(i) && i >= 0 && i < body.tracks.length)
+			)
+				error.retired = new Set(bad.map((i) => body.tracks.at(i).sessionId));
+		}
+		throw error;
+	}
 	const result = await response.json();
 	if (
 		result.errorCode ||
@@ -215,6 +238,7 @@ export async function createSFU({
 	const peers = new Map();
 	const local = new Map();
 	const subscriptions = new Map();
+	const deniedSessions = new Set();
 	let retryTimer,
 		refreshQueued = false;
 	let reserved;
@@ -307,6 +331,11 @@ export async function createSFU({
 	function fail(error) {
 		if (signal.aborted) return;
 		if (!standby && error?.retryable) {
+			if (publisher?.selfHosted) {
+				// Withdraw the old publication over the authenticated peer channel
+				// before retiring its grant. A late old offer is still checked by the server.
+				for (const id of peers.keys()) send(id, { sessionId: null, tracks: [] });
+			}
 			publisher?.retire();
 			subscriber?.retire();
 			reserved?.then((connection) => connection.retire()).catch(() => {});
@@ -335,11 +364,20 @@ export async function createSFU({
 
 	function recover(error, pc) {
 		if (signal.aborted || reconnecting || subscriber?.pc !== pc) return;
-		if (standby || ++replacements > 1) return fail(error);
+		if (standby || ++replacements > (subscriber.selfHosted ? 2 : 1)) return fail(error);
+		onInterruption?.();
 		reconnecting = true;
 		for (const id of peers.keys()) monitor.reconnecting(id);
 		enqueue(async () => {
 			if (subscriber?.pc === pc) {
+				if (replacements === 2 && subscriber.canRelay && !relay) {
+					// A second receive path failure can use only the authenticated
+					// same-gateway TCP relay. Keep the healthy publisher untouched.
+					await rescue(
+						subscriber,
+						Object.assign(connectionError('Subscriber path unavailable'), { pathFailure: true })
+					);
+				}
 				subscriber.close();
 				await subscriber.retire();
 				signal.throwIfAborted();
@@ -534,18 +572,23 @@ export async function createSFU({
 		try {
 			response = await api('tracks/new', { tracks });
 		} catch (error) {
-			// A remote publisher can leave between scheduling a subscription and its
-			// admission check. Never retry a denied track, only reconcile the new roster.
-			if (error.status !== 403) throw error;
-			for (let i = 0; i < 10; i++) {
-				signal.throwIfAborted();
-				if (entries.some((e) => !peers.get(e.id)?.has(e.tag))) {
-					scheduleRefresh();
-					return;
-				}
-				await new Promise((resolve) => setTimeout(resolve, 100));
+			if (!error.retired || !subscriber.selfHosted || standby) throw error;
+			// Admission is atomic. The complete rejected publisher session stays
+			// excluded even if old encrypted announcements arrive out of order.
+			for (const sid of error.retired) {
+				if (deniedSessions.size >= 128) throw error;
+				deniedSessions.add(sid);
 			}
-			throw error;
+			for (const [id, tracks] of peers) {
+				for (const [tag, e] of tracks) {
+					if (!deniedSessions.has(e.sessionId)) continue;
+					worker.postMessage({ tag });
+					tracks.delete(tag);
+				}
+				if (!tracks.size) refresh(id);
+			}
+			scheduleRefresh();
+			return;
 		}
 		const pending = new Map();
 		let retry = false;
@@ -627,7 +670,23 @@ export async function createSFU({
 	function scheduleRefresh() {
 		if (refreshQueued || signal.aborted) return;
 		refreshQueued = true;
-		enqueue(reconcile);
+		enqueue(async () => {
+			try {
+				await reconcile();
+			} catch (error) {
+				// A failed subscriber SDP exchange must not reset a working
+				// microphone or presentation. Authorization errors are terminal.
+				if (
+					!error?.retryable ||
+					!subscriber?.selfHosted ||
+					standby ||
+					!publisher ||
+					publisher.pc.connectionState !== 'connected'
+				)
+					throw error;
+				recover(error, subscriber.pc);
+			}
+		});
 	}
 
 	function desiredTracks() {
@@ -717,6 +776,7 @@ export async function createSFU({
 			!data.tracks.length ||
 			typeof data.sessionId !== 'string' ||
 			!SESSION_ID.test(data.sessionId) ||
+			deniedSessions.has(data.sessionId) ||
 			data.sessionId === publisher?.sessionId
 		)
 			return;

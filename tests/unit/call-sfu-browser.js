@@ -14,6 +14,8 @@ const { RTCPeerConnection } = requireProof('werift');
 const sessions = new Map();
 let stalled;
 let retired = 0;
+let denials = 0;
+const departed = 'e'.repeat(64);
 const publications = new Map();
 const { output } = await build({
 	configFile: false,
@@ -47,6 +49,11 @@ async function negotiate(req) {
 	for await (const chunk of req) data += chunk;
 	assert(!data.includes('secret'));
 	const { tracks, sessionDescription } = JSON.parse(data);
+	if (operation === 'tracks/new' && tracks.some((t) => t.sessionId === departed)) {
+		denials++;
+		const invalidTracks = tracks.flatMap((t, i) => (t.sessionId === departed ? [i] : []));
+		throw Object.assign(new Error('Publisher retired'), { invalidTracks });
+	}
 	if (operation === 'retire') {
 		assert.equal(req.method, 'POST');
 		assert.deepEqual(JSON.parse(data), {});
@@ -140,6 +147,12 @@ const server = createServer(async (req, res) => {
 		res.setHeader('Content-Type', 'application/json');
 		res.end(JSON.stringify(await negotiate(req)));
 	} catch (error) {
+		if (error.invalidTracks) {
+			res.writeHead(403);
+			return res.end(
+				JSON.stringify({ error: 'call_request_failed', invalidTracks: error.invalidTracks })
+			);
+		}
 		console.error(error);
 		res.writeHead(500);
 		res.end();
@@ -385,6 +398,26 @@ try {
 		await calls[1].setVideo(stream.getVideoTracks()[0]);
 		await wait(() => incoming.get('2:1').videoWidth === 320, 'camera on');
 		console.log('Camera publication restored');
+		// The retired publisher's encrypted withdrawal can arrive after admission.
+		const beforeDenial = connections.length;
+		const stale = {
+			sessionId: 'e'.repeat(64),
+			tracks: [{ role: 'mic', trackName: crypto.randomUUID(), secret: btoa('x'.repeat(32)) }],
+		};
+		calls[1].add(6);
+		calls[1].receive(6, stale);
+		await new Promise((resolve) => setTimeout(resolve, 1400));
+		calls[1].refreshSubscriptions();
+		calls[1].receive(6, stale);
+		const survivor = incoming.get('2:1');
+		const clock = survivor.currentTime;
+		await wait(
+			() => survivor.currentTime > clock + 0.5,
+			'healthy publisher after stale subscription'
+		);
+		if (connections.length !== beforeDenial) throw Error('Replaced healthy transport');
+		calls[1].remove(6);
+		console.log('A denied retired track did not end the call or interrupt a healthy publisher');
 		calls[1].remove(2);
 		calls[2].remove(1);
 		await wait(
@@ -612,6 +645,7 @@ try {
 	}, entry);
 	assert.deepEqual(pageErrors, []);
 	assert.equal(retired, 1);
+	assert.equal(denials, 1);
 } finally {
 	await browser?.close();
 	server.close();
