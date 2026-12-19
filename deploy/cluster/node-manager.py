@@ -52,6 +52,8 @@ def read_package(folder):
     ranges = {"TURN_BPS": (1, 2147483647), "TURN_MAX_BPS": (1, 2147483647),
               "CAPACITY_MBPS": (1, 100000), "MAX_SESSIONS": (1, 64), "LIMIT_GB": (0, 1000000)}
     # Omit the key on legacy bundles so their existing snapshots still compare equal.
+    if "SFU_WORKERS" in env:
+        ranges["SFU_WORKERS"] = (1, 4)
     if "CONTROL_PORT" in env:
         ranges["CONTROL_PORT"] = (1, 65535)
     require(set(env) == set(ranges) | {"NODE_ID", "CONTROL_HOST", "ENTRY_ADDRESS",
@@ -146,6 +148,7 @@ def stage(folder, project, env, keys, package):
         shutil.copyfile(ROOT / "deploy" / "cluster" / name, dst)
         dst.chmod(0o644)
     settings = env.copy()
+    settings.setdefault("SFU_WORKERS", "auto")
     for name, var in KEYS.items():
         # Bind mounts preserve host mode. The release directory is accessible only to the owner.
         path = folder / name
