@@ -61,7 +61,7 @@ const CONTENT_SECURITY_POLICY = [
 	"font-src 'self' data: https://fonts.gstatic.com",
 	"img-src 'self' data: blob:",
 	"media-src 'self' data: blob:",
-	"connect-src 'self' wss: ws: https://cdn.jsdelivr.net https://cloudflareinsights.com https://api.github.com/repos/"
+	"connect-src 'self' wss: ws: https://cloudflareinsights.com https://api.github.com/repos/"
 ].join('; ');
 
 const SECURITY_HEADERS = {
