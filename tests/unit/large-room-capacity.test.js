@@ -34,7 +34,8 @@ const call = (token, action = 'new', owner) =>
 		}),
 		config
 	);
-let config, fixtureMinute = 0;
+let config,
+	fixtureMinute = 0;
 function setup(maxSessions) {
 	vi.useFakeTimers();
 	// Each scenario has its own minute. No resets between waves of a scenario.
@@ -174,3 +175,18 @@ it.each(['n2', 'n3'])(
 		).toBe(true);
 	}
 );
+
+it('allows a confirmed repair after ordinary exhaustion, still respecting the operator session key', async () => {
+	const { tickets } = setup(64);
+	const sessions = await openAll(tickets.sfu);
+	for (let i = 0; i < 8; i++) expect((await call(tickets.sfu[i])).status).toBe(200);
+	const ticket = tickets.sfu[9],
+		slot = sessions[18];
+	expect((await call(ticket)).status).toBe(429);
+	expect((await call(ticket, slot.sessionId + '/retire', slot.ownerToken)).status).toBe(200);
+	expect((await call(ticket)).status).toBe(200);
+	const limit = vi.fn(async () => ({ success: false }));
+	config.CALL_LIMITER = { limit };
+	expect((await call(ticket)).status).toBe(429);
+	expect(limit).toHaveBeenCalledWith({ key: 'session' });
+});

@@ -126,7 +126,7 @@ function privateLane(meta, lease, ticket) {
 	if (meta.preparing?.id === ticket.meetingId)
 		return meta.preparing.reason === 'standby' ? 'private-standby' : 'private-move';
 	if (lease.recoveryUntil > Date.now()) return 'private-failover';
-	if (lease.retired || lease.sessions.length >= 2) return 'private-repair';
+	if (lease.retired) return 'private-repair';
 }
 async function withinLimit(env, bucket, recovering = false, lane) {
 	const scope =
@@ -139,7 +139,7 @@ async function withinLimit(env, bucket, recovering = false, lane) {
 		privateLimits.get(scope) ?? (bucket === 'control' ? 600 : bucket === 'session' ? 40 : 20);
 	if (++current.count > limit) return false;
 	if (bucket !== 'control' && env.CALL_LIMITER) {
-		return (await env.CALL_LIMITER.limit({ key: lane || bucket })).success === true;
+		return (await env.CALL_LIMITER.limit({ key: bucket })).success === true;
 	}
 	return true;
 }
