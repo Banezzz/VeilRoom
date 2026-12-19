@@ -139,7 +139,8 @@ it('keeps presentation priority and limits preview load for 16 people without lo
 	let seats = 16;
 	const monitor = networkMonitor({ links: () => [], conferenceSize: () => seats });
 	try {
-		expect(monitor.initial('preview').maxBitrate).toBe(48000);
+		expect(monitor.initial('preview').maxBitrate).toBe(28000);
+		expect(monitor.initial('mic').maxBitrate).toBe(24000);
 		expect(monitor.initial('screen').maxBitrate).toBeGreaterThan(
 			monitor.initial('camera').maxBitrate
 		);

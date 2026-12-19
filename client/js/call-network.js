@@ -292,6 +292,9 @@ export function networkMonitor({
 		const cap = encoding(role, quality, level, mesh);
 		const size = conferenceSize?.() || 0;
 		if (quality !== 'auto' || size < 8) return cap;
+		// Each preview and microphone can be forwarded to 15 subscribers.
+		// Keep the aggregate gallery budget bounded even on a fast uplink.
+		if (role === 'mic' && size >= 12) cap.maxBitrate = 24000;
 		if (role === 'screen') {
 			cap.maxBitrate = Math.min(cap.maxBitrate, size >= 12 ? 640000 : 850000);
 			cap.maxFramerate = Math.min(cap.maxFramerate, documentMode || warmingScreen ? 8 : 12);
@@ -308,8 +311,9 @@ export function networkMonitor({
 			cap.maxFramerate = Math.min(cap.maxFramerate, 15);
 		}
 		if (role === 'preview') {
-			cap.maxBitrate = Math.min(cap.maxBitrate, size >= 12 ? 48000 : 64000);
-			cap.maxFramerate = Math.min(cap.maxFramerate, 8);
+			cap.maxBitrate = Math.min(cap.maxBitrate, size >= 12 ? 28000 : 48000);
+			cap.maxFramerate = Math.min(cap.maxFramerate, size >= 12 ? 6 : 8);
+			if (size >= 12) cap.scaleResolutionDownBy = 4;
 		}
 		return cap;
 	}
