@@ -120,6 +120,9 @@ const privateLimits = new Map([
 	['private-move', 40],
 	['private-failover', 96],
 	['private-repair', 64],
+	// Three successive private paths can each need 16 relay attempts.
+	// A failed provider request is still charged. Keep room for one retry wave.
+	['private-ice', 64],
 ]);
 function privateLane(meta, lease, ticket) {
 	const path = lease.route || meta?.mediaRoute;
@@ -675,7 +678,7 @@ export async function handleCallRequest(request, env, url, room) {
 		// and only on the same gateway. No cloud spending or route change.
 		if (action === 'ice') {
 			if (!node?.turn || !node.sfu || !sessionId) return fail(403);
-			if (!(await withinLimit(env, 'turn'))) return fail(429);
+			if (!(await withinLimit(env, 'turn', false, 'private-ice'))) return fail(429);
 		}
 		// Enforce the shared budget only at issuance. Existing sessions can always close.
 		if (
