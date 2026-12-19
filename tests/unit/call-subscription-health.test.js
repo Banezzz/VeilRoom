@@ -152,3 +152,16 @@ it('keeps presentation priority and limits preview load for 16 people without lo
 		monitor.close();
 	}
 });
+
+it('groups confirmed losses on an otherwise silent subscriber into a single transport action', () => {
+	const { health, send, repair, screen, mic, tick } = fixture();
+	tick(5, 10);
+	tick(5, 10);
+	tick(5, 10);
+	expect(send).toHaveBeenCalledTimes(2);
+	for (const [id, { check }] of send.mock.calls) health.confirm(id, check.nonce);
+	tick(5, 10);
+	tick(5, 10);
+	expect(repair).toHaveBeenCalledTimes(1);
+	expect(repair).toHaveBeenCalledWith([screen, mic], true);
+});

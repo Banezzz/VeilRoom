@@ -102,9 +102,10 @@ async function negotiate(req) {
 
 const server = createServer(async (req, res) => {
 	// Lose one forwarding path without closing the transport or the publication.
-	if (req.url === '/stall-audio' && req.method === 'POST') {
+	if (['/stall-audio', '/stall-screen'].includes(req.url) && req.method === 'POST') {
 		const pc = Array.from(sessions.values()).at(-1);
-		stalled = pc.getTransceivers().find((t) => t.kind === 'audio' && t.direction === 'sendonly');
+		const kind = req.url === '/stall-audio' ? 'audio' : 'video';
+		stalled = pc.getTransceivers().findLast((t) => t.kind === kind && t.direction === 'sendonly');
 		assert(stalled);
 		stalled.sender.stop({ keepTrack: true });
 		res.writeHead(204);
@@ -474,17 +475,56 @@ try {
 		calls[5].refreshSubscriptions();
 		await wait(bothVideo, 'screen plus camera');
 		const subscriber = connections.at(-1);
-		await wait(
-			async () =>
-				[...(await subscriber.getStats()).values()].filter(
-					(s) => s.type === 'inbound-rtp' && s.kind === 'audio' && s.totalAudioEnergy > 0
-				).length === 2,
-			'presentation audio'
+		// Chromium can keep an inbound RTP report for the retired microphone.
+		// Require energy on both current tracks, never on that stale SSRC.
+		const expectedAudio = [incoming, shares].map(
+			(map) => map.get('5:4').srcObject.getAudioTracks()[0].id
 		);
+		await wait(async () => {
+			const current = [...(await subscriber.getStats()).values()].filter(
+				(s) => s.type === 'inbound-rtp' && s.kind === 'audio' && s.totalAudioEnergy > 0
+			);
+			if (!expectedAudio.every((id) => current.some((s) => s.trackIdentifier === id))) return false;
+			console.log(
+				'Audio reports with energy',
+				current.length,
+				'active tracks',
+				expectedAudio.length
+			);
+			return true;
+		}, 'presentation audio');
 		await wait(() => quality.get('5:4')?.bytes.screen > 0, 'per-peer screen usage');
 		console.log(
 			'Listener received distinct camera, microphone and authorized presentation with audio'
 		);
+		const oldShare = shares.get('5:4').srcObject;
+		await fetch('/stall-screen', { method: 'POST' });
+		await wait(
+			() =>
+				shares
+					.get('5:4')
+					.srcObject.getVideoTracks()
+					.some((t) => t.id !== oldShare.getVideoTracks()[0].id),
+			'screen-only recovery'
+		);
+		await wait(bothVideo, 'decoded recovered screen');
+		const repairedShare = shares.get('5:4').srcObject;
+		if (
+			repairedShare.getAudioTracks()[0] !== oldShare.getAudioTracks()[0] ||
+			connections.at(-1) !== listenerPC
+		)
+			throw Error('Replaced healthy tab audio or transport');
+		await wait(
+			async () =>
+				Array.from((await listenerPC.getStats()).values()).some(
+					(s) =>
+						s.type === 'inbound-rtp' &&
+						s.trackIdentifier === repairedShare.getVideoTracks()[0].id &&
+						s.framesDecoded >= 3
+				),
+			'screen frames after recovery'
+		);
+		console.log('Single-screen subscription repaired without replacing tab audio or transport');
 		calls[5].setVisible(false);
 		await wait(
 			() =>
