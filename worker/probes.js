@@ -11,7 +11,7 @@ export async function startProbes(nodes, ticket, lease, offers, save) {
 	const retry =
 		lease.probeRetryUntil > now &&
 		!lease.probeSlots &&
-		lease.sampledAt >= lease.probeAt &&
+		(lease.retryEmpty || lease.sampledAt >= lease.probeAt) &&
 		now - lease.probeAt >= 3000;
 	if (
 		!nodes.length ||
@@ -27,13 +27,15 @@ export async function startProbes(nodes, ticket, lease, offers, save) {
 	}
 	lease.probed = true;
 	delete lease.probeRetryUntil;
+	const gaps = retry && !lease.retryEmpty;
+	delete lease.retryEmpty;
 	lease.fillingGaps = retry;
 	if (!retry) lease.probeAt = now;
 	delete lease.probeSlots;
 	save();
 	const answers = await mapPool(nodes, 2300, async (n, i, timeout) => {
 		// An incomplete first measurement can only retry the missing nodes.
-		if (!timeout || (retry && Number.isFinite(lease.scores?.[n.id]))) return null;
+		if (!timeout || (gaps && Number.isFinite(lease.scores?.[n.id]))) return null;
 		try {
 			const d = await control(
 				n,
@@ -73,7 +75,20 @@ export function saveMeasurements(lease, values) {
 	delete lease.probeSlots;
 	const filling = lease.fillingGaps;
 	delete lease.fillingGaps;
-	if (filling) {
+	if (
+		!filling &&
+		lease.standby &&
+		lease.probeAt &&
+		ids.some(Boolean) &&
+		!Object.keys(scores).length
+	) {
+		// No valid measurement. Preserve the old timestamp; a single retry
+		// may record real replies but cannot infer a score from a timeout.
+		lease.probeRetryUntil = Date.now() + 15000;
+		lease.retryEmpty = true;
+		return true;
+	}
+	if (filling && lease.sampledAt >= lease.probeAt) {
 		// A partial retry cannot refresh the age of earlier measurements.
 		if (freshProbe(lease)) {
 			Object.assign(lease.scores, scores);
@@ -82,7 +97,7 @@ export function saveMeasurements(lease, values) {
 		return true;
 	}
 	if (Object.keys(scores).length) {
-		if (lease.standby && lease.probeAt && values.includes(null))
+		if (!filling && lease.standby && lease.probeAt && values.includes(null))
 			lease.probeRetryUntil = Date.now() + 15000;
 		lease.scores = scores;
 		lease.paths = paths;

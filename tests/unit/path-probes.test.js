@@ -315,3 +315,33 @@ it('fills only missing standby measurements once without renewing prior samples'
 		vi.useRealTimers();
 	}
 });
+
+it('retries an entirely lost measurement only once without inventing scores', async () => {
+	vi.useFakeTimers({ toFake: ['Date'] });
+	try {
+		const e = env(),
+			{ tickets, room } = managedFixture(e),
+			token = tickets.sfu[0];
+		const lease = [...room.meetings.rooms.get('room-sfu').members.values()][0].lease;
+		lease.standby = true;
+		const post = vi.fn(async () =>
+			Response.json({
+				type: 'answer',
+				sdp: 'v=0\r\na=candidate:1 1 udp 1 10.0.0.2 51001 typ host\r\n',
+			})
+		);
+		vi.stubGlobal('fetch', post);
+		const list = nodes.map(() => offer);
+		expect((await request(e, '', token, list)).ok).toBe(true);
+		expect((await request(e, '/report', token, [null, null, null])).ok).toBe(true);
+		expect(lease.scores).toBeUndefined();
+		vi.advanceTimersByTime(4000);
+		expect((await request(e, '', token, list)).ok).toBe(true);
+		expect((await request(e, '/report', token, [[42, 0, 0], null, null])).ok).toBe(true);
+		expect(Object.keys(lease.scores)).toEqual(['n1']);
+		vi.advanceTimersByTime(4000);
+		expect((await request(e, '', token, list)).status).toBe(403);
+	} finally {
+		vi.useRealTimers();
+	}
+});
