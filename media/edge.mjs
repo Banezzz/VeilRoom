@@ -311,7 +311,9 @@ serve({
 			const until = msg.body?.until;
 			if (!Number.isSafeInteger(until) || until <= msg.expires || until > Date.now() + 3600000)
 				throw Error();
-			return control(origin, msg);
+			const response = await control(origin, msg);
+			if (response.until === until) leases.renew(msg, until);
+			return response;
 		}
 		if (msg.op === 'probe') {
 			if (

@@ -64,7 +64,7 @@ it('reuses an active seat only when its previous REST admission has ended', () =
 	expect(slots.canReuse(seat)).toBe(false);
 	expect(slots.size).toBe(2);
 	at(300000);
-	expect(slots.size).toBe(2);
+	expect(slots.size).toBe(1);
 	slots.release(seat);
 	expect(slots.size).toBe(0);
 });
@@ -97,4 +97,35 @@ it('keeps the Worker compatible with gateways that ignore short admission reques
 		Response.json(slots.issue(JSON.parse(body).payload))
 	);
 	expect(await make()).toMatchObject({ shortTurn: true, ttl: 120 });
+});
+
+it('carries only the active reservation through an SFU renewal without reopening expired REST admission', () => {
+	const { slots, seat, at } = scenario();
+	const other = { ...seat, owner: '3'.repeat(32) };
+	slots.issue(seat);
+	slots.issue(seat);
+	slots.issue(other);
+	at(61000);
+	expect(slots.size).toBe(3);
+	at(121000);
+	expect(slots.size).toBe(2);
+	at(46 * 60000);
+	slots.renew(seat, start + 101 * 60000);
+	at(56 * 60000);
+	expect(slots.size).toBe(1);
+	expect(slots.canReuse(seat)).toBe(true);
+	expect(slots.canReuse(other)).toBe(false);
+	slots.release(seat);
+	expect(slots.size).toBe(0);
+});
+
+it('cannot resurrect a released seat with a late renewal during the REST grace period', () => {
+	const { slots, seat, at } = scenario();
+	slots.issue(seat);
+	slots.release(seat);
+	at(90000);
+	slots.renew(seat, start + 100 * 60000);
+	expect(slots.size).toBe(1);
+	at(121000);
+	expect(slots.size).toBe(0);
 });

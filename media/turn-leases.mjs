@@ -16,7 +16,20 @@ export function turnLeases(secret) {
 	const slots = new Set();
 	const revoked = new Map();
 	function sweep(now = Date.now()) {
-		for (const item of slots) if (item.until <= now) slots.delete(item);
+		// Retry credentials each occupy a slot while they can still allocate.
+		// Afterward retain one live-seat reservation per room and epoch.
+		const active = new Map();
+		for (const item of slots) {
+			if (item.until <= now) slots.delete(item);
+			else if (item.key && item.acceptUntil <= now) {
+				const previous = active.get(item.key);
+				if (!previous) active.set(item.key, item);
+				else {
+					previous.until = Math.max(previous.until, item.until);
+					slots.delete(item);
+				}
+			}
+		}
 		for (const [key, until] of revoked) if (until <= now) revoked.delete(key);
 	}
 
@@ -47,12 +60,20 @@ export function turnLeases(secret) {
 		return { ttl, username, credential, ...(short ? { shortTurn: true } : {}) };
 	}
 
+	function renew(msg, until) {
+		const key = seat(msg);
+		for (const item of slots)
+			if (item.key === key && item.until >= msg.expires) item.until = Math.max(item.until, until);
+	}
+
 	function release(msg) {
 		const key = seat(msg);
 		const now = Date.now();
 		revoked.set(key, now + LATE_MS);
 		for (const item of slots) {
 			if (item.key !== key) continue;
+			// A concurrent renewal may still be waiting on the origin.
+			item.key = null;
 			item.until = item.acceptUntil;
 			if (item.until <= now) slots.delete(item);
 		}
@@ -61,6 +82,7 @@ export function turnLeases(secret) {
 	return {
 		issue,
 		release,
+		renew,
 		sweep,
 		canReuse: (msg) => msg.body?.shortTurn === true && !!reusable(seat(msg), Date.now()),
 		get size() {
