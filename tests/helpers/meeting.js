@@ -8,7 +8,17 @@ const member = (index) => String(index + 1).padStart(16, '0');
 
 export function managedFixture(env) {
 	const sent = new Map();
-	const room = new ChatRoom({ id: objectId, blockConcurrencyWhile() {} }, env);
+	const background = [];
+	const room = new ChatRoom(
+		{
+			id: objectId,
+			blockConcurrencyWhile() {},
+			waitUntil(task) {
+				background.push(task);
+			},
+		},
+		env
+	);
 	room._sendEncryptedToClient = (id, frame) => sent.set(id, frame);
 	env.CHAT_ROOM = {
 		idFromString: (id) => id,
@@ -42,5 +52,5 @@ export function managedFixture(env) {
 		if (mode === 'sfu') tickets.sfu = list;
 		else tickets.relay = list;
 	}
-	return { tickets, command, room };
+	return { tickets, command, room, background };
 }

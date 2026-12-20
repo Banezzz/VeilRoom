@@ -1,9 +1,10 @@
+import { turnLeases } from './turn-leases.mjs';
 import { admissions } from './admission.mjs';
 import { runningDigest } from './release.mjs';
 import { forwardPipe } from './bridge.mjs';
 import { pressureMonitor } from './pressure.mjs';
 import { machine, counters, samples } from './metrics.mjs';
-import { createHmac, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
 import { createSocket } from 'node:dgram';
@@ -20,7 +21,7 @@ const origin = { control: controlUrl, key: key('ORIGIN_KEY') };
 const turnKey = key('TURN_SECRET'),
 	edgeKey = key('EDGE_KEY');
 if (new Set([origin.key, turnKey, edgeKey]).size !== 3) throw Error('Use separate keys');
-const leases = new Map();
+const leases = turnLeases(turnKey);
 const valid = (p) =>
 	['active', 'off', 'drain'].includes(p.state) &&
 	[p.weight, p.capacity, p.limitGB, p.maxSessions].every(Number.isSafeInteger) &&
@@ -81,7 +82,7 @@ function sample() {
 	} catch {
 		failed = true;
 	}
-	for (const [id, until] of leases) if (until < Date.now()) leases.delete(id);
+	leases.sweep();
 }
 sample();
 setInterval(sample, 5000).unref();
@@ -229,7 +230,7 @@ const admission = admissions(
 			msg.expires > Date.now() &&
 			report.originArtifact &&
 			(turn || (state.originState !== 'off' && !full())) &&
-			report.sessions + issued < state.maxSessions &&
+			(report.sessions + issued < state.maxSessions || (turn && leases.canReuse(msg))) &&
 			mbps < state.capacity &&
 			(turn ? report.turnLoad : report.load) < 1 &&
 			(turn ? report.turn : report.sfu)
@@ -237,14 +238,7 @@ const admission = admissions(
 	},
 	(msg) => {
 		if (msg.op === 'session') return control(origin, msg, 7000);
-		const ttl = Math.min(3300, Math.floor((msg.expires - Date.now()) / 1000));
-		const username = Math.floor(msg.expires / 1000) + ':' + randomBytes(16).toString('hex');
-		leases.set(username, msg.expires);
-		return {
-			ttl,
-			username,
-			credential: createHmac('sha1', turnKey).update(username).digest('base64'),
-		};
+		return leases.issue(msg);
 	}
 );
 serve({
@@ -297,7 +291,11 @@ serve({
 			}
 			return health();
 		}
-		if (msg.op === 'release') admission.cancel(msg);
+		if (msg.op === 'release') {
+			leases.release(msg);
+			admission.cancel(msg);
+			if (msg.turnOnly === true) return {};
+		}
 		if (msg.op === 'release' || msg.op === 'retire' || msg.op === 'tracks/close')
 			return control(origin, msg);
 		if (blocked() || (msg.op !== 'turn' && (state.originState === 'off' || full()))) throw Error();
@@ -313,7 +311,9 @@ serve({
 			const until = msg.body?.until;
 			if (!Number.isSafeInteger(until) || until <= msg.expires || until > Date.now() + 3600000)
 				throw Error();
-			return control(origin, msg);
+			const response = await control(origin, msg);
+			if (response.until === until) leases.renew(msg, until);
+			return response;
 		}
 		if (msg.op === 'probe') {
 			if (

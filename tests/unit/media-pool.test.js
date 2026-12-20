@@ -117,8 +117,9 @@ it('keeps one backend for racing seats, never mixes sessions and forgets the pin
 		TURN_KEY_API_TOKEN: 'test'.repeat(10),
 		SFU_APP_SECRET: 'test'.repeat(10),
 	};
-	const { tickets, room, command } = managedFixture(env);
+	const { tickets, room, command, background } = managedFixture(env);
 	const selected = [];
+	const released = [];
 	let retired = false;
 	vi.stubGlobal(
 		'fetch',
@@ -127,6 +128,10 @@ it('keeps one backend for racing seats, never mixes sessions and forgets the pin
 			const { payload } = JSON.parse(body);
 			if (payload.op === 'health')
 				return Response.json(metrics(n, { state: (n === entry) === retired ? 'off' : 'active' }));
+			if (payload.op === 'release' && payload.turnOnly) {
+				released.push(n.id);
+				return Response.json({});
+			}
 			if (payload.op === 'turn') {
 				selected.push(n.id);
 				return Response.json({
@@ -151,6 +156,8 @@ it('keeps one backend for racing seats, never mixes sessions and forgets the pin
 	retired = true;
 	expect(await chooseRoute(env, 'relay', false)).toBe('n2');
 	await room.checkLimit('room-relay');
+	await Promise.all(background);
+	expect(released).toEqual(Array(12).fill('n1'));
 	expect(meta.meetingId).toBeTruthy();
 	expect(meta.mediaRoute).toBe('n2');
 	const resumed = command('relay', 0, 'join', { meetingId: meta.meetingId, mode: meta.mode });
@@ -457,7 +464,7 @@ it('reclaims only the departed SFU seat after a lost release during migration', 
 		expect(r).toMatchObject({ url: other.control + '/v1/control', payload: old, signed: true });
 	expect(requests[1].nonce).not.toBe(requests[0].nonce);
 });
-it('never retries a successful release or extends an expiring seat and skips TURN', async () => {
+it('never retries a successful release or extends an expiring seat and skips direct rooms', async () => {
 	vi.useFakeTimers();
 	const send = vi
 		.fn()
@@ -469,7 +476,7 @@ it('never retries a successful release or extends an expiring seat and skips TUR
 	const tasks = [
 		releaseSeat(config(), meta, lease),
 		releaseSeat(config(), meta, { ...lease, until: Date.now() + 200 }),
-		releaseSeat(config(), { ...meta, mode: 'relay' }, lease),
+		releaseSeat(config(), { ...meta, mode: 'direct' }, lease),
 	];
 	await vi.advanceTimersByTimeAsync(60000);
 	await Promise.all(tasks);
@@ -533,3 +540,28 @@ it.each(['primary', 'alternate'])(
 		);
 	}
 );
+
+it('releases a private relay seat through its signed owner and room without opening an SFU', async () => {
+	const meta = { meetingId: 'a'.repeat(32), mediaRoute: 'n1', mode: 'voice-relay' };
+	const lease = { epoch: 'b'.repeat(32), until: Date.now() + 60000 };
+	const messages = [];
+	vi.stubGlobal('fetch', async (url, { body, headers }) => {
+		messages.push([url, headers['x-veil-mac'] === mac(entry.key, body), JSON.parse(body).payload]);
+		return Response.json({});
+	});
+	await releaseSeat(config(), meta, lease);
+	await releaseSeat(config(), { ...meta, mediaRoute: 'cloud' }, lease);
+	expect(messages).toEqual([
+		[
+			entry.control + '/v1/control',
+			true,
+			{
+				op: 'release',
+				owner: lease.epoch,
+				expires: lease.until,
+				scope: meta.meetingId,
+				turnOnly: true,
+			},
+		],
+	]);
+});
