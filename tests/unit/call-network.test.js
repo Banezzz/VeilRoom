@@ -443,3 +443,42 @@ it('reports a sustained loss once, re-arms on reception and stops when closed', 
 	await vi.advanceTimersByTimeAsync(3500);
 	expect(notify).toHaveBeenCalledTimes(2);
 });
+
+it('does not churn the private speaker layer during uplink spikes or short recoveries', async () => {
+	vi.useFakeTimers();
+	let receive = 0.1;
+	const connection = (rtt) => ({
+		connectionState: 'connected',
+		getStats: async () =>
+			snapshot({
+				type: 'candidate-pair',
+				id: 'pair',
+				nominated: true,
+				state: 'succeeded',
+				currentRoundTripTime: rtt(),
+			}),
+	});
+	const up = connection(() => 0.8),
+		down = connection(() => receive);
+	const onPressure = vi.fn();
+	const monitor = networkMonitor({
+		links: () => [{ pc: up }, { pc: down, incoming: [{ transceiver: { mid: '0' } }] }],
+		conferenceSize: () => 16,
+		onPressure,
+	});
+	try {
+		await vi.advanceTimersByTimeAsync(7500);
+		expect(onPressure).not.toHaveBeenCalled();
+		receive = 0.7;
+		await vi.advanceTimersByTimeAsync(2500);
+		expect(onPressure.mock.calls).toEqual([[2]]);
+		receive = 0.1;
+		await vi.advanceTimersByTimeAsync(12500);
+		expect(onPressure.mock.calls).toEqual([[2]]);
+		await vi.advanceTimersByTimeAsync(2500);
+		expect(onPressure.mock.calls).toEqual([[2], [0]]);
+	} finally {
+		monitor.close();
+		vi.useRealTimers();
+	}
+});

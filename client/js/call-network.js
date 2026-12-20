@@ -277,6 +277,8 @@ export function networkMonitor({
 	let documentMode = false;
 	let level = 0;
 	let improving = 0;
+	let selectedPressure = 0;
+	let stableReceive = 0;
 	let closed = false;
 	let reading = false;
 	let budget = 0;
@@ -385,6 +387,7 @@ export function networkMonitor({
 			let sendLevel = 0;
 			let active = false;
 			let displayLimited = false;
+			let receiveLevel;
 			let uplink = 0,
 				availableKbps = 0,
 				uplinkLoss = 0,
@@ -398,6 +401,7 @@ export function networkMonitor({
 				const stats = currentStats(raw, outgoing);
 				if (incoming.length) onReceiving?.(pc, stats, incoming);
 				const { level: score, results, uplinkLoss: loss } = meter.sample(stats, incoming);
+				if (incoming.length) receiveLevel = Math.max(receiveLevel ?? 0, score);
 				worst = Math.max(worst, score);
 				if (outgoing.length) {
 					if (!incoming.length) sendLevel = Math.max(sendLevel, score);
@@ -443,6 +447,25 @@ export function networkMonitor({
 				if (worst === 2 || displayLimited) warmingScreen = 3;
 				else if (--warmingScreen === 0) apply();
 			}
+			// A large private SFU has independent upload and receive transports.
+			// Don't renegotiate the speaker layer for an unrelated uplink spike.
+			// Changing layers involves two SDP exchanges, so require six stable
+			// receive samples before upgrading. Sender adaptation remains faster.
+			const large = (conferenceSize?.() || 0) >= 12;
+			if (onPressure && large && receiveLevel !== undefined) {
+				if (receiveLevel === 2) stableReceive = 0;
+				else if (stableReceive < 6) stableReceive++;
+				if ((receiveLevel === 2 || stableReceive >= 6) && selectedPressure !== receiveLevel) {
+					selectedPressure = receiveLevel;
+					onPressure(selectedPressure);
+				}
+			} else if (!large) {
+				stableReceive = 0;
+				if (selectedPressure !== level) {
+					selectedPressure = level;
+					onPressure?.(level);
+				}
+			}
 			if (worst < level) {
 				if (++improving < 3) return;
 			}
@@ -450,7 +473,10 @@ export function networkMonitor({
 			if (worst !== level || Math.abs(nextBudget - budget) > 0.15 * budget) {
 				budget = nextBudget;
 				level = worst;
-				onPressure?.(level);
+				if (!large) {
+					selectedPressure = level;
+					onPressure?.(level);
+				}
 				apply();
 			}
 		} catch {
