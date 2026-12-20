@@ -1241,6 +1241,18 @@ export function createRoomCall(room, render, available) {
 			onError: (e) => {
 				if (!current()) return;
 				if (w && !w.active) return rejectWarm(s, w);
+				// The SFU has already closed its transports. An HTTP denial on
+				// the retiring generation may precede the authenticated room event.
+				// Never retry that grant or promote a spare locally.
+				if (s.phase === 'active' && e?.status === 403 && !s.reconnecting) {
+					s.reconnecting = true;
+					clearTimeout(s.retryTimer);
+					s.retryTimer = setTimeout(() => {
+						if (current() && s.reconnecting) fail(s, networkError());
+					}, 2000);
+					render();
+					return;
+				}
 				// At most three publish/subscribe pairs including the initial pair.
 				// The relay enforces the actual session allowance across all retries.
 				if (s.phase === 'active' && e?.retryable && (s.retries || 0) < 2) {
