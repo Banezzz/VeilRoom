@@ -6,13 +6,18 @@ export function probeNodes(nodes) {
 	const enabled = nodes.filter((n) => n.probe === true);
 	return enabled.length === nodes.length && enabled.length > 1 ? enabled : [];
 }
-export async function startProbes(nodes, ticket, lease, offers, save) {
-	const now = Date.now();
-	const retry =
+export function retryableProbe(lease, now = Date.now()) {
+	return !!(
 		lease.probeRetryUntil > now &&
 		!lease.probeSlots &&
 		(lease.retryEmpty || lease.sampledAt >= lease.probeAt) &&
-		now - lease.probeAt >= 3000;
+		now - lease.probeAt >= 3000
+	);
+}
+
+export async function startProbes(nodes, ticket, lease, offers, save) {
+	const now = Date.now();
+	const retry = retryableProbe(lease, now);
 	if (
 		!nodes.length ||
 		(!retry && lease.probed && (!lease.probeAt || Date.now() - lease.probeAt < 85000)) ||

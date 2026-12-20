@@ -3,7 +3,7 @@ import { GLOBAL_PROBES } from '../shared/media-pool.js';
 import { MEDIA_DIGEST } from '../shared/media-release.js';
 import { bridgeTracks } from './topology.js';
 import { LEASE_MS } from '../shared/meeting.js';
-import { probeNodes, startProbes, saveMeasurements } from './probes.js';
+import { probeNodes, retryableProbe, startProbes, saveMeasurements } from './probes.js';
 import { routeSnapshot } from './activity.js';
 import {
 	providers,
@@ -124,6 +124,7 @@ const privateLimits = new Map([
 	// A failed provider request is still charged. Keep room for one retry wave.
 	['private-ice', 64],
 	['private-spare-ice', 32],
+	['private-probe-retry', 16],
 ]);
 function privateLane(meta, lease, ticket) {
 	const path = lease.route || meta?.mediaRoute;
@@ -591,7 +592,8 @@ export async function handleCallRequest(request, env, url, room) {
 			const body = await readBody(request, 4096);
 			if (!fields(body, 'values') || room.activePermit(ticket) !== lease) return fail(400);
 			if (action === 'probe') {
-				if (!(await withinLimit(env, 'probe'))) return fail(429);
+				const lane = retryableProbe(lease) ? 'private-probe-retry' : undefined;
+				if (!(await withinLimit(env, 'probe', false, lane))) return fail(429);
 				const directory = providers(env);
 				if (directory.probing === false) return fail(403);
 				const selected = candidates(directory, {
