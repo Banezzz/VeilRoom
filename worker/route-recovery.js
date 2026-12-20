@@ -186,7 +186,31 @@ export function reserveStandby(meetings, channel, room, reports, first) {
 				seats
 			)
 		: undefined;
-	return meetings.migrate(channel, meetingId, mediaRoute, first, 'standby', undefined, alternate);
+	// An idle TCP receive allocation costs an additional slot. Never
+	// displace another room or require a relay on a small gateway.
+	const assisted = new Set(
+		reports
+			.filter(
+				(n) =>
+					seats.length >= 12 &&
+					!room.meta.mode.startsWith('voice-') &&
+					n.turn &&
+					n.verified &&
+					n.sessions + 3 * seats.length <= n.maxSessions * 0.75 &&
+					(n.turnLoad ?? n.load) < 0.7
+			)
+			.map((n) => n.id)
+	);
+	return meetings.migrate(
+		channel,
+		meetingId,
+		mediaRoute,
+		first,
+		'standby',
+		undefined,
+		alternate,
+		assisted
+	);
 }
 
 function chooseStandby(room, reports, seats) {

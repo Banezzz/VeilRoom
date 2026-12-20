@@ -531,7 +531,7 @@ export class MeetingDirectory {
 		this.observe?.(room, { from: p.from, to: p.to, reason: p.reason });
 		return { changed: true, event: 'promote' };
 	}
-	migrate(channel, expected, from, to, reason, plan, alternate) {
+	migrate(channel, expected, from, to, reason, plan, alternate, assisted) {
 		const r = this.rooms.get(channel),
 			m = r?.meta;
 		if (
@@ -610,6 +610,7 @@ export class MeetingDirectory {
 					keepSpare: member.lease.keepSpare,
 					epoch: nonce(),
 					route,
+					...(reason === 'standby' && assisted?.has(route) ? { receiveRelay: true } : {}),
 					sessions: [],
 					turns: 0,
 					recoveryUntil: pending.until,

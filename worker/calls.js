@@ -123,6 +123,7 @@ const privateLimits = new Map([
 	// Three successive private paths can each need 16 relay attempts.
 	// A failed provider request is still charged. Keep room for one retry wave.
 	['private-ice', 64],
+	['private-spare-ice', 32],
 ]);
 function privateLane(meta, lease, ticket) {
 	const path = lease.route || meta?.mediaRoute;
@@ -617,9 +618,14 @@ export async function handleCallRequest(request, env, url, room) {
 		const meta = room.mediaMeta(ticket);
 		const plan = meta?.preparing;
 		const standby = plan?.reason === 'standby' && plan.id === ticket.meetingId;
+		const shortTurn = request.headers.get('X-VeilRoom-Turn') === 'short';
+		const assisted =
+			standby && lease.receiveRelay && shortTurn && !lease.ready && !plan.ready && !lease.turns;
 		if (
 			standby &&
-			(renewing || action === 'ice' || (action === 'retire' && (plan.ready || lease.ready)))
+			(renewing ||
+				(action === 'ice' && !assisted) ||
+				(action === 'retire' && (plan.ready || lease.ready)))
 		)
 			return fail(403);
 		const privateSeat = sessionId && (lease.route || room.mediaMeta(ticket)?.mediaRoute);
@@ -650,7 +656,13 @@ export async function handleCallRequest(request, env, url, room) {
 		// a pressure check. No client-controlled flag can trigger a promotion.
 		async function allocate(op) {
 			try {
-				return await nodeRequest(node, ticket, op);
+				return await nodeRequest(
+					node,
+					ticket,
+					op,
+					undefined,
+					op === 'turn' && lease.shortTurn ? { shortTurn: true } : undefined
+				);
 			} catch (error) {
 				if (
 					!standby &&
@@ -678,7 +690,8 @@ export async function handleCallRequest(request, env, url, room) {
 		// and only on the same gateway. No cloud spending or route change.
 		if (action === 'ice') {
 			if (!node?.turn || !node.sfu || !sessionId) return fail(403);
-			if (!(await withinLimit(env, 'turn', false, 'private-ice'))) return fail(429);
+			if (!(await withinLimit(env, 'turn', false, standby ? 'private-spare-ice' : 'private-ice')))
+				return fail(429);
 		}
 		// Enforce the shared budget only at issuance. Existing sessions can always close.
 		if (
@@ -719,15 +732,31 @@ export async function handleCallRequest(request, env, url, room) {
 			});
 			lease.until = until;
 			lease.turns = 0;
+			delete lease.turnRefresh;
+			delete lease.shortTurn;
 			room.savePermit(ticket);
 			return json({ token, remaining: until - Date.now() });
 		}
 		const remaining = Math.ceil((ticket.expires - Date.now()) / 1000);
 		if (action === 'turn' || action === 'ice') {
+			// A grant may not oscillate between legacy long-lived issuance and
+			// short windows. Pin the capability on first use, before provider I/O.
+			if (node && lease.shortTurn === undefined) lease.shortTurn = shortTurn && lease.turns === 0;
+			if (node && lease.shortTurn && !shortTurn) return fail(403);
+			if (node && lease.shortTurn && lease.turnRefresh && Date.now() >= lease.turnRefresh) {
+				delete lease.turnRefresh;
+				lease.turns = 0;
+			}
+			if (standby && (lease.turns || lease.ready || plan.ready)) return fail(403);
 			if (remaining < 60 || lease.turns >= 3) return fail(429);
 			lease.turns++;
 			room.savePermit(ticket);
-			const result = node ? json(await allocate('turn')) : await turnCredentials(env, remaining);
+			const grant = node ? await allocate('turn') : undefined;
+			if (grant?.shortTurn && shortTurn && room.activePermit(ticket) === lease) {
+				lease.turnRefresh ??= Date.now() + 105000;
+				room.savePermit(ticket);
+			}
+			const result = node ? json(grant) : await turnCredentials(env, remaining);
 			return room.activePermit(ticket) === lease ? result : fail(403);
 		}
 		if (action === 'tracks/new' && body.tracks[0].location === 'remote') {
@@ -771,7 +800,14 @@ export async function handleCallRequest(request, env, url, room) {
 			return json({
 				sessionId: data.sessionId,
 				...(node
-					? { selfHosted: true, relayAvailable: node.turn, cameraLayers: data.cameraLayers }
+					? {
+							selfHosted: true,
+							relayAvailable: node.turn,
+							...(node.turn && (assisted || (!standby && lease.recoveryUntil > Date.now()))
+								? { receiveRelay: true }
+								: {}),
+							cameraLayers: data.cameraLayers,
+						}
 					: {}),
 				ownerToken: ownerMac(env, ticket, data.sessionId).toString('hex'),
 			});

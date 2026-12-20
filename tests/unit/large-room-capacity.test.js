@@ -20,7 +20,7 @@ const nodes = [1, 2, 3].map((i) => ({
 }));
 const channel = 'room-sfu',
 	base = '/api/calls/sfu/sessions/';
-const call = (token, action = 'new', owner, body = {}) =>
+const call = (token, action = 'new', owner, body = {}, short = false) =>
 	worker.fetch(
 		new Request('https://room.example.com' + base + action, {
 			method: 'POST',
@@ -28,6 +28,7 @@ const call = (token, action = 'new', owner, body = {}) =>
 				origin: 'https://room.example.com',
 				authorization: 'Bearer ' + token,
 				'Content-Type': 'application/json',
+				...(short ? { 'X-VeilRoom-Turn': 'short' } : {}),
 				...(owner ? { 'X-Session-Token': owner } : {}),
 			},
 			body: JSON.stringify(body),
@@ -326,3 +327,21 @@ it('keeps same-node ICE repair available after two private route losses in one m
 		}
 	}
 });
+
+it.each([48, 64])(
+	'only assists a video standby with headroom and permits one relay at %i slots',
+	async (max) => {
+		const { r, room, reports, tokens } = setup(max);
+		r.meta.mode = 'sfu';
+		reserveStandby(room.meetings, channel, r, reports, 'n2');
+		const ticket = tokens()[0];
+		const entry = await (await call(ticket, 'new', undefined, {}, true)).json();
+		expect(!!entry.receiveRelay).toBe(max === 64);
+		vi.stubGlobal('fetch', async () =>
+			Response.json({ username: '1:' + 'c'.repeat(32), credential: 'fixture', ttl: 119 })
+		);
+		const ice = () => call(ticket, entry.sessionId + '/ice', entry.ownerToken, {}, true);
+		const results = await Promise.all([ice(), ice()]);
+		expect(results.map((x) => x.status).sort()).toEqual(max === 64 ? [200, 403] : [403, 403]);
+	}
+);
