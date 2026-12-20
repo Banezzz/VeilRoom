@@ -415,3 +415,16 @@ it.each(['reject', 'timeout', 'alternate'])(
 		expect(room.release).toHaveBeenCalledTimes(5);
 	}
 );
+
+it('offers one standby pass after a quality move without another measurement or a second quality move', () => {
+	const { room, meetings, send } = spareRoom();
+	const { meetingId } = room.meta;
+	expect(meetings.migrate('room', meetingId, 'n1', 'n2', 'quality')).toBe(true);
+	const next = room.meta.preparing.id;
+	for (const member of [a, b]) send(member, 'prepared', { meetingId, next, ready: true });
+	expect(room.meta.mediaRoute).toBe('n2');
+	expect(retryStandby(room)).toBe(false);
+	vi.advanceTimersByTime(5500);
+	expect(retryStandby(room)).toBe(true);
+	expect(retryStandby(room)).toBe(false);
+});

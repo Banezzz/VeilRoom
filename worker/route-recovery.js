@@ -134,6 +134,15 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 
 // One later attempt for a slow health response, never a permanent polling loop.
 export function retryStandby(room) {
+	if (
+		room.meta.reserveAfterMove &&
+		room.meta.reserveAfterMove === room.meta.meetingId &&
+		!room.meta.preparing
+	) {
+		if (Date.now() - room.meta.lastMove < 5000) return false;
+		delete room.meta.reserveAfterMove;
+		return true;
+	}
 	const retry = retries.get(room);
 	if (!retry || retry.id !== room.meta.meetingId || room.meta.preparing || retry.at > Date.now())
 		return false;

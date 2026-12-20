@@ -523,6 +523,9 @@ export class MeetingDirectory {
 		delete meta.alternate;
 		if (reserve) meta.preparing = { ...reserve, from: p.to };
 		meta.meetingId = p.id;
+		// A quality move consumes the roster measurement that also drives
+		// standby placement. Provide a single placement pass on the new route.
+		if (p.reason === 'quality') meta.reserveAfterMove = p.id;
 		meta.mediaRoute = p.to;
 		if (p.reason === 'bridge') meta.cascadeBlocked = true;
 		meta.moves = (meta.moves || 0) + 1;

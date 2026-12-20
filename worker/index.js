@@ -639,13 +639,13 @@ export class ChatRoom {
 						const reports = all || await inspectPool(activePool, { known: health });
 						if (this.meetings.rooms.get(channel) !== room || room.meta.meetingId !== meetingId ||
 							!group || room.meta.checkedSamples !== group.count || this.meetings.planActive(room)) return;
-						const plan = topology(activePool, reports, room);
+						const plan = !retry && topology(activePool, reports, room);
 						if (plan) {
 							this.meetings.migrate(channel, meetingId, mediaRoute, plan.primary, plan.reason, plan.routes);
 							return;
 						}
 						if (split.size > 1) return;
-						const preferred = groupUpgrade(reports, room, group);
+						const preferred = !retry && groupUpgrade(reports, room, group);
 						if (preferred) {
 							this.meetings.migrate(channel, meetingId, mediaRoute, preferred, 'quality');
 						} else {

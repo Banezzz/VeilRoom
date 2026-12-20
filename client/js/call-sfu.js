@@ -285,8 +285,7 @@ export async function createSFU({
 		}
 		return relay;
 	}
-	const prepareReceive = () =>
-		(standby || recoveryPeers >= 11) && !voiceOnly && (rosterSize?.() || 0) >= 12;
+	const prepareReceive = () => !voiceOnly && (rosterSize?.() || 0) >= 12;
 	async function rescue(connection, error) {
 		if (!error?.pathFailure || signal.aborted) throw error;
 		// A standby may replace one failed handshake per direction, on the
