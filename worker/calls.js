@@ -805,7 +805,10 @@ export async function handleCallRequest(request, env, url, room) {
 							selfHosted: true,
 							relayAvailable: node.turn,
 							...(node.turn && (assisted || (!standby && lease.recoveryUntil > Date.now()))
-								? { receiveRelay: true }
+								? {
+										receiveRelay: true,
+										...(assisted && lease.publishRelay ? { publishRelay: true } : {}),
+									}
 								: {}),
 							cameraLayers: data.cameraLayers,
 						}

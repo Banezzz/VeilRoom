@@ -197,7 +197,7 @@ export function reserveStandby(meetings, channel, room, reports, first) {
 		: undefined;
 	// An idle TCP receive allocation costs an additional slot. Never
 	// displace another room or require a relay on a small gateway.
-	const assisted = new Set(
+	const assisted = new Map(
 		reports
 			.filter(
 				(n) =>
@@ -208,7 +208,16 @@ export function reserveStandby(meetings, channel, room, reports, first) {
 					n.sessions + 3 * seats.length <= n.maxSessions * 0.75 &&
 					(n.turnLoad ?? n.load) < 0.7
 			)
-			.map((n) => n.id)
+			.map((n) => [
+				n.id,
+				Number.isSafeInteger(n.turnSlots) &&
+				n.turnSlots <= 96 &&
+				Number.isSafeInteger(n.turnLeases) &&
+				n.turnLeases >= 0 &&
+				(n.turnLeases + seats.length) * 2 <= n.turnSlots * 0.75
+					? 'both'
+					: 'receive',
+			])
 	);
 	return meetings.migrate(
 		channel,

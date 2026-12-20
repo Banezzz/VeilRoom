@@ -613,7 +613,9 @@ export class MeetingDirectory {
 					keepSpare: member.lease.keepSpare,
 					epoch: nonce(),
 					route,
-					...(reason === 'standby' && assisted?.has(route) ? { receiveRelay: true } : {}),
+					...(reason === 'standby' && assisted?.has(route)
+						? { receiveRelay: true, publishRelay: assisted.get(route) === 'both' }
+						: {}),
 					sessions: [],
 					turns: 0,
 					recoveryUntil: pending.until,

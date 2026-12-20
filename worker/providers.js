@@ -181,7 +181,14 @@ export async function inspectNode(node, edit, details = false, scope, timeout = 
 			bridges: numbers(r.bridge, ['incoming', 'outgoing', 'bytes']),
 			originState: ['active', 'drain', 'off'].includes(r.originState) ? r.originState : 'active',
 			originExhausted: r.originExhausted === true,
-			...numbers(r, ['turnLoad', 'originUsedGB', 'originLimitGB', 'people', 'turnLeases']),
+			...numbers(r, [
+				'turnLoad',
+				'originUsedGB',
+				'originLimitGB',
+				'people',
+				'turnLeases',
+				'turnSlots',
+			]),
 			current: {
 				edgeScoped: r.current?.edgeScoped === true,
 				sfuScoped: r.current?.sfuScoped === true,

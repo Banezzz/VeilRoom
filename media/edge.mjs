@@ -22,6 +22,17 @@ const turnKey = key('TURN_SECRET'),
 	edgeKey = key('EDGE_KEY');
 if (new Set([origin.key, turnKey, edgeKey]).size !== 3) throw Error('Use separate keys');
 const leases = turnLeases(turnKey);
+// This is only the configured reservation ceiling. Actual allocations are
+// always subject to coturn admission. Missing native configuration is unknown.
+const totalRate = Number(process.env.TURN_BPS),
+	allocationRate = Number(process.env.TURN_MAX_BPS);
+const turnSlots =
+	Number.isSafeInteger(totalRate) &&
+	totalRate > 0 &&
+	Number.isSafeInteger(allocationRate) &&
+	allocationRate > 0
+		? Math.min(96, Math.floor(totalRate / allocationRate))
+		: 0;
 const valid = (p) =>
 	['active', 'off', 'drain'].includes(p.state) &&
 	[p.weight, p.capacity, p.limitGB, p.maxSessions].every(Number.isSafeInteger) &&
@@ -189,6 +200,7 @@ async function health(check = false, details = false, scope) {
 		originArtifact: counted ? r.artifact : null,
 		maintenance: state.maintenance === true,
 		turnLeases: leases.size,
+		turnSlots,
 		current: {
 			...metrics.current(),
 			edgeCpu: edge.serviceCpu,

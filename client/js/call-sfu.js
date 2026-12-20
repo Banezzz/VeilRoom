@@ -124,7 +124,7 @@ function tcpServers({ iceServers }) {
 	return servers;
 }
 
-async function connect(accessCode, signal, fail, relay, prepare) {
+async function connect(accessCode, signal, fail, relay, prepare, requireDuplex = false) {
 	const session = await request(accessCode, signal, null, 'new');
 	signal.throwIfAborted();
 	if (
@@ -134,7 +134,14 @@ async function connect(accessCode, signal, fail, relay, prepare) {
 	)
 		throw new Error('Invalid SFU session');
 	let prepared = false;
-	if (prepare && !relay && session.selfHosted && session.receiveRelay && session.relayAvailable) {
+	if (
+		prepare &&
+		!relay &&
+		session.selfHosted &&
+		session.receiveRelay &&
+		session.relayAvailable &&
+		(!requireDuplex || session.publishRelay)
+	) {
 		try {
 			relay = await prepare(session);
 			signal.throwIfAborted();
@@ -297,7 +304,7 @@ export async function createSFU({
 			return tcpServers(grant);
 		}));
 	};
-	const receiveSetup = () =>
+	const relaySetup = () =>
 		preferTcp || (!voiceOnly && (rosterSize?.() || 0) >= 12) ? prepareTcp : undefined;
 	async function rescue(connection, error) {
 		if (!error?.pathFailure || signal.aborted) throw error;
@@ -500,7 +507,11 @@ export async function createSFU({
 				signal,
 				fail,
 				currentRelay(),
-				preferTcp && !retryPath ? prepareTcp : undefined
+				// A damaged publishing path stalls that source for the entire
+				// room. Reuse the same grant, never ask for a second standby
+				// credential or attach capture before promotion.
+				!retryPath && (standby || preferTcp) ? relaySetup() : undefined,
+				!preferTcp
 			);
 		const { pc, api, sessionId } = publisher;
 		if (media.some(([role]) => role === 'screen')) monitor.beginPresentation(standby || parallel);
@@ -627,7 +638,7 @@ export async function createSFU({
 						signal,
 						recover,
 						currentRelay(),
-						!retryPath && receiveSetup()
+						!retryPath && relaySetup()
 					);
 		}
 		const { pc, api } = subscriber;
@@ -899,7 +910,7 @@ export async function createSFU({
 	try {
 		await waitFor(worker, 'message', () => ready, signal, 5000);
 		if (parallel) {
-			reserved = connect(() => accessCode, signal, recover, currentRelay(), receiveSetup());
+			reserved = connect(() => accessCode, signal, recover, currentRelay(), relaySetup());
 			reserved.catch(fail);
 		}
 		await publish([...tracksByRole(stream, screenStream)]);

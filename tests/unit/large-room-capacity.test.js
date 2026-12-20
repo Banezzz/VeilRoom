@@ -328,15 +328,22 @@ it('keeps same-node ICE repair available after two private route losses in one m
 	}
 });
 
-it.each([48, 64])(
-	'only assists a video standby with headroom and permits one relay at %i slots',
-	async (max) => {
+it.each([
+	[48, 96, false],
+	[64, undefined, false],
+	[64, 20, false],
+	[64, 96, true],
+])(
+	'only authorizes a bounded standby with %i sessions and %s TURN slots',
+	async (max, turnSlots, duplex) => {
 		const { r, room, reports, tokens } = setup(max);
 		r.meta.mode = 'sfu';
+		Object.assign(reports[1], { turnSlots, turnLeases: 0 });
 		reserveStandby(room.meetings, channel, r, reports, 'n2');
 		const ticket = tokens()[0];
 		const entry = await (await call(ticket, 'new', undefined, {}, true)).json();
 		expect(!!entry.receiveRelay).toBe(max === 64);
+		expect(!!entry.publishRelay).toBe(duplex);
 		vi.stubGlobal('fetch', async () =>
 			Response.json({ username: '1:' + 'c'.repeat(32), credential: 'fixture', ttl: 119 })
 		);
