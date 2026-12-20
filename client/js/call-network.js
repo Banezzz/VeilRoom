@@ -288,6 +288,14 @@ export function networkMonitor({
 	// Reserve headroom for Opus and keyframes in a large private meeting.
 	// Explicit quality settings and mesh budgets remain user-controlled.
 	let warmingScreen = 0;
+	let resumingScreen = false;
+	const fastStart = () =>
+		resumingScreen &&
+		warmingScreen > 0 &&
+		!mesh &&
+		!documentMode &&
+		quality === 'auto' &&
+		conferenceSize?.() >= 12;
 	function settingsFor(role, track) {
 		const cap = encoding(role, quality, level, mesh);
 		const size = conferenceSize?.() || 0;
@@ -302,7 +310,9 @@ export function networkMonitor({
 			// a parked sender. Restore text detail only after stable polls.
 			const dimensions = track?.getSettings?.();
 			const longest = Math.max(dimensions?.width || 0, dimensions?.height || 0);
-			const target = warmingScreen || level === 2 ? 960 : 1280;
+			// A parked sender may initially be allocated less than 100 kbps.
+			// A smaller first picture leaves room for subsequent motion frames.
+			const target = fastStart() ? 640 : warmingScreen || level === 2 ? 960 : 1280;
 			cap.scaleResolutionDownBy = Math.max(1, longest / target);
 			if (warmingScreen) cap.maxBitrate = Math.min(cap.maxBitrate, 520000);
 		}
@@ -337,6 +347,8 @@ export function networkMonitor({
 						capVideo(settings, role, budget, outgoing);
 						Object.assign(params.encodings[0], settings);
 						if (role === 'screen') {
+							if (typeof params.encodings[0].priority === 'string' && !mesh)
+								params.encodings[0].priority = fastStart() ? 'high' : 'low';
 							// A high-resolution key frame can take seconds to deliver
 							// on a lossy SFU uplink. Preserve detail on smaller captures
 							// and restore the native size after sustained recovery.
@@ -349,7 +361,7 @@ export function networkMonitor({
 									);
 							}
 							params.degradationPreference =
-								!documentMode && sender.track.contentHint === 'motion'
+								!documentMode && (fastStart() || sender.track.contentHint === 'motion')
 									? 'maintain-framerate'
 									: 'maintain-resolution';
 						}
@@ -372,6 +384,7 @@ export function networkMonitor({
 			let worst = 0;
 			let sendLevel = 0;
 			let active = false;
+			let displayLimited = false;
 			let uplink = 0,
 				availableKbps = 0,
 				uplinkLoss = 0,
@@ -389,12 +402,16 @@ export function networkMonitor({
 				if (outgoing.length) {
 					if (!incoming.length) sendLevel = Math.max(sendLevel, score);
 					const screen = outgoing.find((e) => e.role === 'screen')?.transceiver;
-					if (onPublishing && screen?.sender.track && typeof screen.mid === 'string') {
+					if (screen?.sender.track && typeof screen.mid === 'string') {
 						const report = [...stats.values()].find(
 							(v) => v.type === 'outbound-rtp' && v.mid === screen.mid
 						);
+						// Loss and RTT can be healthy while the sender is still ramping
+						// up. Avoid forcing a new large keyframe on that evidence alone.
+						if (fastStart() && report?.targetBitrate > 0 && report.targetBitrate < 320000)
+							displayLimited = true;
 						if (report?.frameWidth && report.frameHeight)
-							onPublishing({
+							onPublishing?.({
 								width: report.frameWidth,
 								height: report.frameHeight,
 								fps: report.framesPerSecond ?? null,
@@ -423,7 +440,7 @@ export function networkMonitor({
 				onQuality?.(id, report);
 			}
 			if (warmingScreen) {
-				if (worst === 2) warmingScreen = 3;
+				if (worst === 2 || displayLimited) warmingScreen = 3;
 				else if (--warmingScreen === 0) apply();
 			}
 			if (worst < level) {
@@ -452,7 +469,8 @@ export function networkMonitor({
 			documentMode = documentPriority;
 			return apply();
 		},
-		beginPresentation() {
+		beginPresentation(resuming = false) {
+			resumingScreen = resuming;
 			warmingScreen = 3;
 		},
 		initial: settingsFor,

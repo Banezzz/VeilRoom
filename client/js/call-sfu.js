@@ -503,7 +503,7 @@ export async function createSFU({
 				preferTcp && !retryPath ? prepareTcp : undefined
 			);
 		const { pc, api, sessionId } = publisher;
-		if (media.some(([role]) => role === 'screen')) monitor.beginPresentation();
+		if (media.some(([role]) => role === 'screen')) monitor.beginPresentation(standby || parallel);
 		// Separate encoded senders have separate authenticated frame counters and
 		// keys. The low track always uses the already filtered camera source.
 		const camera = media.find(([role]) => role === 'camera');
@@ -909,7 +909,7 @@ export async function createSFU({
 				if (!standby || signal.aborted) return;
 				enqueue(async () => {
 					standby = false;
-					if (currentScreen) monitor.beginPresentation();
+					if (currentScreen) monitor.beginPresentation(true);
 					// Read the live sources again. A camera or share may have changed
 					// while the spare was completing its handshake.
 					const sources = tracksByRole(currentStream, currentScreen);
