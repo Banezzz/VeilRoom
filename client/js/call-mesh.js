@@ -19,21 +19,49 @@ export async function meshConfig(mode, accessCode, signal) {
 		mode: 'same-origin',
 		redirect: 'error',
 		referrerPolicy: 'strict-origin',
-		headers: { Authorization: 'Bearer ' + accessCode },
+		headers: { Authorization: 'Bearer ' + accessCode, 'X-VeilRoom-Turn': 'short' },
 		cache: 'no-store',
 		signal,
 	});
 	if (response.status >= 500) throw connectionError('Relay unavailable');
 	if (!response.ok) throw new Error('Relay unavailable');
-	const { iceServers } = await response.json();
+	const { iceServers, ttl, shortTurn } = await response.json();
 	if (!Array.isArray(iceServers) || !iceServers.length) throw new Error('Missing relay');
-	return { iceServers, iceTransportPolicy: 'relay' };
+	return {
+		iceServers,
+		iceTransportPolicy: 'relay',
+		...(shortTurn && Number.isFinite(ttl)
+			? { refreshAt: Date.now() + Math.max(0, ttl - 12) * 1000 }
+			: {}),
+	};
+}
+
+// All peer connections for this seat share a short credential. Refresh only
+// on a new ICE negotiation, never disturb already established allocations.
+export function freshRelay(session) {
+	const { token, config } = session;
+	if (!config.refreshAt || Date.now() < config.refreshAt) return Promise.resolve(config);
+	if (session.pendingRelay?.config === config) return session.pendingRelay.promise;
+	const pending = { config };
+	pending.promise = meshConfig('relay', token, session.abort.signal)
+		.then((next) => {
+			if (session.token !== token || session.config !== config || session.abort.signal.aborted)
+				throw connectionError('Stale relay refresh');
+			session.config = next;
+			return next;
+		})
+		.finally(() => {
+			if (session.pendingRelay === pending) delete session.pendingRelay;
+		});
+	session.pendingRelay = pending;
+	return pending.promise;
 }
 
 // The lower peer ID always offers, including ICE restarts. Reserve the selected
 // media sections once so replacing a track never resets an encryption counter.
 export function meshPeer({
 	config,
+	freshConfig,
 	voiceOnly = false,
 	offerer,
 	localSession,
@@ -241,7 +269,8 @@ export function meshPeer({
 	};
 	// A multi-interface browser can exhaust a relay credential while an
 	// earlier pair is being retired. A partial gather can still work.
-	let allocated = false, limited = false;
+	let allocated = false,
+		limited = false;
 	const checkAllocation = () => {
 		if (!closed && limited && !allocated && pc.iceGatheringState === 'complete') {
 			limited = false;
@@ -249,7 +278,7 @@ export function meshPeer({
 		}
 	};
 	if (config.iceTransportPolicy === 'relay') {
-		pc.onicecandidateerror = event => {
+		pc.onicecandidateerror = (event) => {
 			if (event.errorCode !== 486) return;
 			limited = true;
 			checkAllocation();
@@ -267,7 +296,28 @@ export function meshPeer({
 	function sources() {
 		return slots.filter((role) => sections.get(role)?.transceiver.sender.track);
 	}
+	async function updateRelay() {
+		if (
+			!freshConfig ||
+			config.iceTransportPolicy !== 'relay' ||
+			!config.refreshAt ||
+			Date.now() < config.refreshAt
+		)
+			return;
+		const previous = config;
+		const next = await freshConfig();
+		if (closed || previous !== config) return;
+		if (next?.iceTransportPolicy !== 'relay') throw Error('Relay required');
+		pc.setConfiguration({
+			...pc.getConfiguration(),
+			iceServers: next.iceServers,
+			iceTransportPolicy: 'relay',
+		});
+		config = next;
+	}
 	async function describe() {
+		if (offerer) await updateRelay();
+		if (closed) return;
 		await pc.setLocalDescription();
 		if (closed) return;
 		const message = {
@@ -398,7 +448,11 @@ export function meshPeer({
 			generation = data.generation;
 			candidates = 0;
 			enqueue(async () => {
-				if (!offerer) sentDescription = false;
+				if (!offerer) {
+					sentDescription = false;
+					await updateRelay();
+					if (closed) return;
+				}
 				bindMids(description.sdp);
 				await pc.setRemoteDescription(description);
 				if (closed) return;
@@ -460,6 +514,7 @@ export function meshPeer({
 				iceServers: next.iceServers,
 				iceTransportPolicy: 'relay',
 			});
+			config = next;
 			if (!sentDescription || !receivedDescription) return;
 			const rotateKeys = Object.fromEntries(slots.map((role) => [role, newSecret()]));
 			send({ rotate: ++rotation, rotateKeys });

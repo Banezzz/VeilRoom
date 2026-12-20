@@ -10,7 +10,7 @@ import { showInvitations } from './invitations.js';
 import { createLocalAudio } from './local-audio.js';
 import { supportsDisplayCapture, supportsMedia } from './call-media.js';
 import { getCurrentLanguage } from './util.i18n.js';
-import { meshConfig, meshPeer } from './call-mesh.js';
+import { freshRelay, meshConfig, meshPeer } from './call-mesh.js';
 // A room can outlive a deployment. Load its SFU code with the checked entry
 // instead of fetching a retired chunk when someone starts the first call.
 import { createSFU } from './call-sfu.js';
@@ -890,6 +890,7 @@ export function createRoomCall(room, render, available) {
 		else {
 			p.link = meshPeer({
 				config: s.config,
+				freshConfig: () => freshRelay(s),
 				voiceOnly: s.profile.voiceOnly,
 				offerer: s.local.id < id,
 				localSession,
