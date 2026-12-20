@@ -9,7 +9,9 @@ const node = (name, url) => ({
 const origin = node('key', addr + ':8091'),
 	edge = node('edge', '127.0.0.1:8090');
 async function verify() {
-	const deadline = Date.now() + 35000;
+	// An issued REST admission remains usable for up to two minutes.
+	// Allow its whole-second boundary and the next five-second gateway sweep.
+	const deadline = Date.now() + 135000;
 	do {
 		const [a, b] = await Promise.all([origin, edge].map((n) => control(n, { op: 'health' }, 4000)));
 		if (!a.signatureValid || !b.signatureValid || b.maxSessions !== Number(expected)) throw Error();
