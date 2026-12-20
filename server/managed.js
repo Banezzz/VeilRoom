@@ -115,7 +115,7 @@ export function managedBackend(clients, send) {
 				list.some((n) => split.has(n.id) && (!eligible(n, 'sfu', true) || n.bridgeFailure))
 			) {
 				if ((r.failures = (r.failures || 0) + 1) >= 2) {
-					const next = recoveryTarget(r, list);
+					const next = recoveryTarget(r, list, undefined, true);
 					meetings.migrate(channel, before, r.meta.mediaRoute, next, 'bridge', new Map());
 				}
 				return;
@@ -168,7 +168,7 @@ export function managedBackend(clients, send) {
 				(r.failures = (r.failures || 0) + 1) >= 2
 			) {
 				const { mediaRoute, meetingId } = r.meta;
-				const next = recoveryTarget(r, list, mediaRoute);
+				const next = recoveryTarget(r, list, mediaRoute, !report?.exhausted);
 				meetings.migrate(
 					channel,
 					meetingId,

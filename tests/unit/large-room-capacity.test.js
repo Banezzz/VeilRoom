@@ -367,3 +367,41 @@ it('only replenishes the bounded short admission window after a short gateway re
 	expect((await request(false)).status).toBe(403);
 	expect((await request()).status).toBe(200);
 });
+
+it('uses already reserved transports during isolated host pressure only on failure, never for a new grant', async () => {
+	const { r, room, reports, command, tokens } = setup(64);
+	reserveStandby(room.meetings, channel, r, reports, 'n2');
+	await openAll(tokens());
+	const { meetingId, preparing } = r.meta;
+	for (let i = 0; i < 16; i++)
+		command('sfu', i, 'prepared', { meetingId, next: preparing.id, ready: true });
+	const { readyTarget } = await import('../../worker/topology.js');
+	const { eligible } = await import('../../worker/providers.js');
+	const current = {
+		measured: true,
+		edgeScoped: true,
+		sfuScoped: true,
+		edgeCpu: 1,
+		sfuCpu: 2,
+		edgeLoop: 1,
+		sfuLoop: 2,
+		cpu: 96,
+		sfuHostCpu: 97,
+	};
+	const n = { ...reports[1], sessions: 48, turnLeases: 16, load: 1, current };
+	expect(eligible(n, 'sfu')).toBe(false);
+	expect(readyTarget(r, [n], 'n1')).toBeUndefined();
+	expect(readyTarget(r, [n], 'n1', true)).toBe('n2');
+	for (const patch of [
+		{ current: { ...current, sfuLoop: 85 } },
+		{ current: { ...current, edgeScoped: false } },
+		{ current: { ...current, sfuCpu: 95 } },
+		{ sessions: 47 },
+		{ verified: false },
+		{ maintenance: true },
+		{ mbps: 145 },
+		{ originExhausted: true },
+		{ current: { ...current, cpu: 15, sfuHostCpu: 15 } },
+	])
+		expect(readyTarget(r, [{ ...n, ...patch }], 'n1', true)).toBeUndefined();
+});

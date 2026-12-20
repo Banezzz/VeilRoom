@@ -187,3 +187,7 @@ npm run cluster -- plan "$view"
 ```
 
 Import is local. Planning contacts the listed services to prepare the comparison. Imported directories reject apply and re-provisioning. After review, export produces only the private directory patch. Keep the current ticket key, access policy, fallback and counters. Protect the output as it includes gateway keys. This workflow never installs systemd, migrates hosts or replaces running volumes. Schedule a separate idle window and backup before any cutover.
+
+### A reserved route under host pressure
+
+Prefer a normally eligible ready route. Only after a path failure, when no other ready standby passes, can the controller reuse negotiated transports on a CPU-busy host. This requires unanimous acknowledgment, valid per-seat reservations, sufficient reported sessions, verified signatures and release identity. Host CPU must be at least 90%, both services must have scoped measurements and their CPU and busiest event loop readings must all be below 55%. Maintenance, monthly limits and whole-room egress checks remain in force. This exception never opens new sessions or initiates a planned move.

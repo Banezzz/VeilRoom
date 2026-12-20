@@ -100,10 +100,10 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 		eligible(r, kind) &&
 		r.mbps + seats * (kind === 'sfu' ? 3 : 1) <= r.capacity;
 	const reports = [...confirmed, ...spare];
-	const ready = readyTarget(room, reports, split ? undefined : mediaRoute);
 	// Capacity pressure alone never starts a cold migration. Only take over
 	// acknowledged private seats after two signed observations of the block.
 	const outage = confirmed.some((r) => down(r) && initial.some((a) => a.id === r.id && down(a)));
+	const ready = readyTarget(room, reports, split ? undefined : mediaRoute, outage);
 	if (
 		!outage &&
 		(!ready ||

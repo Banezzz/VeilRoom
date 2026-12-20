@@ -580,7 +580,7 @@ export class ChatRoom {
 				if (room.meta.preparing?.reason === 'standby') {
 					const list = await inspectPool(roomCandidates(pool, room));
 					if (room.meta.meetingId !== meetingId || this.meetings.rooms.get(channel) !== room) return;
-					const spare = readyTarget(room, list, mediaRoute);
+					const spare = readyTarget(room, list, mediaRoute, reason === 'unreachable' || reason === 'off');
 					if (spare && this.meetings.migrate(channel, meetingId, mediaRoute, spare, reason)) return;
 				}
 				const next = await chooseRoute(
@@ -619,7 +619,7 @@ export class ChatRoom {
 				}
 				if (all && all.some((n) => split.has(n.id) && (!eligible(n, 'sfu', true) || n.bridgeFailure))) {
 					if ((room.failures = (room.failures || 0) + 1) < 2) return;
-					const target = recoveryTarget(room, all);
+					const target = recoveryTarget(room, all, undefined, true);
 					if (target) this.meetings.migrate(channel, meetingId, mediaRoute, target, 'bridge', new Map());
 					else await replace('unreachable');
 					return;
