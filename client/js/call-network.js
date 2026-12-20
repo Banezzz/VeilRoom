@@ -291,8 +291,7 @@ export function networkMonitor({
 	// Explicit quality settings and mesh budgets remain user-controlled.
 	let warmingScreen = 0;
 	let resumingScreen = false;
-	const adaptiveDisplay = () =>
-		!mesh && !documentMode && quality === 'auto' && conferenceSize?.() >= 12;
+	const adaptiveDisplay = () => !mesh && quality === 'auto' && conferenceSize?.() >= 12;
 	const fastStart = () => resumingScreen && warmingScreen > 0 && adaptiveDisplay();
 	function settingsFor(role, track) {
 		const cap = encoding(role, quality, level, mesh);
@@ -310,7 +309,15 @@ export function networkMonitor({
 			const longest = Math.max(dimensions?.width || 0, dimensions?.height || 0);
 			// A parked sender may initially be allocated less than 100 kbps.
 			// A smaller first picture leaves room for subsequent motion frames.
-			const target = fastStart() ? 640 : warmingScreen || level === 2 ? 960 : 1280;
+			// The default text preset also needs a bounded transition, but
+			// retains more detail and its resolution-first encoder preference.
+			const target = fastStart()
+				? documentMode
+					? 768
+					: 640
+				: warmingScreen || level === 2
+					? 960
+					: 1280;
 			cap.scaleResolutionDownBy = Math.max(1, longest / target);
 			if (warmingScreen) cap.maxBitrate = Math.min(cap.maxBitrate, 520000);
 		}

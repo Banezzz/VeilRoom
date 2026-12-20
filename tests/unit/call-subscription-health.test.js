@@ -241,7 +241,10 @@ it.each([true, false])(
 			await vi.advanceTimersByTimeAsync(2500);
 			expect(monitor.initial('screen', track).scaleResolutionDownBy).toBe(1);
 			monitor.beginPresentation(true);
+			targetBitrate = 136000;
 			await monitor.setQuality('auto', true);
+			await vi.advanceTimersByTimeAsync(12500);
+			expect(1280 / monitor.initial('screen', track).scaleResolutionDownBy).toBe(768);
 			expect(sender.setParameters.mock.lastCall[0].degradationPreference).toBe(
 				'maintain-resolution'
 			);
