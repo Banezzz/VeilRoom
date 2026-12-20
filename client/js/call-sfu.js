@@ -60,6 +60,7 @@ async function request(accessCode, signal, session, operation, body) {
 		Authorization: 'Bearer ' + (typeof accessCode === 'function' ? accessCode() : accessCode),
 		'Content-Type': 'application/json',
 	};
+	if (operation === 'ice' || !session) headers['X-VeilRoom-Turn'] = 'short';
 	if (session) headers['X-Session-Token'] = session.ownerToken;
 	const path = '/api/calls/sfu/sessions/' + (session ? session.sessionId + '/' + operation : 'new');
 	let response;
@@ -115,7 +116,15 @@ async function request(accessCode, signal, session, operation, body) {
 	return result;
 }
 
-async function connect(accessCode, signal, fail, relay) {
+function tcpServers({ iceServers }) {
+	const servers = iceServers
+		.map((server) => ({ ...server, urls: server.urls.filter((u) => u.endsWith('?transport=tcp')) }))
+		.filter((server) => server.urls.length);
+	if (!servers.length) throw connectionError('Missing private TCP relay');
+	return servers;
+}
+
+async function connect(accessCode, signal, fail, relay, prepare, requireDuplex = false) {
 	const session = await request(accessCode, signal, null, 'new');
 	signal.throwIfAborted();
 	if (
@@ -124,6 +133,23 @@ async function connect(accessCode, signal, fail, relay) {
 		!session.ownerToken
 	)
 		throw new Error('Invalid SFU session');
+	let prepared = false;
+	if (
+		prepare &&
+		!relay &&
+		session.selfHosted &&
+		session.receiveRelay &&
+		session.relayAvailable &&
+		(!requireDuplex || session.publishRelay)
+	) {
+		try {
+			relay = await prepare(session);
+			signal.throwIfAborted();
+			prepared = true;
+		} catch {
+			signal.throwIfAborted();
+		}
+	}
 	const pc = new RTCPeerConnection({
 		bundlePolicy: 'max-bundle',
 		iceServers: session.selfHosted ? relay || [] : [{ urls: 'stun:stun.cloudflare.com:3478' }],
@@ -161,6 +187,7 @@ async function connect(accessCode, signal, fail, relay) {
 		sessionId: session.sessionId,
 		selfHosted: session.selfHosted === true,
 		dual: session.selfHosted === true && session.cameraLayers === 2,
+		prepared,
 		canRelay: session.selfHosted === true && session.relayAvailable === true && !relay,
 		ready: async () => {
 			try {
@@ -169,7 +196,7 @@ async function connect(accessCode, signal, fail, relay) {
 					'connectionstatechange',
 					() => ['connected', 'failed'].includes(pc.connectionState),
 					signal,
-					session.selfHosted && !relay ? 8500 : 15000
+					prepared ? 5500 : session.selfHosted && !relay ? 8500 : 15000
 				);
 				if (pc.connectionState !== 'connected') throw connectionError('SFU ICE failed');
 				established = true;
@@ -215,6 +242,7 @@ export async function createSFU({
 	onQuality,
 	onAnnouncement,
 	onRelay,
+	preferTcp = false,
 	onInterruption,
 	expectedTrack = () => true,
 	parallel = false,
@@ -249,23 +277,46 @@ export async function createSFU({
 		pressure = 0,
 		quality = 'auto',
 		documentPriority = false;
-	let relay, relayRequest;
+	let relay,
+		relayRequest,
+		relayUntil = Infinity;
+	function currentRelay() {
+		if (Date.now() >= relayUntil) {
+			relay = relayRequest = undefined;
+			relayUntil = Infinity;
+		}
+		return relay;
+	}
+	// Scope this promise to one SFU grant. A cold handoff on a UDP-blocked
+	// network may need both directions, but must not issue two credentials.
+	let preparing,
+		prepareUntil = Infinity;
+	const prepareTcp = (session) => {
+		if (Date.now() >= prepareUntil) preparing = undefined;
+		return (preparing ??= request(
+			() => accessCode,
+			AbortSignal.any([signal, AbortSignal.timeout(2700)]),
+			session,
+			'ice',
+			{}
+		).then((grant) => {
+			prepareUntil = grant.shortTurn ? Date.now() + Math.max(0, grant.ttl - 15) * 1000 : Infinity;
+			return tcpServers(grant);
+		}));
+	};
+	const relaySetup = () =>
+		preferTcp || (!voiceOnly && (rosterSize?.() || 0) >= 12) ? prepareTcp : undefined;
 	async function rescue(connection, error) {
 		if (!error?.pathFailure || signal.aborted) throw error;
 		// A standby may replace one failed handshake per direction, on the
-		// same private node, before acknowledging readiness. Never request TURN.
-		if (standby && connection?.selfHosted) return;
+		// same private node, before acknowledging readiness. Retry over the original UDP path.
+		if (connection?.prepared || (standby && connection?.selfHosted)) return;
 		if (standby || !connection?.canRelay) throw error;
-		onRelay?.();
+		onRelay?.(connection === publisher);
 		if (!relayRequest)
-			relayRequest = connection.api('ice', {}).then(({ iceServers }) => {
-				const servers = iceServers
-					.map((server) => ({
-						...server,
-						urls: server.urls.filter((u) => u.endsWith('?transport=tcp')),
-					}))
-					.filter((server) => server.urls.length);
-				if (!servers.length) throw error;
+			relayRequest = connection.api('ice', {}).then((grant) => {
+				const servers = tcpServers(grant);
+				relayUntil = grant.shortTurn ? Date.now() + Math.max(0, grant.ttl - 15) * 1000 : Infinity;
 				return servers;
 			});
 		relay = await relayRequest;
@@ -374,7 +425,7 @@ export async function createSFU({
 		for (const id of peers.keys()) monitor.reconnecting(id);
 		enqueue(async () => {
 			if (subscriber?.pc === pc) {
-				if ((replacements === 2 || peers.size >= 7) && subscriber.canRelay && !relay) {
+				if ((replacements === 2 || peers.size >= 7) && subscriber.canRelay && !currentRelay()) {
 					// A failed high-fanout UDP path can recur immediately after ICE.
 					// Keep the publisher and use only this private node's TCP relay.
 					try {
@@ -444,15 +495,26 @@ export async function createSFU({
 			publisher = null;
 			for (const entry of local.values()) worker.postMessage({ tag: entry.tag });
 			local.clear();
-			await publishOnce([...media]);
+			await publishOnce([...media], true);
 		}
 	}
-	async function publishOnce(media) {
+	async function publishOnce(media, retryPath = false) {
 		if (voiceOnly && media.some(([role]) => role !== 'mic')) throw new Error('Unexpected media');
 		if (!media.length) return;
-		if (!publisher) publisher = await connect(() => accessCode, signal, fail, relay);
+		if (!publisher)
+			publisher = await connect(
+				() => accessCode,
+				signal,
+				fail,
+				currentRelay(),
+				// A damaged publishing path stalls that source for the entire
+				// room. Reuse the same grant, never ask for a second standby
+				// credential or attach capture before promotion.
+				!retryPath && (standby || preferTcp) ? relaySetup() : undefined,
+				!preferTcp
+			);
 		const { pc, api, sessionId } = publisher;
-		if (media.some(([role]) => role === 'screen')) monitor.beginPresentation();
+		if (media.some(([role]) => role === 'screen')) monitor.beginPresentation(standby || parallel);
 		// Separate encoded senders have separate authenticated frame counters and
 		// keys. The low track always uses the already filtered camera source.
 		const camera = media.find(([role]) => role === 'camera');
@@ -562,16 +624,22 @@ export async function createSFU({
 			await subscriber.retire();
 			subscriber = null;
 			subscriptions.clear();
-			await subscribeOnce(entries);
+			await subscribeOnce(entries, true);
 		}
 	}
-	async function subscribeOnce(entries) {
+	async function subscribeOnce(entries, retryPath = false) {
 		if (!subscriber) {
 			const opening = reserved;
 			reserved = null;
 			subscriber = opening
 				? await opening
-				: await connect(() => accessCode, signal, recover, relay);
+				: await connect(
+						() => accessCode,
+						signal,
+						recover,
+						currentRelay(),
+						!retryPath && relaySetup()
+					);
 		}
 		const { pc, api } = subscriber;
 		const tracks = entries.map(({ sessionId, trackName }) => ({
@@ -842,7 +910,7 @@ export async function createSFU({
 	try {
 		await waitFor(worker, 'message', () => ready, signal, 5000);
 		if (parallel) {
-			reserved = connect(() => accessCode, signal, recover, relay);
+			reserved = connect(() => accessCode, signal, recover, currentRelay(), relaySetup());
 			reserved.catch(fail);
 		}
 		await publish([...tracksByRole(stream, screenStream)]);
@@ -852,7 +920,7 @@ export async function createSFU({
 				if (!standby || signal.aborted) return;
 				enqueue(async () => {
 					standby = false;
-					if (currentScreen) monitor.beginPresentation();
+					if (currentScreen) monitor.beginPresentation(true);
 					// Read the live sources again. A camera or share may have changed
 					// while the spare was completing its handshake.
 					const sources = tracksByRole(currentStream, currentScreen);
@@ -896,7 +964,7 @@ export async function createSFU({
 			},
 			renew(token) {
 				accessCode = token;
-				relay = relayRequest = undefined;
+				relay = relayRequest = preparing = undefined;
 				announce(true);
 			},
 			setQuality(value, priority = false) {

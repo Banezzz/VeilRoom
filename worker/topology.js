@@ -130,7 +130,44 @@ export function routeSet(room) {
 // A broken bridge does not disqualify a working SFU from hosting everyone.
 // An already negotiated reserve needs egress headroom but no additional
 // publisher/subscriber slots. Never count those seats a second time.
-export function readyTarget(room, reports, skip) {
+// A host-wide CPU alarm closes admission. Existing, acknowledged media
+// transports can still be useful during an outage, but only with direct
+// service measurements and evidence the entire reservation is still held.
+function existingCapacity(room, plan, n) {
+	const c = n.current;
+	if (
+		n.load !== 1 ||
+		!c?.measured ||
+		!c.edgeScoped ||
+		!c.sfuScoped ||
+		![c.edgeCpu, c.sfuCpu, c.edgeLoop, c.sfuLoop].every(
+			(v) => Number.isFinite(v) && v >= 0 && v < 55
+		) ||
+		![c.cpu, c.sfuHostCpu].some((v) => Number.isFinite(v) && v >= 90 && v <= 100) ||
+		!Number.isSafeInteger(n.turnLeases) ||
+		n.turnLeases < 0 ||
+		n.sessions > n.maxSessions
+	)
+		return false;
+	let reserved = 0;
+	for (const member of room.members.values()) {
+		if (!member.lease) continue;
+		const slot = room.meta.preparing === plan ? member.next : member.alternate;
+		if (
+			!slot?.ready ||
+			slot.route !== n.id ||
+			slot.until !== member.lease.until ||
+			slot.until <= Date.now() ||
+			!slot.sessions?.length
+		)
+			return false;
+		reserved += slot.sessions.length;
+	}
+	return reserved > 0 && n.sessions - n.turnLeases >= reserved;
+}
+
+export function readyTarget(room, reports, skip, outage = false) {
+	let fallback;
 	const seats = [...room.members.values()].filter((m) => m.lease).length;
 	for (const plan of pendingPlans(room.meta)) {
 		if (!plan.ready || plan.until <= Date.now() || plan.to === skip) continue;
@@ -141,18 +178,21 @@ export function readyTarget(room, reports, skip) {
 			eligible(n, 'sfu', true) &&
 			n.state === 'active' &&
 			n.originState !== 'drain' &&
-			n.load < 1 &&
 			n.mbps + seats * 3 <= n.capacity
-		)
-			return n.id;
+		) {
+			if (n.load < 1) return n.id;
+			if (outage && !fallback && existingCapacity(room, plan, n)) fallback = n.id;
+		}
 	}
+	return fallback;
 }
 
-export function recoveryTarget(room, reports, skip) {
+export function recoveryTarget(room, reports, skip, outage = false) {
 	const kind = room.meta.mode.endsWith('sfu') ? 'sfu' : 'turn';
 	const seats = [...room.members.values()].filter((member) => member.lease).length;
 	return (
-		readyTarget(room, reports, skip) || bestRoute(reports, kind, 0, skip, groupScores(room), seats)
+		readyTarget(room, reports, skip, outage) ||
+		bestRoute(reports, kind, 0, skip, groupScores(room), seats)
 	);
 }
 

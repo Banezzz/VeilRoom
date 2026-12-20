@@ -20,7 +20,7 @@ const nodes = [1, 2, 3].map((i) => ({
 }));
 const channel = 'room-sfu',
 	base = '/api/calls/sfu/sessions/';
-const call = (token, action = 'new', owner, body = {}) =>
+const call = (token, action = 'new', owner, body = {}, short = false) =>
 	worker.fetch(
 		new Request('https://room.example.com' + base + action, {
 			method: 'POST',
@@ -28,6 +28,7 @@ const call = (token, action = 'new', owner, body = {}) =>
 				origin: 'https://room.example.com',
 				authorization: 'Bearer ' + token,
 				'Content-Type': 'application/json',
+				...(short ? { 'X-VeilRoom-Turn': 'short' } : {}),
 				...(owner ? { 'X-Session-Token': owner } : {}),
 			},
 			body: JSON.stringify(body),
@@ -325,4 +326,89 @@ it('keeps same-node ICE repair available after two private route losses in one m
 			expect(limit).toHaveBeenCalledWith({ key: 'turn' });
 		}
 	}
+});
+
+it.each([
+	[48, 96, false],
+	[64, undefined, false],
+	[64, 20, false],
+	[64, 96, true],
+])(
+	'only authorizes a bounded standby with %i sessions and %s TURN slots',
+	async (max, turnSlots, duplex) => {
+		const { r, room, reports, tokens } = setup(max);
+		r.meta.mode = 'sfu';
+		Object.assign(reports[1], { turnSlots, turnLeases: 0 });
+		reserveStandby(room.meetings, channel, r, reports, 'n2');
+		const ticket = tokens()[0];
+		const entry = await (await call(ticket, 'new', undefined, {}, true)).json();
+		expect(!!entry.receiveRelay).toBe(max === 64);
+		expect(!!entry.publishRelay).toBe(duplex);
+		vi.stubGlobal('fetch', async () =>
+			Response.json({ username: '1:' + 'c'.repeat(32), credential: 'fixture', ttl: 119 })
+		);
+		const ice = () => call(ticket, entry.sessionId + '/ice', entry.ownerToken, {}, true);
+		const results = await Promise.all([ice(), ice()]);
+		expect(results.map((x) => x.status).sort()).toEqual(max === 64 ? [200, 403] : [403, 403]);
+	}
+);
+it('only replenishes the bounded short admission window after a short gateway response', async () => {
+	const { tickets } = setup(64);
+	const token = tickets.sfu[0];
+	const { sessionId, ownerToken } = await (await call(token)).json();
+	vi.stubGlobal('fetch', async (_, { body }) => {
+		const { payload } = JSON.parse(body);
+		expect(payload.body.shortTurn).toBe(true);
+		return Response.json({
+			shortTurn: true,
+			ttl: 120,
+			username: '1:' + 'f'.repeat(32),
+			credential: 'fixture',
+		});
+	});
+	const request = (short = true) => call(token, sessionId + '/ice', ownerToken, {}, short);
+	for (let i = 0; i < 3; i++) expect((await request()).status).toBe(200);
+	vi.advanceTimersByTime(100000);
+	expect((await request()).status).toBe(429);
+	vi.advanceTimersByTime(9000);
+	expect((await request(false)).status).toBe(403);
+	expect((await request()).status).toBe(200);
+});
+
+it('uses already reserved transports during isolated host pressure only on failure, never for a new grant', async () => {
+	const { r, room, reports, command, tokens } = setup(64);
+	reserveStandby(room.meetings, channel, r, reports, 'n2');
+	await openAll(tokens());
+	const { meetingId, preparing } = r.meta;
+	for (let i = 0; i < 16; i++)
+		command('sfu', i, 'prepared', { meetingId, next: preparing.id, ready: true });
+	const { readyTarget } = await import('../../worker/topology.js');
+	const { eligible } = await import('../../worker/providers.js');
+	const current = {
+		measured: true,
+		edgeScoped: true,
+		sfuScoped: true,
+		edgeCpu: 1,
+		sfuCpu: 2,
+		edgeLoop: 1,
+		sfuLoop: 2,
+		cpu: 96,
+		sfuHostCpu: 97,
+	};
+	const n = { ...reports[1], sessions: 48, turnLeases: 16, load: 1, current };
+	expect(eligible(n, 'sfu')).toBe(false);
+	expect(readyTarget(r, [n], 'n1')).toBeUndefined();
+	expect(readyTarget(r, [n], 'n1', true)).toBe('n2');
+	for (const patch of [
+		{ current: { ...current, sfuLoop: 85 } },
+		{ current: { ...current, edgeScoped: false } },
+		{ current: { ...current, sfuCpu: 95 } },
+		{ sessions: 47 },
+		{ verified: false },
+		{ maintenance: true },
+		{ mbps: 145 },
+		{ originExhausted: true },
+		{ current: { ...current, cpu: 15, sfuHostCpu: 15 } },
+	])
+		expect(readyTarget(r, [{ ...n, ...patch }], 'n1', true)).toBeUndefined();
 });

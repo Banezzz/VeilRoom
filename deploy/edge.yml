@@ -37,6 +37,8 @@ services:
       CAPACITY_MBPS: ${CAPACITY_MBPS:-100}
       LIMIT_GB: ${LIMIT_GB:-500}
       MAX_SESSIONS: ${MAX_SESSIONS:-48}
+      TURN_BPS: ${TURN_BPS:-6000000}
+      TURN_MAX_BPS: ${TURN_MAX_BPS:-300000}
     secrets: [edge_key, origin_key, turn_secret]
     volumes:
       - counters:/var/lib/veilroom

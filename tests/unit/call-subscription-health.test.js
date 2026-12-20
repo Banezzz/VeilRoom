@@ -203,3 +203,54 @@ it('sizes large-room display keyframes before capture attachment and restores te
 		monitor.close();
 	}
 });
+
+it.each([true, false])(
+	'keeps a large presentation moving while its encoder is limited (recovery %s)',
+	async (resuming) => {
+		vi.useFakeTimers();
+		const track = { getSettings: () => ({ width: 1280, height: 720 }) };
+		const sender = {
+			track,
+			getParameters: () => ({ encodings: [{ priority: 'low' }] }),
+			setParameters: vi.fn().mockResolvedValue(undefined),
+		};
+		let targetBitrate = 135833;
+		const pc = {
+			connectionState: 'connected',
+			getStats: async () =>
+				new Map([
+					['tx', { id: 'tx', type: 'outbound-rtp', kind: 'video', mid: '4', targetBitrate }],
+				]),
+		};
+		const monitor = networkMonitor({
+			links: () => [{ pc, outgoing: [{ role: 'screen', transceiver: { sender, mid: '4' } }] }],
+			conferenceSize: () => 16,
+		});
+		try {
+			monitor.beginPresentation(resuming);
+			await monitor.apply();
+			if (!resuming) await vi.advanceTimersByTimeAsync(2500);
+			expect(sender.setParameters.mock.lastCall[0].degradationPreference).toBe(
+				'maintain-framerate'
+			);
+			await vi.advanceTimersByTimeAsync(10000);
+			expect(monitor.initial('screen', track).scaleResolutionDownBy).toBe(2);
+			targetBitrate = 375000;
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(monitor.initial('screen', track).scaleResolutionDownBy).toBe(2);
+			await vi.advanceTimersByTimeAsync(2500);
+			expect(monitor.initial('screen', track).scaleResolutionDownBy).toBe(1);
+			monitor.beginPresentation(true);
+			targetBitrate = 136000;
+			await monitor.setQuality('auto', true);
+			await vi.advanceTimersByTimeAsync(12500);
+			expect(1280 / monitor.initial('screen', track).scaleResolutionDownBy).toBe(768);
+			expect(sender.setParameters.mock.lastCall[0].degradationPreference).toBe(
+				'maintain-resolution'
+			);
+		} finally {
+			monitor.close();
+			vi.useRealTimers();
+		}
+	}
+);

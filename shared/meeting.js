@@ -523,6 +523,9 @@ export class MeetingDirectory {
 		delete meta.alternate;
 		if (reserve) meta.preparing = { ...reserve, from: p.to };
 		meta.meetingId = p.id;
+		// A quality move consumes the roster measurement that also drives
+		// standby placement. Provide a single placement pass on the new route.
+		if (p.reason === 'quality') meta.reserveAfterMove = p.id;
 		meta.mediaRoute = p.to;
 		if (p.reason === 'bridge') meta.cascadeBlocked = true;
 		meta.moves = (meta.moves || 0) + 1;
@@ -531,7 +534,7 @@ export class MeetingDirectory {
 		this.observe?.(room, { from: p.from, to: p.to, reason: p.reason });
 		return { changed: true, event: 'promote' };
 	}
-	migrate(channel, expected, from, to, reason, plan, alternate) {
+	migrate(channel, expected, from, to, reason, plan, alternate, assisted) {
 		const r = this.rooms.get(channel),
 			m = r?.meta;
 		if (
@@ -610,6 +613,9 @@ export class MeetingDirectory {
 					keepSpare: member.lease.keepSpare,
 					epoch: nonce(),
 					route,
+					...(reason === 'standby' && assisted?.has(route)
+						? { receiveRelay: true, publishRelay: assisted.get(route) === 'both' }
+						: {}),
 					sessions: [],
 					turns: 0,
 					recoveryUntil: pending.until,

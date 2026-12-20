@@ -115,7 +115,7 @@ export function managedBackend(clients, send) {
 				list.some((n) => split.has(n.id) && (!eligible(n, 'sfu', true) || n.bridgeFailure))
 			) {
 				if ((r.failures = (r.failures || 0) + 1) >= 2) {
-					const next = recoveryTarget(r, list);
+					const next = recoveryTarget(r, list, undefined, true);
 					meetings.migrate(channel, before, r.meta.mediaRoute, next, 'bridge', new Map());
 				}
 				return;
@@ -141,7 +141,7 @@ export function managedBackend(clients, send) {
 				const group = groupScores(r);
 				const retry = retryStandby(r);
 				if (reconsider(r, group) || (retry && group)) {
-					const plan = topology(pool, list, r);
+					const plan = !retry && topology(pool, list, r);
 					if (plan) {
 						meetings.migrate(
 							channel,
@@ -154,7 +154,7 @@ export function managedBackend(clients, send) {
 						return;
 					}
 					if (split.size > 1) return;
-					const next = groupUpgrade(list, r, group);
+					const next = !retry && groupUpgrade(list, r, group);
 					if (next) meetings.migrate(channel, r.meta.meetingId, r.meta.mediaRoute, next, 'quality');
 					else {
 						const standby = standbyTarget(r, list, retry);
@@ -168,7 +168,7 @@ export function managedBackend(clients, send) {
 				(r.failures = (r.failures || 0) + 1) >= 2
 			) {
 				const { mediaRoute, meetingId } = r.meta;
-				const next = recoveryTarget(r, list, mediaRoute);
+				const next = recoveryTarget(r, list, mediaRoute, !report?.exhausted);
 				meetings.migrate(
 					channel,
 					meetingId,

@@ -10,7 +10,7 @@ import { showInvitations } from './invitations.js';
 import { createLocalAudio } from './local-audio.js';
 import { supportsDisplayCapture, supportsMedia } from './call-media.js';
 import { getCurrentLanguage } from './util.i18n.js';
-import { meshConfig, meshPeer } from './call-mesh.js';
+import { freshRelay, meshConfig, meshPeer } from './call-mesh.js';
 // A room can outlive a deployment. Load its SFU code with the checked entry
 // instead of fetching a retired chunk when someone starts the first call.
 import { createSFU } from './call-sfu.js';
@@ -890,6 +890,7 @@ export function createRoomCall(room, render, available) {
 		else {
 			p.link = meshPeer({
 				config: s.config,
+				freshConfig: () => freshRelay(s),
 				voiceOnly: s.profile.voiceOnly,
 				offerer: s.local.id < id,
 				localSession,
@@ -1185,7 +1186,9 @@ export function createRoomCall(room, render, available) {
 					return peer.screen && !peer.sharePaused && presentingNow(id);
 				return peer.video;
 			},
-			onRelay() {
+			preferTcp: !!s.publisherRequiredRelay,
+			onRelay(publisher) {
+				if (publisher && current() && !w) s.publisherRequiredRelay = true;
 				if (current() && !w && s.phase === 'joining') {
 					s.tryingRelay = true;
 					render();
@@ -1238,6 +1241,18 @@ export function createRoomCall(room, render, available) {
 			onError: (e) => {
 				if (!current()) return;
 				if (w && !w.active) return rejectWarm(s, w);
+				// The SFU has already closed its transports. An HTTP denial on
+				// the retiring generation may precede the authenticated room event.
+				// Never retry that grant or promote a spare locally.
+				if (s.phase === 'active' && e?.status === 403 && !s.reconnecting) {
+					s.reconnecting = true;
+					clearTimeout(s.retryTimer);
+					s.retryTimer = setTimeout(() => {
+						if (current() && s.reconnecting) fail(s, networkError());
+					}, 2000);
+					render();
+					return;
+				}
 				// At most three publish/subscribe pairs including the initial pair.
 				// The relay enforces the actual session allowance across all retries.
 				if (s.phase === 'active' && e?.retryable && (s.retries || 0) < 2) {

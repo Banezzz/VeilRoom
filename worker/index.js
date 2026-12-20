@@ -580,7 +580,7 @@ export class ChatRoom {
 				if (room.meta.preparing?.reason === 'standby') {
 					const list = await inspectPool(roomCandidates(pool, room));
 					if (room.meta.meetingId !== meetingId || this.meetings.rooms.get(channel) !== room) return;
-					const spare = readyTarget(room, list, mediaRoute);
+					const spare = readyTarget(room, list, mediaRoute, reason === 'unreachable' || reason === 'off');
 					if (spare && this.meetings.migrate(channel, meetingId, mediaRoute, spare, reason)) return;
 				}
 				const next = await chooseRoute(
@@ -619,7 +619,7 @@ export class ChatRoom {
 				}
 				if (all && all.some((n) => split.has(n.id) && (!eligible(n, 'sfu', true) || n.bridgeFailure))) {
 					if ((room.failures = (room.failures || 0) + 1) < 2) return;
-					const target = recoveryTarget(room, all);
+					const target = recoveryTarget(room, all, undefined, true);
 					if (target) this.meetings.migrate(channel, meetingId, mediaRoute, target, 'bridge', new Map());
 					else await replace('unreachable');
 					return;
@@ -639,13 +639,13 @@ export class ChatRoom {
 						const reports = all || await inspectPool(activePool, { known: health });
 						if (this.meetings.rooms.get(channel) !== room || room.meta.meetingId !== meetingId ||
 							!group || room.meta.checkedSamples !== group.count || this.meetings.planActive(room)) return;
-						const plan = topology(activePool, reports, room);
+						const plan = !retry && topology(activePool, reports, room);
 						if (plan) {
 							this.meetings.migrate(channel, meetingId, mediaRoute, plan.primary, plan.reason, plan.routes);
 							return;
 						}
 						if (split.size > 1) return;
-						const preferred = groupUpgrade(reports, room, group);
+						const preferred = !retry && groupUpgrade(reports, room, group);
 						if (preferred) {
 							this.meetings.migrate(channel, meetingId, mediaRoute, preferred, 'quality');
 						} else {

@@ -100,10 +100,10 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 		eligible(r, kind) &&
 		r.mbps + seats * (kind === 'sfu' ? 3 : 1) <= r.capacity;
 	const reports = [...confirmed, ...spare];
-	const ready = readyTarget(room, reports, split ? undefined : mediaRoute);
 	// Capacity pressure alone never starts a cold migration. Only take over
 	// acknowledged private seats after two signed observations of the block.
 	const outage = confirmed.some((r) => down(r) && initial.some((a) => a.id === r.id && down(a)));
+	const ready = readyTarget(room, reports, split ? undefined : mediaRoute, outage);
 	if (
 		!outage &&
 		(!ready ||
@@ -134,6 +134,15 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 
 // One later attempt for a slow health response, never a permanent polling loop.
 export function retryStandby(room) {
+	if (
+		room.meta.reserveAfterMove &&
+		room.meta.reserveAfterMove === room.meta.meetingId &&
+		!room.meta.preparing
+	) {
+		if (Date.now() - room.meta.lastMove < 5000) return false;
+		delete room.meta.reserveAfterMove;
+		return true;
+	}
 	const retry = retries.get(room);
 	if (!retry || retry.id !== room.meta.meetingId || room.meta.preparing || retry.at > Date.now())
 		return false;
@@ -186,7 +195,40 @@ export function reserveStandby(meetings, channel, room, reports, first) {
 				seats
 			)
 		: undefined;
-	return meetings.migrate(channel, meetingId, mediaRoute, first, 'standby', undefined, alternate);
+	// An idle TCP receive allocation costs an additional slot. Never
+	// displace another room or require a relay on a small gateway.
+	const assisted = new Map(
+		reports
+			.filter(
+				(n) =>
+					seats.length >= 12 &&
+					!room.meta.mode.startsWith('voice-') &&
+					n.turn &&
+					n.verified &&
+					n.sessions + 3 * seats.length <= n.maxSessions * 0.75 &&
+					(n.turnLoad ?? n.load) < 0.7
+			)
+			.map((n) => [
+				n.id,
+				Number.isSafeInteger(n.turnSlots) &&
+				n.turnSlots <= 96 &&
+				Number.isSafeInteger(n.turnLeases) &&
+				n.turnLeases >= 0 &&
+				(n.turnLeases + seats.length) * 2 <= n.turnSlots * 0.75
+					? 'both'
+					: 'receive',
+			])
+	);
+	return meetings.migrate(
+		channel,
+		meetingId,
+		mediaRoute,
+		first,
+		'standby',
+		undefined,
+		alternate,
+		assisted
+	);
 }
 
 function chooseStandby(room, reports, seats) {
