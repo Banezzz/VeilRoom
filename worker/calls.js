@@ -619,12 +619,11 @@ export async function handleCallRequest(request, env, url, room) {
 		const plan = meta?.preparing;
 		const standby = plan?.reason === 'standby' && plan.id === ticket.meetingId;
 		const shortTurn = request.headers.get('X-VeilRoom-Turn') === 'short';
-		const assisted =
-			standby && lease.receiveRelay && shortTurn && !lease.ready && !plan.ready && !lease.turns;
+		const assisted = standby && lease.receiveRelay && shortTurn && !lease.ready && !plan.ready;
 		if (
 			standby &&
 			(renewing ||
-				(action === 'ice' && !assisted) ||
+				(action === 'ice' && (!assisted || lease.turns)) ||
 				(action === 'retire' && (plan.ready || lease.ready)))
 		)
 			return fail(403);
