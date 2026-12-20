@@ -1186,7 +1186,9 @@ export function createRoomCall(room, render, available) {
 					return peer.screen && !peer.sharePaused && presentingNow(id);
 				return peer.video;
 			},
-			onRelay() {
+			preferTcp: !!s.publisherRequiredRelay,
+			onRelay(publisher) {
+				if (publisher && current() && !w) s.publisherRequiredRelay = true;
 				if (current() && !w && s.phase === 'joining') {
 					s.tryingRelay = true;
 					render();

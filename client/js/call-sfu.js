@@ -124,7 +124,7 @@ function tcpServers({ iceServers }) {
 	return servers;
 }
 
-async function connect(accessCode, signal, fail, relay, prepare = false) {
+async function connect(accessCode, signal, fail, relay, prepare) {
 	const session = await request(accessCode, signal, null, 'new');
 	signal.throwIfAborted();
 	if (
@@ -136,14 +136,8 @@ async function connect(accessCode, signal, fail, relay, prepare = false) {
 	let prepared = false;
 	if (prepare && !relay && session.selfHosted && session.receiveRelay && session.relayAvailable) {
 		try {
-			const grant = await request(
-				accessCode,
-				AbortSignal.any([signal, AbortSignal.timeout(2700)]),
-				session,
-				'ice',
-				{}
-			);
-			relay = tcpServers(grant);
+			relay = await prepare(session);
+			signal.throwIfAborted();
 			prepared = true;
 		} catch {
 			signal.throwIfAborted();
@@ -241,6 +235,7 @@ export async function createSFU({
 	onQuality,
 	onAnnouncement,
 	onRelay,
+	preferTcp = false,
 	onInterruption,
 	expectedTrack = () => true,
 	parallel = false,
@@ -285,14 +280,32 @@ export async function createSFU({
 		}
 		return relay;
 	}
-	const prepareReceive = () => !voiceOnly && (rosterSize?.() || 0) >= 12;
+	// Scope this promise to one SFU grant. A cold handoff on a UDP-blocked
+	// network may need both directions, but must not issue two credentials.
+	let preparing,
+		prepareUntil = Infinity;
+	const prepareTcp = (session) => {
+		if (Date.now() >= prepareUntil) preparing = undefined;
+		return (preparing ??= request(
+			() => accessCode,
+			AbortSignal.any([signal, AbortSignal.timeout(2700)]),
+			session,
+			'ice',
+			{}
+		).then((grant) => {
+			prepareUntil = grant.shortTurn ? Date.now() + Math.max(0, grant.ttl - 15) * 1000 : Infinity;
+			return tcpServers(grant);
+		}));
+	};
+	const receiveSetup = () =>
+		preferTcp || (!voiceOnly && (rosterSize?.() || 0) >= 12) ? prepareTcp : undefined;
 	async function rescue(connection, error) {
 		if (!error?.pathFailure || signal.aborted) throw error;
 		// A standby may replace one failed handshake per direction, on the
 		// same private node, before acknowledging readiness. Retry over the original UDP path.
 		if (connection?.prepared || (standby && connection?.selfHosted)) return;
 		if (standby || !connection?.canRelay) throw error;
-		onRelay?.();
+		onRelay?.(connection === publisher);
 		if (!relayRequest)
 			relayRequest = connection.api('ice', {}).then((grant) => {
 				const servers = tcpServers(grant);
@@ -475,13 +488,20 @@ export async function createSFU({
 			publisher = null;
 			for (const entry of local.values()) worker.postMessage({ tag: entry.tag });
 			local.clear();
-			await publishOnce([...media]);
+			await publishOnce([...media], true);
 		}
 	}
-	async function publishOnce(media) {
+	async function publishOnce(media, retryPath = false) {
 		if (voiceOnly && media.some(([role]) => role !== 'mic')) throw new Error('Unexpected media');
 		if (!media.length) return;
-		if (!publisher) publisher = await connect(() => accessCode, signal, fail, currentRelay());
+		if (!publisher)
+			publisher = await connect(
+				() => accessCode,
+				signal,
+				fail,
+				currentRelay(),
+				preferTcp && !retryPath ? prepareTcp : undefined
+			);
 		const { pc, api, sessionId } = publisher;
 		if (media.some(([role]) => role === 'screen')) monitor.beginPresentation();
 		// Separate encoded senders have separate authenticated frame counters and
@@ -607,7 +627,7 @@ export async function createSFU({
 						signal,
 						recover,
 						currentRelay(),
-						!retryPath && prepareReceive()
+						!retryPath && receiveSetup()
 					);
 		}
 		const { pc, api } = subscriber;
@@ -879,7 +899,7 @@ export async function createSFU({
 	try {
 		await waitFor(worker, 'message', () => ready, signal, 5000);
 		if (parallel) {
-			reserved = connect(() => accessCode, signal, recover, currentRelay(), prepareReceive());
+			reserved = connect(() => accessCode, signal, recover, currentRelay(), receiveSetup());
 			reserved.catch(fail);
 		}
 		await publish([...tracksByRole(stream, screenStream)]);
@@ -933,7 +953,7 @@ export async function createSFU({
 			},
 			renew(token) {
 				accessCode = token;
-				relay = relayRequest = undefined;
+				relay = relayRequest = preparing = undefined;
 				announce(true);
 			},
 			setQuality(value, priority = false) {
