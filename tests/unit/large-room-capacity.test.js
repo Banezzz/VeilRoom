@@ -345,3 +345,25 @@ it.each([48, 64])(
 		expect(results.map((x) => x.status).sort()).toEqual(max === 64 ? [200, 403] : [403, 403]);
 	}
 );
+it('only replenishes the bounded short admission window after a short gateway response', async () => {
+	const { tickets } = setup(64);
+	const token = tickets.sfu[0];
+	const { sessionId, ownerToken } = await (await call(token)).json();
+	vi.stubGlobal('fetch', async (_, { body }) => {
+		const { payload } = JSON.parse(body);
+		expect(payload.body.shortTurn).toBe(true);
+		return Response.json({
+			shortTurn: true,
+			ttl: 120,
+			username: '1:' + 'f'.repeat(32),
+			credential: 'fixture',
+		});
+	});
+	const request = (short = true) => call(token, sessionId + '/ice', ownerToken, {}, short);
+	for (let i = 0; i < 3; i++) expect((await request()).status).toBe(200);
+	vi.advanceTimersByTime(100000);
+	expect((await request()).status).toBe(429);
+	vi.advanceTimersByTime(9000);
+	expect((await request(false)).status).toBe(403);
+	expect((await request()).status).toBe(200);
+});
