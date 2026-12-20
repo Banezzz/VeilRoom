@@ -291,13 +291,9 @@ export function networkMonitor({
 	// Explicit quality settings and mesh budgets remain user-controlled.
 	let warmingScreen = 0;
 	let resumingScreen = false;
-	const fastStart = () =>
-		resumingScreen &&
-		warmingScreen > 0 &&
-		!mesh &&
-		!documentMode &&
-		quality === 'auto' &&
-		conferenceSize?.() >= 12;
+	const adaptiveDisplay = () =>
+		!mesh && !documentMode && quality === 'auto' && conferenceSize?.() >= 12;
+	const fastStart = () => resumingScreen && warmingScreen > 0 && adaptiveDisplay();
 	function settingsFor(role, track) {
 		const cap = encoding(role, quality, level, mesh);
 		const size = conferenceSize?.() || 0;
@@ -412,7 +408,11 @@ export function networkMonitor({
 						);
 						// Loss and RTT can be healthy while the sender is still ramping
 						// up. Avoid forcing a new large keyframe on that evidence alone.
-						if (fastStart() && report?.targetBitrate > 0 && report.targetBitrate < 320000)
+						if (
+							adaptiveDisplay() &&
+							report?.targetBitrate > 0 &&
+							report.targetBitrate < (fastStart() ? 320000 : 240000)
+						)
 							displayLimited = true;
 						if (report?.frameWidth && report.frameHeight)
 							onPublishing?.({
@@ -442,6 +442,11 @@ export function networkMonitor({
 				report.uplinkLoss = Math.round(uplinkLoss * 10) / 10;
 				report.quality = ratings.at(Math.max(ratings.indexOf(report.quality), sendLevel));
 				onQuality?.(id, report);
+			}
+			if (displayLimited && !fastStart()) {
+				resumingScreen = true;
+				warmingScreen = 3;
+				apply();
 			}
 			if (warmingScreen) {
 				if (worst === 2 || displayLimited) warmingScreen = 3;
@@ -496,7 +501,7 @@ export function networkMonitor({
 			return apply();
 		},
 		beginPresentation(resuming = false) {
-			resumingScreen = resuming;
+			resumingScreen = resuming || level === 2;
 			warmingScreen = 3;
 		},
 		initial: settingsFor,
