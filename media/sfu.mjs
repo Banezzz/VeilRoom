@@ -44,6 +44,17 @@ export function forwarding({ ingress, bind, first, last, acquire, removed }) {
 		lastPicture.set(pub, Date.now());
 		pub.receiver.sendRtcpPLI(track.ssrc).catch(() => {});
 	}
+	// A new subscriber may arrive mid-GOP on a live publication. Request a
+	// refresh as soon as both the answer and the receiving path are ready.
+	// The publisher coalesces this with ordinary browser PLI feedback.
+	function refreshNewVideo(s) {
+		if (s.pc.connectionState !== 'connected') return;
+		for (const link of s.sources.values()) {
+			if (!link.refresh || link.tx.currentDirection !== 'sendonly') continue;
+			link.refresh();
+			link.refresh = null;
+		}
+	}
 	function publish({ sessionId, scope, owner, trackName }, port) {
 		const src = sessions.get(sessionId);
 		if (!src || src.scope !== scope || src.owner !== owner || src.expires <= Date.now())
@@ -93,6 +104,7 @@ export function forwarding({ ingress, bind, first, last, acquire, removed }) {
 		if (op === 'renegotiate') {
 			if (sessionDescription.type !== 'answer' || s.direction !== 'subscribe') throw Error();
 			await pc.setRemoteDescription(browserDescription(sessionDescription));
+			refreshNewVideo(s);
 			return {};
 		}
 		if (!Array.isArray(tracks) || !tracks.length || tracks.length > 40) throw Error();
@@ -147,6 +159,7 @@ export function forwarding({ ingress, bind, first, last, acquire, removed }) {
 							: null;
 					return {
 						tx,
+						refresh: pli ? feed.pli : null,
 						unsubscribe: () => {
 							pli?.unSubscribe();
 							feed.release();
@@ -164,11 +177,11 @@ export function forwarding({ ingress, bind, first, last, acquire, removed }) {
 				const pub = source.published.get(trackName);
 				if (!pub) return { sessionId, trackName, errorCode: 'not_found_track_error' };
 				const tx = pc.addTransceiver(pub.receiver.track, { direction: 'sendonly' });
-				const unsubscribe =
-					pub.kind === 'video'
-						? tx.sender.onPictureLossIndication.subscribe(() => picture(pub)).unSubscribe
-						: null;
-				return { source, tx, unsubscribe, name: trackName, sessionId, trackName };
+				const refresh = pub.kind === 'video' ? () => picture(pub) : null;
+				const unsubscribe = refresh
+					? tx.sender.onPictureLossIndication.subscribe(refresh).unSubscribe
+					: null;
+				return { source, tx, refresh, unsubscribe, name: trackName, sessionId, trackName };
 			});
 			const active = added.filter((x) => x.tx);
 			if (!active.length) return { tracks: added };
@@ -258,7 +271,10 @@ export function forwarding({ ingress, bind, first, last, acquire, removed }) {
 			sessions.set(id, s);
 			pc.connectionStateChange.subscribe((state) => {
 				if (state === 'failed' || state === 'closed') drop(s);
-				if (state === 'connected') s.deadline = Infinity;
+				if (state === 'connected') {
+					s.deadline = Infinity;
+					refreshNewVideo(s);
+				}
 				if (state === 'disconnected') s.deadline = Date.now() + 15000;
 			});
 			return { sessionId: id, cameraLayers: 2 };
