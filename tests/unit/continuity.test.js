@@ -117,7 +117,7 @@ it('cancels renewal when leaving and retries a lost reply with the authenticated
 it('renews TURN independently of a stopped SFU, without bypassing edge guards or revocation', async () => {
 	vi.useFakeTimers();
 	const env = { ...config(), TURN_KEY_API_TOKEN: 'T'.repeat(40) };
-	const { room, tickets, command } = managedFixture(env);
+	const { room, tickets, command, background } = managedFixture(env);
 	const r = room.meetings.rooms.get('room-relay');
 	r.meta.mediaRoute = 'n1';
 	const health = {
@@ -145,6 +145,7 @@ it('renews TURN independently of a stopped SFU, without bypassing edge guards or
 	const fetchEdge = vi.fn(async (_url, opts) => {
 		const { payload } = JSON.parse(opts.body);
 		requests.push(payload.op);
+		if (payload.op === 'release' && payload.turnOnly) return Response.json({});
 		return payload.op === 'health' ? Response.json(status) : Response.json({}, { status: 503 });
 	});
 	vi.stubGlobal('fetch', fetchEdge);
@@ -170,4 +171,6 @@ it('renews TURN independently of a stopped SFU, without bypassing edge guards or
 		return Response.json(health);
 	});
 	expect((await renew(env, tickets.relay[1])).status).toBe(403);
+	await Promise.all(background);
+	expect(requests.at(-1)).toBe('release');
 });

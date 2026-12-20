@@ -406,6 +406,7 @@ export async function nodeRequest(node, ticket, action, sessionId, body) {
 				},
 			],
 			ttl: r.ttl,
+			...(r.shortTurn === true ? { shortTurn: true } : {}),
 		};
 	}
 	if (action === 'renew') return { until: r.until };
@@ -447,12 +448,14 @@ async function releasePrevious(node, payload) {
 }
 
 export function releaseSeat(env, meta, lease) {
-	if (!meta.mode?.endsWith('sfu') || !(lease.until > Date.now())) return;
+	const turnOnly = meta.mode?.endsWith('relay');
+	if ((!turnOnly && !meta.mode?.endsWith('sfu')) || !(lease.until > Date.now())) return;
 	const node = providers(env).nodes.find((n) => n.id === (lease.route || meta.mediaRoute));
 	if (!node) return;
 	// Migration immediately mutates the room and replaces the lease.
 	return releasePrevious(node, {
 		op: 'release',
+		...(turnOnly ? { turnOnly: true } : {}),
 		scope: meta.meetingId,
 		owner: lease.epoch,
 		expires: lease.until,
