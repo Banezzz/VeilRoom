@@ -3,12 +3,14 @@
 # production addresses, persistent profiles, or existing Docker volumes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-hold=5500 people=16 sessions=48 workers=2 failures=2 standby=1 rich=0 expected= grid=1
+poolBps=6000000 maxBps=300000 hold=5500 people=16 sessions=48 workers=2 failures=2 standby=1 rich=0 expected= grid=1
 usage(){
-  echo 'Usage: bash scripts/verify-capacity.sh [--people 3|10|16] [--sessions 32|48|64] [--workers 1..4] [--hold-ms 5500..30000] [--failures 0..2] [--standbys 0..2] [--no-standby] [--rich] [--no-grid]'
+  echo 'Usage: bash scripts/verify-capacity.sh [--people 3|10|16] [--sessions 32|48|64] [--workers 1..4] [--hold-ms 5500..30000] [--failures 0..2] [--standbys 0..2] [--no-standby] [--rich] [--no-grid] [--turn-bps N] [--turn-max-bps N]'
 }
 while (($#)); do
   case "$1" in
+    --turn-bps) poolBps=$2; shift;;
+    --turn-max-bps) maxBps=$2; shift;;
     --people) people=$2; shift;;
     --sessions) sessions=$2; shift;;
     --hold-ms) hold=$2; shift;;
@@ -25,6 +27,10 @@ while (($#)); do
 done
 [[ "$people" =~ ^(3|10|16)$ && "$sessions" =~ ^(32|48|64)$ && "$workers" =~ ^[1-4]$ && "$failures" =~ ^[0-2]$ ]] || { usage >&2; exit 2; }
 [[ "$hold" =~ ^[1-9][0-9]{3,4}$ ]] && ((hold >= 5500 && hold <= 30000)) || { usage >&2; exit 2; }
+for rate in "$poolBps" "$maxBps";do
+  [[ "$rate" =~ ^[1-9][0-9]{0,9}$ ]] && ((rate <= 2147483647)) || { usage >&2; exit 2; }
+done
+((maxBps <= poolBps)) || { usage >&2; exit 2; }
 if [[ -z "$expected" ]];then
   expected=2
   if ((people == 16 && sessions == 48));then expected=1;fi
@@ -105,8 +111,8 @@ for i in 1 2 3;do
   put "turn$i" /tmp/turn.sh <deploy/turn.sh
   docker exec -d -e MEDIA_LAB=1 -e SFU_WORKERS="$workers" -e ENTRY_ADDRESS="$front" -e PRIVATE_BIND="$back" -e ORIGIN_KEY_FILE=/run/secrets/key "$prefix-origin$i" node media/origin.mjs
   docker exec -d -e ORIGIN_PRIVATE_ADDR="$back" "$prefix-udp$i" sh /tmp/udp.sh
-  docker exec -d -e ENTRY_ADDRESS="$front" -e TURN_BPS=6000000 "$prefix-turn$i" sh /tmp/turn.sh
-  docker exec -d -e MAX_SESSIONS="$sessions" -e CAPACITY_MBPS=150 -e ENTRY_ADDRESS="$front" -e ORIGIN_CONTROL="http://$back:8091" -e CONTROL_BIND=0.0.0.0 \
+  docker exec -d -e ENTRY_ADDRESS="$front" -e TURN_BPS="$poolBps" -e TURN_MAX_BPS="$maxBps" "$prefix-turn$i" sh /tmp/turn.sh
+  docker exec -d -e TURN_BPS="$poolBps" -e TURN_MAX_BPS="$maxBps" -e MAX_SESSIONS="$sessions" -e CAPACITY_MBPS=150 -e ENTRY_ADDRESS="$front" -e ORIGIN_CONTROL="http://$back:8091" -e CONTROL_BIND=0.0.0.0 \
     -e ORIGIN_KEY_FILE=/run/secrets/key -e EDGE_KEY_FILE=/run/secrets/edge -e TURN_SECRET_FILE=/run/secrets/turn "$prefix-edge$i" node media/edge.mjs
   put "edge$i" /opt/veilroom/count.mjs < tests/capacity/count.mjs
 done

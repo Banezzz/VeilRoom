@@ -127,7 +127,8 @@ async function sample(ingress) {
 				if (v.trackIdentifier) stats.set(v.trackIdentifier, v);
 			}
 		}
-		paths.push({ node: index + 1, sent, received });
+		const tcp = m.get(pair?.localCandidateId)?.relayProtocol === 'tcp';
+		paths.push({ node: index + 1, sent, received, tcp });
 	}
 	function media(el, screen = false) {
 		const video = el?.tagName === 'VIDEO';
@@ -170,6 +171,8 @@ function advancing(a, b) {
 }
 function status(previous, current) {
 	const routes = new Set();
+	let tcpReceivers = 0,
+		tcpPublishers = 0;
 	let audio = 0,
 		video = 0,
 		cameras = 0,
@@ -195,6 +198,8 @@ function status(previous, current) {
 			screen++;
 		if (i && moving(old.tab, s.tab)) tab++;
 		const live = s.paths.filter((p) => p.sent || p.received);
+		if (live.some((p) => p.tcp && p.received)) tcpReceivers++;
+		if (live.some((p) => p.tcp && p.sent)) tcpPublishers++;
 		const nodes = new Set(live.map((p) => p.node));
 		for (const n of nodes) routes.add(n);
 		if (
@@ -214,7 +219,18 @@ function status(previous, current) {
 	}
 	const spares = spareSets[0].filter((n) => spareSets.every((ss) => ss.includes(n)));
 	const route = routes.size === 1 && connected === count ? [...routes][0] : null;
-	return { connected, route, spares, audio, video, cameras, screen, tab };
+	return {
+		connected,
+		route,
+		spares,
+		audio,
+		video,
+		cameras,
+		screen,
+		tab,
+		tcpReceivers,
+		tcpPublishers,
+	};
 }
 const read = () => Promise.all(pages.map((p) => p.evaluate(sample, ingress)));
 async function stable(
@@ -224,7 +240,9 @@ async function stable(
 	phase = label;
 	const all = count * (count - 1),
 		history = [];
-	let since = 0,
+	let mediaSince = 0,
+		activeRoute = null,
+		since = 0,
 		linked = 0,
 		lastLog = 0,
 		current;
@@ -233,21 +251,29 @@ async function stable(
 			t = Date.now();
 		// A blocked renderer cannot prove sustained playback during a gap.
 		if (history.length && t - history.at(-1).t > 2500) {
-			since = 0;
+			mediaSince = since = 0;
 			history.length = 0;
 		}
 		history.push({ frames, t });
 		while (history.length > 1 && t - history[1].t >= 1600) history.shift();
 		current = status(history[0].frames, frames);
 		if (current.route && !linked) linked = t - start;
-		const pass =
+		if (activeRoute !== current.route) {
+			mediaSince = since = 0;
+			activeRoute = current.route;
+		}
+		const playing =
 			current.route &&
 			current.audio === all &&
 			current.cameras === count &&
 			(!gallery || current.video === all) &&
-			current.spares.length >= minSpares &&
 			(standby || current.spares.length === 0) &&
 			(!sharing || (current.screen === count - 1 && current.tab === count - 1));
+		// Do not charge an otherwise uninterrupted media window for the
+		// asynchronous spare setup. Still require the full combined hold.
+		if (playing) mediaSince ||= t;
+		else mediaSince = 0;
+		const pass = playing && current.spares.length >= minSpares;
 		if (t - lastLog > 4500) {
 			log('sample', { elapsed: t - start, ...current, http });
 			lastLog = t;
@@ -258,6 +284,7 @@ async function stable(
 				log('sustained', {
 					...current,
 					linkedMs: linked,
+					mediaMs: mediaSince - start,
 					completeMs: since - start,
 					heldMs: t - since,
 				});
@@ -370,6 +397,7 @@ async function run() {
 		log('takeover', { id: active.route, reserved: prior.spares.includes(active.route) });
 	}
 	phase = 'stop-share';
+	const stopStart = Date.now();
 	await host.click('#call-stop-share');
 	await Promise.all(
 		guests.map((p) =>
@@ -380,7 +408,7 @@ async function run() {
 			)
 		)
 	);
-	await stable('post-share');
+	await stable('post-share', { start: stopStart });
 	assert.equal(pageErrors, 0);
 }
 async function close() {

@@ -27,7 +27,11 @@ The room owner still chooses direct, TURN, SFU or automatic. Each meeting uses o
 
 ### Joining from restricted networks
 
-When the selected self-hosted SFU also offers TURN, a browser that cannot establish its initial publishing or receiving connection retries once through the same gateway over TURN TCP. Other participants keep their paths. A relay retry preserves media encryption and uses no Cloudflare Realtime allocation. The Worker authorizes `POST /api/calls/sfu/sessions/<sessionId>/ice` against the current member lease and session owner token. The three-issuance TURN limit per lease still applies. Check that the gateway can relay to its own public SFU candidate. Networks blocking both UDP and TCP 3478 may still prevent calls.
+A private video seat with fast failover enabled can use same-gateway TURN over TCP from the first connection, even before the final roster is known. The controller checks the selected node's signed health, release, metering and headroom. Both directions share one short credential. This choice applies per seat. Preparing spare nodes still requires unanimous consent. Disabling fast failover retains on-demand repair.
+
+This preference requires at least 64 session slots and 64 reported TURN allocations, with gateway and forwarding load below 75%. After the first session opens, allow for its partner, one credential, two allocations and 3 Mbps. Projected sessions, allocations and bandwidth must fit within 75% of their limits. The gateway still checks actual admissions. A 16-person call can occupy 32 SFU sessions and 16 credential slots per fully assisted node, with up to 32 simultaneous physical allocations.
+
+Otherwise the original private SFU path remains available. Initial ICE failure allows a bounded retry on the same gateway. Each relay request still requires an active seat and its session ownership token. This preference never commissions a Cloudflare Realtime path or switches to P2P. Verify that the gateway can relay to its own public candidate. Blocking both UDP and TCP 3478 may prevent calls.
 
 For an isolated test, build the client, point `PLAYWRIGHT_MODULE` to a Playwright installation and `VEILROOM_TEST_POOL` to a private test inventory outside the checkout. Run `node scripts/verify-compatibility.mjs iPhone` with `VEILROOM_TEST_MODE=sfu` and `VEILROOM_TEST_TCP=1`. It uses synthetic devices and a relay-only guest. Repeat on hardware to check Safari focus zoom, the software keyboard, physical lenses and two-way audio.
 

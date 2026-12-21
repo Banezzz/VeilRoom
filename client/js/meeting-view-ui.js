@@ -56,8 +56,8 @@ const labels = new Map(
 		defaultMute: ['默认静音入会', 'Mute on entry'],
 		mutedStart: ['加入时静音', 'Join muted'],
 		standby: [
-			'快速切换 · 允许预连最多两个备用 SFU，切换前不发送音视频',
-			'Fast failover · Connect to up to two spare SFUs without sending media until needed',
+			'快速切换 · 主线路可用同节点 TCP 中继，最多预连两个备用 SFU，接管前不向备用发送音视频',
+			'Fast failover · Allow same-node TCP and up to two spare SFUs. No media goes to spares before takeover.',
 		],
 		measure: [
 			'入会和会中测速 · 候选节点可见你的 IP',

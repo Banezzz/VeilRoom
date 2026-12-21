@@ -32,22 +32,38 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 		mode.endsWith('sfu') &&
 		pendingPlans(room.meta).some((p) => p.reason === 'standby' && p.ready && p.until > Date.now());
 	if (deniedNode && !denied) return;
-	// One provider refusal may supersede an earlier browser-only alarm.
-	if (
-		previous?.meetingId === meetingId &&
-		Date.now() - previous.at < COOLDOWN &&
-		(!denied || previous.denied)
-	)
-		return;
-	const state = { meetingId, at: Date.now(), denied };
+	// Coalesce alarms against live reporting leases. A departing reporter
+	// must not suppress a different member's valid alarm. Keep the room-wide
+	// cooldown for live reporters, and allow at most one replacement pass.
+	const live = (check) => {
+		for (const member of room.members.values()) {
+			const seat = member.lease;
+			if (seat?.until > Date.now() && check.reporters.has(seat)) return true;
+		}
+		return false;
+	};
+	const recent = previous?.meetingId === meetingId && Date.now() - previous.at < COOLDOWN;
+	if (recent && (!denied || previous.denied)) {
+		if (live(previous) || previous.replaced) {
+			if (previous.deniedNode === deniedNode) previous.reporters.add(lease);
+			return;
+		}
+	}
+	const state = {
+		meetingId,
+		at: Date.now(),
+		denied,
+		deniedNode,
+		reporters: new WeakSet([lease]),
+		replaced: recent && (!denied || previous.denied),
+	};
 	checks.set(room, state);
 	const active = () =>
 		meetings.rooms.get(channel) === room &&
 		room.meta.meetingId === meetingId &&
 		room.meta.mediaRoute === mediaRoute &&
 		checks.get(room) === state &&
-		room.members.get(memberId)?.lease === lease &&
-		lease.until > Date.now() &&
+		live(state) &&
 		!meetings.planActive(room);
 
 	const paths = routeSet(room);
@@ -155,9 +171,26 @@ export function retryStandby(room) {
 export function cascadeStandby(room, reports) {
 	const { meetingId, preparing, lastMove } = room.meta;
 	if (!meetingId || preparing || !lastMove || Date.now() - lastMove < 5000) return;
+	const seats = [...room.members.values()].map((m) => m.lease).filter(Boolean);
+	// A join or departure revokes all reservations but does not change the
+	// meeting generation. Do not consume the new roster's one placement
+	// opportunity while participants are still negotiating or measuring.
+	const previous = placed.get(room);
+	const sameRoster =
+		previous?.id === meetingId &&
+		seats.length === previous.count &&
+		seats.every((s) => previous.leases.has(s));
+	if (
+		!sameRoster &&
+		room.meta.rosterChanged > lastMove &&
+		Date.now() - room.meta.rosterChanged < 10000
+	)
+		return;
+	if (!seats.every((s) => s.standby && s.warm && freshProbe(s) && s.scores)) return;
+	const coverage = seats.reduce((sum, s) => sum + Object.keys(s.scores).length, 0);
 	const retry = retryStandby(room);
-	if (!retry && placed.get(room) === meetingId) return;
-	placed.set(room, meetingId);
+	if (!retry && sameRoster && previous.coverage === coverage) return;
+	placed.set(room, { id: meetingId, count: seats.length, leases: new WeakSet(seats), coverage });
 	return standbyTarget(room, reports, retry);
 }
 

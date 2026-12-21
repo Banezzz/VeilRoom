@@ -133,7 +133,11 @@ export function groupScores(room) {
 		const list = samples.map((s) => s[id] ?? 75);
 		costs[id] = (list.reduce((a, b) => a + b, 0) / list.length) * 0.8 + Math.max(...list) * 0.2;
 	}
-	return { count: samples.length, costs, last };
+	// Gap reports can add real measurements without advancing sampledAt.
+	// Count slots separately so a late result can unblock placement without
+	// renewing older path measurements.
+	const coverage = samples.reduce((total, s) => total + Object.keys(s).length, 0);
+	return { count: samples.length, costs, last, coverage };
 }
 
 // Let joining browsers finish media negotiation. Re-evaluate on a changed roster,
@@ -144,7 +148,9 @@ export function reconsider(room, group) {
 		group.count < 2 ||
 		(room.meta.moves || 0) >= 3 ||
 		(room.meta.lastMove && Date.now() - room.meta.lastMove < 90000) ||
-		(group.count === room.meta.checkedSamples && group.last === room.meta.checkedAtSample) ||
+		(group.count === room.meta.checkedSamples &&
+			group.last === room.meta.checkedAtSample &&
+			group.coverage === room.meta.checkedCoverage) ||
 		Date.now() - Math.max(room.meta.rosterChanged || 0, group.last) < 10000
 	)
 		return false;
@@ -153,5 +159,6 @@ export function reconsider(room, group) {
 	}
 	room.meta.checkedSamples = group.count;
 	room.meta.checkedAtSample = group.last;
+	room.meta.checkedCoverage = group.coverage;
 	return true;
 }

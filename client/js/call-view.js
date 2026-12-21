@@ -494,7 +494,11 @@ export function createCallView(actions) {
 		if (!active()) return;
 		layout = value;
 		if (value !== 'speaker' && current.pinned) actions.pin(null);
-		if (current.mode === 'sfu' && !current.voiceOnly && current.focus !== (value !== 'grid'))
+		// Presentation overlays the previous camera layout. Keep the same
+		// subscriptions as that layout so ending a share never restores a
+		// gallery with only the speaker's camera still subscribed.
+		const cameraLayout = value === 'present' ? layoutBeforeShare : value;
+		if (current.mode === 'sfu' && !current.voiceOnly && current.focus !== (cameraLayout !== 'grid'))
 			actions.focus();
 		renderLayout();
 	}
