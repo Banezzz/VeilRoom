@@ -425,13 +425,16 @@ export async function createSFU({
 	};
 	// Serialize each PeerConnection's own SDP changes. A slow subscriber
 	// exchange must not hold a verified publisher silent during promotion.
-	const queues = { publish: Promise.resolve(), subscribe: Promise.resolve() };
+	let publishQueue = Promise.resolve();
+	let subscribeQueue = Promise.resolve();
 	function enqueue(task, direction = 'publish') {
-		const result = queues[direction].then(() => {
+		const queue = direction === 'publish' ? publishQueue : subscribeQueue;
+		const result = queue.then(() => {
 			signal.throwIfAborted();
 			return task();
 		});
-		queues[direction] = result.catch(fail);
+		if (direction === 'publish') publishQueue = result.catch(fail);
+		else subscribeQueue = result.catch(fail);
 		return result;
 	}
 
@@ -803,7 +806,7 @@ export async function createSFU({
 		const holdLayer = quality === 'auto' && presentationActive() && peers.size >= 7;
 		for (const [id, tracks] of peers) {
 			const currentLayer =
-				holdLayer && !standby && focused === id
+				holdLayer && focused === id
 					? [...tracks.values()].find(
 							(t) => ['camera', 'preview'].includes(t.role) && subscriptions.has(t.tag)
 						)
@@ -812,7 +815,7 @@ export async function createSFU({
 				[...tracks.values()].some((t) => t.role === 'preview') &&
 				(quality === 'low' ||
 					quality === 'eco' ||
-					(currentLayer ? currentLayer.role === 'preview' : pressure === 2 || holdLayer) ||
+					(currentLayer ? currentLayer.role === 'preview' : pressure === 2) ||
 					// The speaker view already limits cameras to a single track.
 					// Switching its layer on share start/stop serializes an
 					// unnecessary close before every screen negotiation.
@@ -973,9 +976,10 @@ export async function createSFU({
 			connected,
 			async verified() {
 				if (signal.aborted) return false;
-				const { publish, subscribe } = queues;
+				const publish = publishQueue,
+					subscribe = subscribeQueue;
 				await Promise.all([publish, subscribe]);
-				if (publish !== queues.publish || subscribe !== queues.subscribe) return false;
+				if (publish !== publishQueue || subscribe !== subscribeQueue) return false;
 				if (refreshQueued || !connected()) return false;
 				for (const tag of desiredTracks().keys()) if (!subscriptions.has(tag)) return false;
 				return true;

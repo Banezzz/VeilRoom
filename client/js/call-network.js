@@ -303,6 +303,7 @@ export function networkMonitor({
 	// empty congestion window. Bound the initial burst independently of
 	// the longer adaptive screen recovery, including before the first SDP.
 	let restartTimer;
+	let detailTimer;
 	// Bandwidth can collapse after ICE becomes connected. Keep a distinct
 	// low tier until two successive samples can sustain the larger picture.
 	let tightDisplay = false;
@@ -338,10 +339,12 @@ export function networkMonitor({
 					: 1280;
 			const width = tightDisplay
 				? documentMode
-					? 384
-					: 320
+					? 320
+					: 288
 				: restartTimer && fastStart()
-					? 512
+					? detailTimer
+						? 384
+						: 512
 					: target;
 			cap.scaleResolutionDownBy = Math.max(1, longest / width);
 			if (warmingScreen) cap.maxBitrate = Math.min(cap.maxBitrate, 520000);
@@ -352,9 +355,12 @@ export function networkMonitor({
 			if (presentationActive() && !mesh) {
 				// Reserve headroom for display keyframes on every uplink. Keep
 				// the negotiated speaker track and restore detail on withdrawal.
-				cap.maxBitrate = Math.min(cap.maxBitrate, size >= 12 ? 48000 : 80000);
+				cap.maxBitrate = Math.min(cap.maxBitrate, size >= 12 ? 64000 : 80000);
 				cap.maxFramerate = Math.min(cap.maxFramerate, 8);
-				cap.scaleResolutionDownBy = Math.max(2, cap.scaleResolutionDownBy);
+				const source = track?.getSettings?.();
+				const longest = Math.max(source?.width || 0, source?.height || 0);
+				const reduced = Math.min(size >= 12 ? 4 : 2, longest / 160);
+				cap.scaleResolutionDownBy = Math.max(cap.scaleResolutionDownBy, reduced);
 			}
 			if (restartTimer && fastStart()) {
 				cap.maxBitrate = Math.min(cap.maxBitrate, 80000);
@@ -403,7 +409,8 @@ export function networkMonitor({
 									);
 							}
 							params.degradationPreference =
-								!documentMode && (fastStart() || sender.track.contentHint === 'motion')
+								(tightDisplay && adaptiveDisplay()) ||
+								(!documentMode && (fastStart() || sender.track.contentHint === 'motion'))
 									? 'maintain-framerate'
 									: 'maintain-resolution';
 						}
@@ -571,16 +578,23 @@ export function networkMonitor({
 			const starting = publishing && !resuming && adaptiveDisplay();
 			resumingScreen = resuming || starting || level === 2;
 			clearTimeout(restartTimer);
+			clearTimeout(detailTimer);
+			detailTimer = undefined;
 			restartTimer = undefined;
 			// Restore the normal adaptive profile even if getStats is unavailable.
+			if (starting) {
+				// Let nearby and distant receivers acquire successive sizes
+				// instead of sending one large burst to a cold decoder.
+				detailTimer = setTimeout(() => {
+					detailTimer = undefined;
+					apply();
+				}, 1350);
+			}
 			if ((resuming || starting) && adaptiveDisplay()) {
-				restartTimer = setTimeout(
-					() => {
-						restartTimer = undefined;
-						apply();
-					},
-					starting ? 2130 : 2500
-				);
+				restartTimer = setTimeout(() => {
+					restartTimer = undefined;
+					apply();
+				}, 2500);
 			}
 			warmingScreen = 3;
 		},
@@ -590,6 +604,8 @@ export function networkMonitor({
 		close() {
 			closed = true;
 			clearTimeout(restartTimer);
+			clearTimeout(detailTimer);
+			detailTimer = undefined;
 			clearInterval(interval);
 			stopWatch?.();
 		},

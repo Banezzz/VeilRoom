@@ -325,11 +325,13 @@ it('budgets the active speaker in place for a large presentation and restores it
 	});
 	try {
 		monitor.beginPresentation(false, true);
-		expect(monitor.initial('screen', display).scaleResolutionDownBy).toBe(2.5);
+		expect(1280 / monitor.initial('screen', display).scaleResolutionDownBy).toBe(384);
 		await monitor.apply();
 		const current = () => sender.setParameters.mock.lastCall[0].encodings[0];
-		expect(current()).toMatchObject({ maxBitrate: 48000, scaleResolutionDownBy: 2 });
-		await vi.advanceTimersByTimeAsync(2200);
+		expect(current()).toMatchObject({ maxBitrate: 64000, scaleResolutionDownBy: 4 });
+		await vi.advanceTimersByTimeAsync(1500);
+		expect(monitor.initial('screen', display).scaleResolutionDownBy).toBe(2.5);
+		await vi.advanceTimersByTimeAsync(1100);
 		expect(monitor.initial('screen', display).scaleResolutionDownBy).toBe(2);
 		await monitor.setQuality('high');
 		expect(current().maxBitrate).toBeGreaterThan(320000);
@@ -367,13 +369,13 @@ it('keeps a 30 kbps presentation moving and rejects a single bandwidth spike as 
 		await monitor.setQuality('auto', true);
 		monitor.beginPresentation(true);
 		await vi.advanceTimersByTimeAsync(5000);
-		expect(width()).toBe(384);
+		expect(width()).toBe(320);
 		targetBitrate = 375000;
 		await vi.advanceTimersByTimeAsync(2500);
-		expect(width()).toBe(384);
+		expect(width()).toBe(320);
 		targetBitrate = 95000;
 		await vi.advanceTimersByTimeAsync(2500);
-		expect(width()).toBe(384);
+		expect(width()).toBe(320);
 		targetBitrate = 375000;
 		await vi.advanceTimersByTimeAsync(7500);
 		expect(width()).toBe(1280);
