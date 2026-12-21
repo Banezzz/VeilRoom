@@ -261,7 +261,10 @@ async function stable(
 	phase = label;
 	const all = count * (count - 1),
 		history = [];
-	const recovery = phase.startsWith('recovery-');
+	// Use the same per-track progress check on presentation transitions
+	// and failover. Always keep the original full-window acceptance check.
+	const stopped = phase === 'post-share';
+	const transition = sharing || stopped;
 	let playbackSince = 0;
 	let mediaSince = 0,
 		activeRoute = null,
@@ -287,15 +290,16 @@ async function stable(
 		}
 		history.at(-1).route = current.route;
 		const progress =
-			recovery && current.route
+			transition && current.route
 				? status(firstOnRoute(history, frames, current.route), frames)
 				: null;
 		if (
 			progress &&
 			progress.audio === all &&
 			progress.cameras === count &&
-			progress.screen === count - 1 &&
-			progress.tab === count - 1
+			(stopped
+				? frames.slice(1).every((f) => !f.screen && !f.tab)
+				: progress.screen === count - 1 && progress.tab === count - 1)
 		)
 			playbackSince ||= t;
 		else playbackSince = 0;
@@ -304,6 +308,7 @@ async function stable(
 			current.audio === all &&
 			current.cameras === count &&
 			(!gallery || current.video === all) &&
+			(!stopped || frames.slice(1).every((f) => !f.screen && !f.tab)) &&
 			(standby || current.spares.length === 0) &&
 			(!sharing || (current.screen === count - 1 && current.tab === count - 1));
 		// Do not charge an otherwise uninterrupted media window for the
@@ -311,7 +316,7 @@ async function stable(
 		if (playing) mediaSince ||= t;
 		else mediaSince = 0;
 		const pass = playing && current.spares.length >= minSpares;
-		if (t - lastLog > 4500 || (recovery && t - start < 5000)) {
+		if (t - lastLog > 4500 || (transition && t - start < 5000)) {
 			log('sample', {
 				elapsed: t - start,
 				...current,
@@ -328,7 +333,7 @@ async function stable(
 				log('sustained', {
 					...current,
 					linkedMs: linked,
-					...(recovery
+					...(transition
 						? {
 								playbackMs: playbackSince ? playbackSince - start : null,
 								playbackHeldMs: playbackSince ? t - playbackSince : 0,
@@ -341,7 +346,7 @@ async function stable(
 				return current;
 			}
 		} else since = 0;
-		await wait(recovery && t - start < 5500 ? 120 : 430);
+		await wait(transition && t - start < 5500 ? 120 : 430);
 	}
 	log('timeout', { ...current, http });
 	throw Error('media deadline');
@@ -439,8 +444,10 @@ async function run() {
 	phase = 'share';
 	await host.click('#call-share');
 	await host.check('#call-share-audio');
+	const click = Date.now();
 	await host.click('#call-share-source');
 	await host.waitForSelector('#call-stop-share');
+	log('share-local', { elapsed: Date.now() - click });
 	let active = await stable('sharing', { sharing: true, minSpares: expected });
 	for (let k = 1; k <= failures; k++) {
 		const id = active.route;
