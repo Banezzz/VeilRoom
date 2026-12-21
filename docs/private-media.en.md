@@ -33,6 +33,8 @@ This preference requires at least 64 session slots and 64 reported TURN allocati
 
 Otherwise the original private SFU path remains available. Initial ICE failure allows a bounded retry on the same gateway. Each relay request still requires an active seat and its session ownership token. This preference never commissions a Cloudflare Realtime path or switches to P2P. Verify that the gateway can relay to its own public candidate. Blocking both UDP and TCP 3478 may prevent calls.
 
+For self-hosted SFU video calls with eight or more participants, automatic quality temporarily reduces the shared picture during a handoff or when the encoder lacks bandwidth. This helps receivers see updates sooner. Resolution increases again after consecutive stable samples with sufficient bandwidth. Text sharing still favors detail. Manual quality settings and the separate TCP standby threshold are unchanged.
+
 For an isolated test, build the client, point `PLAYWRIGHT_MODULE` to a Playwright installation and `VEILROOM_TEST_POOL` to a private test inventory outside the checkout. Run `node scripts/verify-compatibility.mjs iPhone` with `VEILROOM_TEST_MODE=sfu` and `VEILROOM_TEST_TCP=1`. It uses synthetic devices and a relay-only guest. Repeat on hardware to check Safari focus zoom, the software keyboard, physical lenses and two-way audio.
 
 ## Local forwarding and browser probes

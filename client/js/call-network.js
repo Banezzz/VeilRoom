@@ -291,12 +291,14 @@ export function networkMonitor({
 	// Explicit quality settings and mesh budgets remain user-controlled.
 	let warmingScreen = 0;
 	let resumingScreen = false;
-	const adaptiveDisplay = () => !mesh && quality === 'auto' && conferenceSize?.() >= 12;
+	// Use the same threshold for the handoff keyframe and the automatic screen budget.
+	const displaySeats = 8;
+	const adaptiveDisplay = () => !mesh && quality === 'auto' && conferenceSize?.() >= displaySeats;
 	const fastStart = () => resumingScreen && warmingScreen > 0 && adaptiveDisplay();
 	function settingsFor(role, track) {
 		const cap = encoding(role, quality, level, mesh);
 		const size = conferenceSize?.() || 0;
-		if (quality !== 'auto' || size < 8) return cap;
+		if (quality !== 'auto' || size < displaySeats) return cap;
 		// Each preview and microphone can be forwarded to 15 subscribers.
 		// Keep the aggregate gallery budget bounded even on a fast uplink.
 		if (role === 'mic' && size >= 12) cap.maxBitrate = 24000;
