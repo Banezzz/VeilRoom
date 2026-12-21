@@ -12,7 +12,8 @@ const requireProof = createRequire(resolve('.wrangler/proof/package.json'));
 const { chromium } = requireProof('playwright-core');
 const { RTCPeerConnection } = requireProof('werift');
 const sessions = new Map();
-let stalled;
+let stalled,
+	dualPublisher = false;
 let retired = 0,
 	limited = 0;
 let denials = 0;
@@ -41,7 +42,15 @@ async function negotiate(req) {
 		});
 		const sessionId = randomBytes(32).toString('hex');
 		sessions.set(sessionId, pc);
-		return { sessionId, selfHosted: true, relayAvailable: true, ownerToken: 'owner-' + sessionId };
+		const cameraLayers = dualPublisher ? 2 : 1;
+		dualPublisher = false;
+		return {
+			sessionId,
+			selfHosted: true,
+			relayAvailable: true,
+			cameraLayers,
+			ownerToken: 'owner-' + sessionId,
+		};
 	}
 	assert.equal(req.headers['x-session-token'], 'owner-' + sid);
 	const pc = sessions.get(sid);
@@ -109,6 +118,11 @@ async function negotiate(req) {
 }
 
 const server = createServer(async (req, res) => {
+	if (req.url === '/dual-next' && req.method === 'POST') {
+		dualPublisher = true;
+		res.writeHead(204);
+		return res.end();
+	}
 	// Lose one forwarding path without closing the transport or the publication.
 	if (['/stall-audio', '/stall-screen'].includes(req.url) && req.method === 'POST') {
 		const pc = Array.from(sessions.values()).at(-1);
@@ -438,12 +452,14 @@ try {
 		if (errors.length || connections.some((pc) => pc.connectionState !== 'closed'))
 			throw new Error('Teardown failure');
 
+		await fetch('/dual-next', { method: 'POST' });
 		await create(4);
 		const before = connections.length;
 		await create(5, new MediaStream());
 		if (connections.length !== before) throw Error('Listener created a publisher');
 		calls[4].add(5);
 		calls[5].add(4);
+		calls[5].focus(4);
 		await wait(() => incoming.get('5:4')?.videoWidth === 320, 'listener playback');
 		if (connections.length !== before + 1 || incoming.get('4:5').srcObject.getTracks().length) {
 			throw Error('Listener published media');
@@ -507,12 +523,53 @@ try {
 			'repaired decoded audio'
 		);
 		console.log('Recovered lost audio while video stayed live on the same transport');
+		if (!deliveries.some((x) => x.selfId === 4 && x.data.preview))
+			throw Error('Missing preview layer');
+		const activeCamera = incoming.get('5:4');
+		const sameSpeaker = () => incoming.get('5:4') === activeCamera;
 		await calls[4].setScreen(presentation);
 		await new Promise((r) => setTimeout(r, 500));
 		if (shares.get('5:4').srcObject.getTracks().length) throw Error('Unauthorized presentation');
+		// An unrelated roster update must not mount provisional tracks
+		// while the final membership check is still in flight.
+		const originalFetch = window.fetch;
+		let waiting = false;
+		const answer = Promise.withResolvers();
+		window.fetch = async (url, options) => {
+			const response = await originalFetch(url, options);
+			if (String(url).endsWith('/renegotiate')) {
+				waiting = true;
+				await answer.promise;
+			}
+			return response;
+		};
 		presenter = 4;
-		calls[5].refreshSubscriptions();
+		try {
+			calls[5].refreshSubscriptions();
+			await wait(() => waiting, 'held subscription answer');
+			calls[5].refreshSubscriptions();
+			if (shares.get('5:4').srcObject.getTracks().length)
+				throw Error('Mounted an unconfirmed presentation');
+		} finally {
+			window.fetch = originalFetch;
+			answer.resolve();
+		}
+		await wait(() => shares.get('5:4')?.videoWidth > 0, 'authorized presentation playback');
+		if (!sameSpeaker()) throw Error('Speaker track replaced on presentation start');
 		await wait(bothVideo, 'screen plus camera');
+		presenter = null;
+		calls[5].refreshSubscriptions();
+		if (!sameSpeaker() || shares.get('5:4').srcObject.getTracks().length)
+			throw Error('Revocation removed the speaker or retained the screen');
+		await calls[4].setScreen(null);
+		await wait(() => calls[5].verified(), 'speaker after presentation stop');
+		if (!sameSpeaker()) throw Error('Speaker track replaced on presentation stop');
+		console.log(
+			'Dual-layer speaker stayed on the same receiver through start, revocation and stop'
+		);
+		presenter = 4;
+		await calls[4].setScreen(presentation);
+		await wait(bothVideo, 'restarted presentation');
 		const subscriber = connections.at(-1);
 		// Chromium can keep an inbound RTP report for the retired microphone.
 		// Require energy on both current tracks, never on that stale SSRC.
