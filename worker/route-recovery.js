@@ -231,11 +231,14 @@ export function standbyTarget(room, reports, retry = false) {
 			const missing = seats.filter((s) => !Number.isFinite(s.scores?.[n.id]));
 			return (
 				missing.length > 0 &&
-				missing.every((s) => now < s.probeAt + 14000 && (s.probeRetryUntil > now || s.fillingGaps))
+				missing.every((s) => now < s.probeAt + 21000 && (s.probeRetryUntil > now || s.fillingGaps))
 			);
 		});
 		if (pending && !chooseStandby(room, candidates, seats)) {
-			retries.set(room, { id: meta.meetingId, at: now + 3000 });
+			retries.set(room, {
+				id: meta.meetingId,
+				at: Math.max(...seats.map((s) => (s.probeAt || 0) + 21000)),
+			});
 			return;
 		}
 	}

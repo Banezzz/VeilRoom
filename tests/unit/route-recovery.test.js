@@ -475,7 +475,7 @@ it.each([true, false])(
 		for (const id of [a, b]) room.members.get(id).lease.dual = true;
 		const seat = room.members.get(a).lease;
 		delete seat.scores.n2;
-		seat.probeAt = Date.now() - 11000;
+		seat.probeAt = Date.now() - 18000;
 		seat.probeRetryUntil = Date.now() + 4000;
 		expect(standbyTarget(room, reports)).toBeUndefined();
 		expect(retryStandby(room)).toBe(false);

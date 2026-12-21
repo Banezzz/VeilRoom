@@ -642,7 +642,7 @@ export async function handleCallRequest(request, env, url, room) {
 			}
 			if (!saveMeasurements(lease, body.values)) return fail(400);
 			room.savePermit(ticket);
-			return json({ ok: true });
+			return json(lease.probeSingle ? { ok: true, recheck: true } : { ok: true });
 		}
 		const body = await readBody(request, sessionId ? MAX_BODY_BYTES : 256);
 		if (renewing) {

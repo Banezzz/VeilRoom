@@ -444,3 +444,46 @@ it.each(['active', 'expired', 'left', 'opt-out'])(
 		}
 	}
 );
+
+it.each([true, false])(
+	'limits a terminal ICE retry to one missing route for dual seats (dual %s)',
+	async (dual) => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		try {
+			const e = env(),
+				{ tickets, room } = managedFixture(e),
+				token = tickets.sfu[0];
+			const lease = [...room.meetings.rooms.get('room-sfu').members.values()][0].lease;
+			Object.assign(lease, { standby: true, dual });
+			const post = vi.fn(async () =>
+				Response.json({
+					type: 'answer',
+					sdp: 'v=0\r\na=candidate:1 1 udp 1 10.0.0.2 51001 typ host\r\n',
+				})
+			);
+			vi.stubGlobal('fetch', post);
+			const list = nodes.map(() => offer);
+			const start = () => request(e, '', token, list);
+			const report = (x) => request(e, '/report', token, x);
+			expect((await start()).ok).toBe(true);
+			expect((await report([null, [80, 0, 0], [90, 0, 0]])).ok).toBe(true);
+			const original = lease.sampledAt;
+			vi.advanceTimersByTime(7000);
+			expect((await (await start()).json()).answers.map(Boolean)).toEqual([true, false, false]);
+			const receipt = await (await report([null, null, null])).json();
+			expect(!!receipt.recheck).toBe(dual);
+			vi.advanceTimersByTime(4000);
+			if (dual) {
+				expect((await (await start()).json()).answers.map(Boolean)).toEqual([true, false, false]);
+				expect((await report([null, null, null])).ok).toBe(true);
+				vi.advanceTimersByTime(4000);
+			}
+			expect((await start()).status).toBe(403);
+			expect(post).toHaveBeenCalledTimes(dual ? 5 : 4);
+			expect(lease.sampledAt).toBe(original);
+			expect(Object.keys(lease.scores)).toEqual(['n2', 'n3']);
+		} finally {
+			vi.useRealTimers();
+		}
+	}
+);

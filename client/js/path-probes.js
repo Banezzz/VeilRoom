@@ -67,15 +67,21 @@ export async function measurePaths(count, token, parent, mayRetry) {
 	// Spread retries beyond the first wave of 6.5s gateway connections.
 	// Count time spent probing, while respecting the 3s server cooldown.
 	const delay = Math.max(3200, 6600 - (performance.now() - start));
-	const cancel = () => clearTimeout(timer);
-	const timer = setTimeout(
-		() => {
-			parent.removeEventListener('abort', cancel);
-			if (!parent.aborted && mayRetry()) void batch(count, token, parent, true);
-		},
-		delay + Math.floor(Math.random() * 400)
-	);
-	parent.addEventListener('abort', cancel, { once: true });
+	function schedule(ms, last) {
+		if (parent.aborted) return;
+		const cancel = () => clearTimeout(timer);
+		const timer = setTimeout(
+			async () => {
+				parent.removeEventListener('abort', cancel);
+				if (parent.aborted || !mayRetry()) return;
+				const again = await batch(count, token, parent, true);
+				if (!last && again === true && !parent.aborted && mayRetry()) schedule(3300, true);
+			},
+			ms + Math.floor(Math.random() * 400)
+		);
+		parent.addEventListener('abort', cancel, { once: true });
+	}
+	schedule(delay, false);
 	return partial;
 }
 
@@ -121,15 +127,19 @@ async function batch(count, token, parent, retry) {
 		);
 		const { answers } = await post('', offers, signal);
 		if (answers.length !== count) return;
-		// Preserve the join deadline. The single background retry can give ICE,
+		// Preserve the join deadline. A background retry can give ICE,
 		// DTLS and SCTP their own window after the gateway control round trip.
 		const sampling = retry ? AbortSignal.any([parent, AbortSignal.timeout(4200)]) : signal;
 		const values = await Promise.all(links.map((link, i) => sample(link, answers.at(i), sampling)));
 		// Report even an empty batch so the server can consume its slots and
 		// authorize a retry. Missing answers are never inferred to be reachable.
 		if (!parent.aborted) {
-			await post('/report', values, AbortSignal.any([parent, AbortSignal.timeout(1100)]));
-			return values.includes(null);
+			const report = await post(
+				'/report',
+				values,
+				AbortSignal.any([parent, AbortSignal.timeout(1100)])
+			);
+			return retry ? report.recheck === true : values.includes(null);
 		}
 	} catch {
 		// Probes are advisory. A blocked data channel cannot force a direct call or cloud use.
