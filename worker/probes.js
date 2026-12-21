@@ -80,13 +80,7 @@ export function saveMeasurements(lease, values) {
 	delete lease.probeSlots;
 	const filling = lease.fillingGaps;
 	delete lease.fillingGaps;
-	if (
-		!filling &&
-		lease.standby &&
-		lease.probeAt &&
-		ids.some(Boolean) &&
-		!Object.keys(scores).length
-	) {
+	if (!filling && lease.standby && lease.probeAt && !Object.keys(scores).length) {
 		// No valid measurement. Preserve the old timestamp; a single retry
 		// may record real replies but cannot infer a score from a timeout.
 		lease.probeRetryUntil = Date.now() + 15000;

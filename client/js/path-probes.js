@@ -60,7 +60,26 @@ function sample({ pc, channel }, answer, signal) {
 		pc.setRemoteDescription(answer).catch(finish);
 	});
 }
-export async function measurePaths(count, token, parent) {
+export async function measurePaths(count, token, parent, mayRetry) {
+	const start = performance.now();
+	const partial = await batch(count, token, parent, false);
+	if (!partial || !mayRetry || parent.aborted) return partial;
+	// Spread retries beyond the first wave of 6.5s gateway connections.
+	// Count time spent probing, while respecting the 3s server cooldown.
+	const delay = Math.max(3200, 6600 - (performance.now() - start));
+	const cancel = () => clearTimeout(timer);
+	const timer = setTimeout(
+		() => {
+			parent.removeEventListener('abort', cancel);
+			if (!parent.aborted && mayRetry()) void batch(count, token, parent, true);
+		},
+		delay + Math.floor(Math.random() * 400)
+	);
+	parent.addEventListener('abort', cancel, { once: true });
+	return partial;
+}
+
+async function batch(count, token, parent, retry) {
 	if (!Number.isInteger(count) || count < 2 || count > MAX_MEDIA_NODES || parent.aborted) return;
 	const links = [];
 	try {
@@ -102,8 +121,13 @@ export async function measurePaths(count, token, parent) {
 		);
 		const { answers } = await post('', offers, signal);
 		if (answers.length !== count) return;
-		const values = await Promise.all(links.map((link, i) => sample(link, answers.at(i), signal)));
-		if (answers.some(Boolean) && !parent.aborted) {
+		// Preserve the join deadline. The single background retry can give ICE,
+		// DTLS and SCTP their own window after the gateway control round trip.
+		const sampling = retry ? AbortSignal.any([parent, AbortSignal.timeout(4200)]) : signal;
+		const values = await Promise.all(links.map((link, i) => sample(link, answers.at(i), sampling)));
+		// Report even an empty batch so the server can consume its slots and
+		// authorize a retry. Missing answers are never inferred to be reachable.
+		if (!parent.aborted) {
 			await post('/report', values, AbortSignal.any([parent, AbortSignal.timeout(1100)]));
 			return values.includes(null);
 		}

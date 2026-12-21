@@ -496,6 +496,15 @@ export function createRoomCall(room, render, available) {
 		if (!s) return;
 		fanout(s, 'setVisible', visible(s)).catch(() => fail(s, networkError()));
 	}
+	function measureRound(s) {
+		const token = s.token;
+		return measurePaths(
+			available.probes,
+			token,
+			s.abort.signal,
+			s.standby ? () => session === s && !s.suspended && s.token === token : undefined
+		);
+	}
 	function retest(s) {
 		if (
 			!s?.measure ||
@@ -508,7 +517,7 @@ export function createRoomCall(room, render, available) {
 			return;
 		s.lastProbe = Date.now();
 		s.retesting = true;
-		measurePaths(available.probes, s.token, s.abort.signal).finally(() => {
+		measureRound(s).finally(() => {
 			s.retesting = false;
 		});
 	}
@@ -1396,15 +1405,8 @@ export function createRoomCall(room, render, available) {
 				if (options.measure && available.probes) {
 					s.measure = true;
 					s.lastProbe = Date.now();
-					const partial = await measurePaths(available.probes, s.token, s.abort.signal);
+					await measureRound(s);
 					if (aborted()) return;
-					if (partial && s.standby) {
-						const retry = setTimeout(() => {
-							if (session === s && !aborted() && !s.suspended && s.token === ticket.token)
-								void measurePaths(available.probes, s.token, s.abort.signal);
-						}, 3500);
-						s.abort.signal.addEventListener('abort', () => clearTimeout(retry), { once: true });
-					}
 				}
 				s.totals = mediaTotals((bytes) => {
 					if (s.meetingId === controller.state?.meetingId) {
