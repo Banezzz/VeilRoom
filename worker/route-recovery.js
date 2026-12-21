@@ -43,7 +43,7 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 		return false;
 	};
 	const recent = previous?.meetingId === meetingId && Date.now() - previous.at < COOLDOWN;
-	if (recent && (!denied || previous.denied)) {
+	if (recent && (!denied || previous.denied || previous.outage)) {
 		if (live(previous) || previous.replaced) {
 			if (previous.deniedNode === deniedNode) previous.reporters.add(lease);
 			return;
@@ -91,33 +91,30 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 	// Restrict speculation to a single primary and at most two ready spares
 	// so the Worker stays below its concurrent outbound connection limit.
 	const overlap = current.length === 1 && warm.length > 0 && warm.length <= 2;
-	let settled = false;
+	let initial;
 	const first = inspectPool(current, { scope, timeoutMs: 1050 }).then((rows) => {
-		settled = true;
+		initial = rows;
+		state.outage = rows.some(down);
 		return rows;
 	});
-	const confirm = async () => {
+	// A second alarm from an admission denial must not replace a
+	// confirmed outage while the signed standby replies are in flight.
+	const next = async () => {
+		if (!overlap) await first;
 		const delay = 220 - (Date.now() - started);
 		if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
-		if (!active() || (settled && !(await first).some(failed))) return [];
-		return inspectPool(current, { scope, timeoutMs: 1400, concurrency: 3 });
+		if (!active() || (initial && !initial.some(failed))) return [[], []];
+		return Promise.all([
+			inspectPool(current, { scope, timeoutMs: 1400, concurrency: 3 }),
+			inspectPool(warm.length ? warm : reserves, {
+				scope,
+				timeoutMs: warm.length ? 2000 : 1800,
+				concurrency: Math.max(2, 5 - current.length),
+			}),
+		]);
 	};
-	const pending = overlap ? confirm() : null;
-	const initial = await first;
-	const bad = new Set(initial.filter(failed).map((r) => r.id));
-	if (!bad.size || !active()) {
-		if (pending) await pending;
-		return;
-	}
-	// A healthy spare can be on another continent. Preserve its full budget.
-	const [confirmed, spare] = await Promise.all([
-		pending || confirm(),
-		inspectPool(warm.length ? warm : reserves, {
-			scope,
-			timeoutMs: warm.length ? 2000 : 1800,
-			concurrency: Math.max(2, 5 - current.length),
-		}),
-	]);
+	const [observations, [confirmed, spare]] = await Promise.all([first, next()]);
+	const bad = new Set(observations.filter(failed).map((r) => r.id));
 	if (!active() || !confirmed.some((r) => bad.has(r.id) && failed(r))) return;
 	const seats = [...room.members.values()].filter((m) => m.lease).length;
 	const fits = (r) =>

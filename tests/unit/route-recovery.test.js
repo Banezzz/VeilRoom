@@ -489,3 +489,17 @@ it.each([true, false])(
 		if (!arrives) expect(room.meta.preparing.to).toBe('n3');
 	}
 );
+
+it('does not restart an ongoing outage check when a repair is denied on the same failed node', async () => {
+	const { room, meetings, env, arm, alarm, log } = spareRoom({ slowSpare: true });
+	const { prepare } = arm();
+	prepare(a);
+	prepare(b);
+	const check = alarm();
+	await vi.advanceTimersByTimeAsync(400);
+	const failure = checkInterruption(meetings, env, 'room', b, room.meta.meetingId, 'n1');
+	await vi.advanceTimersByTimeAsync(1500);
+	expect(room.meta.mediaRoute).toBe('n3');
+	expect(log.filter((id) => id === 'n1')).toHaveLength(2);
+	await Promise.all([check, failure]);
+});
