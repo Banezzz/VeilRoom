@@ -362,6 +362,7 @@ export function createRoomCall(room, render, available) {
 		}
 		if (!s.suspended) {
 			s.suspended = true;
+			s.measurement?.abort();
 			cancelCapture(s);
 			s.reconnecting = true;
 			s.seated = false;
@@ -497,11 +498,15 @@ export function createRoomCall(room, render, available) {
 		fanout(s, 'setVisible', visible(s)).catch(() => fail(s, networkError()));
 	}
 	function measureRound(s) {
+		// A probe and its delayed retries belong to the issuing seat. A
+		// handoff can invalidate that grant before a data channel responds.
+		s.measurement?.abort();
+		s.measurement = new AbortController();
 		const token = s.token;
 		return measurePaths(
 			available.probes,
 			token,
-			s.abort.signal,
+			AbortSignal.any([s.abort.signal, s.measurement.signal]),
 			s.standby ? () => session === s && !s.suspended && s.token === token : undefined
 		);
 	}
@@ -553,6 +558,7 @@ export function createRoomCall(room, render, available) {
 	// A server-authorized change replaces only the WebRTC transports. Keep local
 	// tracks, mute state, active screen and chat. Never re-open a capture device.
 	async function reroute(s, meetingId, resumed, fast = false) {
+		s.measurement?.abort();
 		fast = fast && [...s.peers.values()].some((p) => p.stream?.active || p.screenStream?.active);
 		s.meetingId = meetingId;
 		s.reconnecting = true;
@@ -697,6 +703,7 @@ export function createRoomCall(room, render, available) {
 		if (w.standby) w.sfu.activate(s.stream, s.screenStream);
 		s.warming.delete(w.id);
 		clearWarm(s, [next.preparing]);
+		s.measurement?.abort();
 		s.meetingId = w.id;
 		// Lost speech samples must not cause a second SDP exchange across
 		// every reserve. Explicit layout, pins and withdrawals still win.
@@ -1435,7 +1442,10 @@ export function createRoomCall(room, render, available) {
 							for (const w of s.warming.values()) if (w.standby) rejectWarm(s, w);
 							s.sfu?.renew(token);
 						}
-						if (valid()) s.token = token;
+						if (valid()) {
+							s.measurement?.abort();
+							s.token = token;
+						}
 					},
 					notify: () => notice(s, text('续签暂未完成，正在重试。', 'Retrying call authorization.')),
 				});

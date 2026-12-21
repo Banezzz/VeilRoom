@@ -358,7 +358,7 @@ describe('room call privacy boundaries', () => {
 		'keeps an acknowledged spare bound to the peer when the old publisher fails just before promotion (%o)',
 		async (failure) => {
 			vi.useFakeTimers();
-			const { call, chat, join, directory } = example({ connection: 'sfu' }, 2);
+			const { call, chat, join, directory, api } = example({ connection: 'sfu' }, 2);
 			const activate = vi.fn(),
 				receive = vi.fn();
 			vi.mocked(createSFU)
@@ -408,10 +408,32 @@ describe('room call privacy boundaries', () => {
 					ready: true,
 				});
 				expect(r.meta.preparing.ready).toBe(true);
+				// A path retest can still be waiting for ICE when a standby takes over.
+				const delayed = Promise.withResolvers();
+				vi.stubGlobal(
+					'RTCPeerConnection',
+					class {
+						createDataChannel() {
+							return {};
+						}
+						async createOffer() {
+							return { sdp: '' };
+						}
+						async setLocalDescription() {}
+						close() {}
+					}
+				);
+				api.mockImplementationOnce(() => delayed.promise);
+				vi.setSystemTime(Date.now() + 136000);
+				createSFU.mock.calls[0][0].onQuality('bob', { quality: 'good', bytes: { audio: 1 } });
+				await vi.advanceTimersByTimeAsync(10);
+				expect(api.mock.calls.some(([path]) => path === '/api/calls/probe')).toBe(true);
 				createSFU.mock.calls[0][0].onError(failure);
 				await vi.advanceTimersByTimeAsync(1600);
 				expect(directory.migrate('test', current, 'n1', 'n2', 'unreachable')).toBe(true);
+				delayed.resolve(Response.json({ answers: [null, null] }));
 				await vi.advanceTimersByTimeAsync(5000);
+				expect(api.mock.calls.some(([path]) => path === '/api/calls/probe/report')).toBe(false);
 				expect(activate).toHaveBeenCalledTimes(1);
 				expect(latest()).toBe(original);
 				expect(createSFU).toHaveBeenCalledTimes(2);
