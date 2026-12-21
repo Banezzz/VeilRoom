@@ -81,32 +81,42 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 		(r.load >= 1 || r.mbps >= r.capacity || r.sessions >= r.maxSessions);
 	const failed = (r) => down(r) || blocked(r);
 	const started = Date.now();
-	const initial = await inspectPool(current, { scope, timeoutMs: 1050 });
-	const bad = new Set(initial.filter(failed).map((r) => r.id));
-	if (!bad.size || !active()) return;
-	// Confirm the same failure independently while checking reserve capacity.
-	// On inconclusive evidence leave the existing route and normal polling intact.
 	const reserves = nodes.filter((n) => !paths.has(n.id));
-	// A slow, unrelated candidate must not hold up a verified ready spare.
 	const readyIds = pendingPlans(room.meta)
-		.filter((p) => p.ready)
+		.filter((p) => p.ready && p.until > started)
 		.map((p) => p.to);
 	const warm = reserves.filter((n) => readyIds.includes(n.id));
-	const spareChecks = inspectPool(warm.length ? warm : reserves, {
-		scope,
-		// This runs in parallel with confirmation. An intercontinental reply
-		// can take longer than the initial outage probe, even on a live spare.
-		timeoutMs: warm.length ? 2000 : 1800,
-		concurrency: Math.max(2, 5 - current.length),
+	// A signed UDP health request may itself spend one second waiting for
+	// the failed path. Stagger two independent observations by start time.
+	// Restrict speculation to a single primary and at most two ready spares
+	// so the Worker stays below its concurrent outbound connection limit.
+	const overlap = current.length === 1 && warm.length > 0 && warm.length <= 2;
+	let settled = false;
+	const first = inspectPool(current, { scope, timeoutMs: 1050 }).then((rows) => {
+		settled = true;
+		return rows;
 	});
+	const confirm = async () => {
+		const delay = 220 - (Date.now() - started);
+		if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+		if (!active() || (settled && !(await first).some(failed))) return [];
+		return inspectPool(current, { scope, timeoutMs: 1400, concurrency: 3 });
+	};
+	const pending = overlap ? confirm() : null;
+	const initial = await first;
+	const bad = new Set(initial.filter(failed).map((r) => r.id));
+	if (!bad.size || !active()) {
+		if (pending) await pending;
+		return;
+	}
+	// A healthy spare can be on another continent. Preserve its full budget.
 	const [confirmed, spare] = await Promise.all([
-		(async () => {
-			const delay = 220 - (Date.now() - started);
-			if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
-			if (!active()) return [];
-			return inspectPool(current, { scope, timeoutMs: 1400, concurrency: 3 });
-		})(),
-		spareChecks,
+		pending || confirm(),
+		inspectPool(warm.length ? warm : reserves, {
+			scope,
+			timeoutMs: warm.length ? 2000 : 1800,
+			concurrency: Math.max(2, 5 - current.length),
+		}),
 	]);
 	if (!active() || !confirmed.some((r) => bad.has(r.id) && failed(r))) return;
 	const seats = [...room.members.values()].filter((m) => m.lease).length;

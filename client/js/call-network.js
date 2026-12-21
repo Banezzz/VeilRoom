@@ -500,7 +500,8 @@ export function networkMonitor({
 		}
 	}
 	const interval = setInterval(poll, 2500);
-	const stopWatch = onInterruption && watchReception(links, onInterruption);
+	const stopWatch =
+		onInterruption && watchReception(links, onInterruption, () => !mesh && conferenceSize?.() >= 8);
 	return {
 		apply,
 		setQuality(value, documentPriority = false) {
@@ -526,23 +527,30 @@ export function networkMonitor({
 
 // Detect transport silence without changing adaptation cadence. A missing
 // frame on a static slide is never by itself a reason to switch the room.
-export function watchReception(links, notify) {
+export function watchReception(links, notify, conference = () => false) {
 	const seen = new WeakMap();
 	let closed = false;
-	function sample(state, counter) {
+	function sample(state, counter, dense = false) {
 		const now = performance.now();
 		if (counter !== state.counter) {
+			// Fast alarms need an established sequence of frequent RTP updates.
+			// Static slides, sparse senders and getStats keep the normal grace.
+			state.frequent =
+				dense && now - state.last <= 200 ? Math.min(3, (state.frequent || 0) + 1) : 0;
 			state.counter = counter;
 			state.last = now;
 			state.signalled = false;
-		} else if (!state.signalled && now - state.last >= 720) {
+		} else if (
+			!state.signalled &&
+			now - state.last >= (dense && state.frequent === 3 ? 300 : 720)
+		) {
 			state.signalled = true;
 			notify();
 		}
 	}
 	// Use the receiver's last delivered packet where available. Avoid frequent
 	// full getStats() snapshots across every connection in a large audio mesh.
-	function tick({ pc, incoming }) {
+	function tick({ pc, incoming }, fast) {
 		if (!incoming?.length) return;
 		const state = seen.get(pc) || {};
 		seen.set(pc, state);
@@ -566,7 +574,7 @@ export function watchReception(links, notify) {
 			for (const source of receiver.getSynchronizationSources())
 				latest = Math.max(latest, source.timestamp);
 		}
-		if (latest > 0) return sample(state, latest);
+		if (latest > 0) return sample(state, latest, fast && incoming.length >= 7);
 		state.reading = true;
 		pc.getStats()
 			.then((stats) => {
@@ -581,17 +589,22 @@ export function watchReception(links, notify) {
 				state.reading = false;
 			});
 	}
-	const timer = setInterval(() => {
+	let timer;
+	function poll() {
+		if (closed) return;
+		const fast = conference();
+		timer = setTimeout(poll, fast ? 100 : 250);
 		for (const link of links()) {
 			try {
-				tick(link);
+				tick(link, fast);
 			} catch {
 				/* Diagnostics cannot end a call. */
 			}
 		}
-	}, 250);
+	}
+	timer = setTimeout(poll, 250);
 	return () => {
 		closed = true;
-		clearInterval(timer);
+		clearTimeout(timer);
 	};
 }

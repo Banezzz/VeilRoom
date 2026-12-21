@@ -482,3 +482,32 @@ it('does not churn the private speaker layer during uplink spikes or short recov
 		vi.useRealTimers();
 	}
 });
+
+it('alarms promptly on simultaneous loss of a busy private conference without polling full stats', async () => {
+	vi.useFakeTimers();
+	let timestamp = 1;
+	const source = {
+		transceiver: { receiver: { getSynchronizationSources: () => [{ timestamp }] } },
+	};
+	const pc = { connectionState: 'connected', getStats: vi.fn() };
+	const notify = vi.fn();
+	const stop = watchReception(
+		() => [{ pc, incoming: Array(8).fill(source) }],
+		notify,
+		() => true
+	);
+	try {
+		for (let i = 0; i < 6; i++) {
+			timestamp += 120;
+			await vi.advanceTimersByTimeAsync(120);
+		}
+		expect(notify).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(490);
+		expect(notify).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(notify).toHaveBeenCalledTimes(1);
+		expect(pc.getStats).not.toHaveBeenCalled();
+	} finally {
+		stop();
+	}
+});

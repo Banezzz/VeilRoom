@@ -59,6 +59,11 @@ function fixture(mode = 'sfu', options = {}) {
 		const { nonce, payload } = JSON.parse(body);
 		expect(payload.op).toBe('health');
 		log.push(n.id);
+		if (options.lag && n.id === 'n1') {
+			const first = log.filter((id) => id === 'n1').length === 1;
+			await new Promise((resolve) => setTimeout(resolve, first ? 1000 : 830));
+			if (first || !options.recovered) return new Response(null, { status: 503 });
+		}
 		if (options.slowSpare && n.id === 'n3') {
 			await new Promise((resolve) => setTimeout(resolve, 1250));
 			signal.throwIfAborted();
@@ -428,3 +433,20 @@ it('offers one standby pass after a quality move without another measurement or 
 	expect(retryStandby(room)).toBe(true);
 	expect(retryStandby(room)).toBe(false);
 });
+
+it.each([false, true])(
+	'overlaps slow independent checks for a ready spare without promoting on recovery (%s)',
+	async (recovered) => {
+		const { arm, room, alarm, log } = spareRoom({ lag: true, healthy: true, recovered });
+		const { prepare } = arm();
+		prepare(a);
+		prepare(b);
+		const run = alarm();
+		await vi.advanceTimersByTimeAsync(1010);
+		expect(room.meta.mediaRoute).toBe('n1');
+		await vi.advanceTimersByTimeAsync(250);
+		expect(log.filter((id) => id === 'n1')).toHaveLength(2);
+		expect(room.meta.mediaRoute).toBe(recovered ? 'n1' : 'n3');
+		await run;
+	}
+);
