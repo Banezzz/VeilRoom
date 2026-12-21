@@ -142,7 +142,13 @@ export function trafficMeter() {
 			results.set(id, report);
 		}
 		for (const report of results.values()) level = Math.max(level, severity(report));
-		return { level, results, uplinkLoss };
+		// A single RTT excursion during a layer change can be the cost of
+		// renegotiation itself. Loss, jitter and extreme RTT remain urgent.
+		const urgent =
+			rtt >= 650 ||
+			uplinkLoss >= 8 ||
+			[...results.values()].some((r) => r.loss >= 8 || r.jitter >= 85);
+		return { level, results, uplinkLoss, urgent };
 	}
 	return {
 		sample,
@@ -279,6 +285,7 @@ export function networkMonitor({
 	let improving = 0;
 	let selectedPressure = 0;
 	let stableReceive = 0;
+	let lastPoor;
 	let closed = false;
 	let reading = false;
 	let budget = 0;
@@ -392,7 +399,8 @@ export function networkMonitor({
 			let sendLevel = 0;
 			let active = false;
 			let displayLimited = false;
-			let receiveLevel;
+			let receiveLevel, poorLink;
+			let urgentReceive = false;
 			let uplink = 0,
 				availableKbps = 0,
 				uplinkLoss = 0,
@@ -405,7 +413,11 @@ export function networkMonitor({
 				active = true;
 				const stats = currentStats(raw, outgoing);
 				if (incoming.length) onReceiving?.(pc, stats, incoming);
-				const { level: score, results, uplinkLoss: loss } = meter.sample(stats, incoming);
+				const { level: score, results, uplinkLoss: loss, urgent } = meter.sample(stats, incoming);
+				if (incoming.length && score === 2) {
+					poorLink = pc;
+					urgentReceive ||= urgent;
+				}
 				if (incoming.length) receiveLevel = Math.max(receiveLevel ?? 0, score);
 				worst = Math.max(worst, score);
 				if (outgoing.length) {
@@ -469,11 +481,14 @@ export function networkMonitor({
 			if (onPressure && large && receiveLevel !== undefined) {
 				if (receiveLevel === 2) stableReceive = 0;
 				else if (stableReceive < 6) stableReceive++;
-				if ((receiveLevel === 2 || stableReceive >= 6) && selectedPressure !== receiveLevel) {
+				const confirmed = poorLink && (urgentReceive || lastPoor === poorLink);
+				lastPoor = poorLink;
+				if ((confirmed || stableReceive >= 6) && selectedPressure !== receiveLevel) {
 					selectedPressure = receiveLevel;
 					onPressure(selectedPressure);
 				}
 			} else if (!large) {
+				lastPoor = undefined;
 				stableReceive = 0;
 				if (selectedPressure !== level) {
 					selectedPressure = level;

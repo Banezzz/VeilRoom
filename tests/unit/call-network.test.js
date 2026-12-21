@@ -469,6 +469,11 @@ it('does not churn the private speaker layer during uplink spikes or short recov
 	try {
 		await vi.advanceTimersByTimeAsync(7500);
 		expect(onPressure).not.toHaveBeenCalled();
+		receive = 0.513;
+		await vi.advanceTimersByTimeAsync(2500);
+		receive = 0.244;
+		await vi.advanceTimersByTimeAsync(2500);
+		expect(onPressure).not.toHaveBeenCalled();
 		receive = 0.7;
 		await vi.advanceTimersByTimeAsync(2500);
 		expect(onPressure.mock.calls).toEqual([[2]]);
@@ -477,6 +482,9 @@ it('does not churn the private speaker layer during uplink spikes or short recov
 		expect(onPressure.mock.calls).toEqual([[2]]);
 		await vi.advanceTimersByTimeAsync(2500);
 		expect(onPressure.mock.calls).toEqual([[2], [0]]);
+		receive = 0.513;
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(onPressure.mock.calls).toEqual([[2], [0], [2]]);
 	} finally {
 		monitor.close();
 		vi.useRealTimers();
