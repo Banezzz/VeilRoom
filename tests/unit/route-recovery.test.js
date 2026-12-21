@@ -518,3 +518,34 @@ it.each([false, true])(
 		await run;
 	}
 );
+
+it('uses the next ordinary capacity sample after a busy split and never doubles an issued standby', () => {
+	const { room } = spareRoom();
+	room.members.get(b).lease.route = 'n3';
+	room.meta.lastMove = Date.now();
+	const node = {
+		id: 'n3',
+		ok: true,
+		state: 'active',
+		verified: true,
+		weight: 1,
+		capacity: 180,
+		sessions: 6,
+		maxSessions: 64,
+		load: 0.75,
+		mbps: 3,
+		sfu: true,
+		ms: 230,
+		jitter: 0,
+		loss: 0,
+		current: { measured: true },
+	};
+	vi.advanceTimersByTime(8000);
+	expect(cascadeStandby(room, [node])).toBeFalsy();
+	vi.advanceTimersByTime(8000);
+	expect(cascadeStandby(room, [{ ...node, load: 0.67 }])).toBe('n3');
+	vi.advanceTimersByTime(8000);
+	expect(cascadeStandby(room, [node])).toBeUndefined();
+	vi.advanceTimersByTime(8000);
+	expect(cascadeStandby(room, [{ ...node, load: 0.5 }])).toBeUndefined();
+});

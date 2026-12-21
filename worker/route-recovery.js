@@ -175,7 +175,7 @@ export function retryStandby(room) {
 	return true;
 }
 
-// After a successful cascade, use the next regular health reports once.
+// After a successful cascade, use regular health reports until a reservation fits.
 // This does not bypass the placement cooldown or request extra probes.
 export function cascadeStandby(room, reports) {
 	const { meetingId, preparing, lastMove } = room.meta;
@@ -199,8 +199,13 @@ export function cascadeStandby(room, reports) {
 	const coverage = seats.reduce((sum, s) => sum + Object.keys(s.scores).length, 0);
 	const retry = retryStandby(room);
 	if (!retry && sameRoster && previous.coverage === coverage) return;
-	placed.set(room, { id: meetingId, count: seats.length, leases: new WeakSet(seats), coverage });
-	return standbyTarget(room, reports, retry);
+	const target = standbyTarget(room, reports, retry);
+	// Temporary load and overlapping old seats can make every candidate
+	// ineligible during the first health poll. Consume the placement only
+	// for an actual proposal or an explicitly scheduled retry.
+	if (target || retries.has(room) || retry)
+		placed.set(room, { id: meetingId, count: seats.length, leases: new WeakSet(seats), coverage });
+	return target;
 }
 
 // Only reserve a measured, verified private path with headroom for other rooms.
