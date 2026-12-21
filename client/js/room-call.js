@@ -280,6 +280,9 @@ export function createRoomCall(room, render, available) {
 		controller.admitPeers();
 		const s = session;
 		if (s?.phase !== 'active' || s.reconnecting || s.suspended) return;
+		hello(s, id);
+	}
+	function hello(s, id) {
 		const { muted, video, screen, hand, listenOnly } = s.local;
 		signal(s, id, 'hello', {
 			muted,
@@ -362,6 +365,7 @@ export function createRoomCall(room, render, available) {
 		}
 		if (!s.suspended) {
 			s.suspended = true;
+			s.coldOffers = null;
 			s.measurement?.abort();
 			cancelCapture(s);
 			s.reconnecting = true;
@@ -577,6 +581,7 @@ export function createRoomCall(room, render, available) {
 			s.totals?.forget(id);
 		}
 		s.peers.clear();
+		s.coldOffers = null;
 		s.selected = null;
 		s.pinned = null;
 		resetReceipts(s);
@@ -591,8 +596,15 @@ export function createRoomCall(room, render, available) {
 				throw Error('stale');
 			s.token = ticket.token;
 			s.renew?.(s.token, ticket.remaining ?? 55 * 60000);
-			if (s.mode.endsWith('sfu')) await startSFU(s, undefined, fast);
-			else {
+			if (s.mode.endsWith('sfu')) {
+				if (fast) {
+					// Exchange only fresh identities while the two new transports open.
+					// No publication is delivered until the replacement SFU is ready.
+					s.coldOffers = new Map();
+					for (const id of ticket.state.participants) if (id !== self()) hello(s, id);
+				}
+				await startSFU(s, undefined, fast);
+			} else {
 				// The route may still be settling just after the network returns.
 				// Retry one upstream outage, never an authorization or quota refusal.
 				const cfg = await meshConfig('relay', s.token, s.abort.signal).catch(async (err) => {
@@ -608,12 +620,22 @@ export function createRoomCall(room, render, available) {
 			}
 			if (!valid()) return;
 			s.reconnecting = false;
+			const offers = s.coldOffers;
+			s.coldOffers = null;
 			broadcast(s);
-			for (const [id, info] of invites) attach(s, id, info);
+			const roster = offers ? [] : null;
+			for (const [id, info] of invites) attach(s, id, info, undefined, roster);
+			if (offers && roster.length) {
+				s.sfu.addMany(roster);
+				// Re-enter the normal membership, generation and nonce checks.
+				for (const [id, msg] of offers) receive(id, msg);
+			}
 			s.collab?.sync();
 			render();
 		} catch {
 			if (valid()) fail(s, networkError());
+		} finally {
+			if (s.nonce === nonce) s.coldOffers = null;
 		}
 	}
 	function moving(s) {
@@ -832,6 +854,7 @@ export function createRoomCall(room, render, available) {
 	function drop(id) {
 		invites.delete(id);
 		const s = session;
+		s?.coldOffers?.delete(id);
 		const p = s?.peers.get(id);
 		if (!p) return;
 		if (p.usedRelay) s.retiredRelay = true;
@@ -850,7 +873,7 @@ export function createRoomCall(room, render, available) {
 		select(s);
 		render();
 	}
-	function attach(s, id, info, localSession = s.peers.get(id)?.localSession || s.nonce) {
+	function attach(s, id, info, localSession = s.peers.get(id)?.localSession || s.nonce, roster) {
 		if (
 			session !== s ||
 			s.phase !== 'active' ||
@@ -906,7 +929,8 @@ export function createRoomCall(room, render, available) {
 					'A participant joined. Check their safety number in People.'
 				)
 			);
-		if (s.sfu) Promise.resolve(s.sfu.add(id)).catch(failed);
+		if (roster) roster.push(id);
+		else if (s.sfu) Promise.resolve(s.sfu.add(id)).catch(failed);
 		else {
 			p.link = meshPeer({
 				config: s.config,
@@ -1040,6 +1064,20 @@ export function createRoomCall(room, render, available) {
 		}
 		if (type === 'bye') {
 			if (invites.get(id)?.session === msg.session) drop(id);
+			return;
+		}
+		// Bound the handoff buffer to the latest authenticated offer per seat.
+		if (
+			s.coldOffers &&
+			s.reconnecting &&
+			!s.suspended &&
+			type === 'sfu' &&
+			msg.target === s.nonce &&
+			invites.get(id)?.session === msg.session &&
+			Array.isArray(data?.tracks) &&
+			data.tracks.length <= 4
+		) {
+			s.coldOffers.set(id, msg);
 			return;
 		}
 		const peer = s.peers.get(id);
