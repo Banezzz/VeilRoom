@@ -58,6 +58,9 @@ function byOrder(room) {
 
 function snapshot(room) {
 	const { owner, policy, meetingId, revision, mode, locked, presenters, authorized } = room.meta;
+	const readyPaths = pendingPlans(room.meta)
+		.filter((p) => p.ready && currentPlan(room, p))
+		.map((p) => p.id);
 	const state = {
 		owner,
 		policy,
@@ -70,10 +73,8 @@ function snapshot(room) {
 		directOnly: !!room.meta.directOnly,
 		preparing: room.meta.preparing?.id,
 		alternate: room.meta.alternate?.id,
-		standbyReady: !!room.meta.preparing?.ready || !!room.meta.alternate?.ready,
-		readyPaths: pendingPlans(room.meta)
-			.filter((p) => p.ready)
-			.map((p) => p.id),
+		standbyReady: !!readyPaths.length,
+		readyPaths,
 		inviteUntil: room.meta.invite?.e || 0,
 		authorized,
 		admitted: [],
@@ -106,6 +107,18 @@ function pendingSeat(room, member, plan) {
 	return plan === room.meta.preparing ? member?.next : member?.alternate;
 }
 
+// A pending grant is tied to the expiry of the original active seat.
+// A renewal can finish before the client's standby cancellation reaches us.
+export function currentPlan(room, plan, now = Date.now()) {
+	if (plan.until <= now) return false;
+	for (const member of room.members.values()) {
+		if (!member.lease) continue;
+		const slot = pendingSeat(room, member, plan);
+		if (!slot || slot.until !== member.lease.until || slot.until <= now) return false;
+	}
+	return true;
+}
+
 export function mediaSeat(room, ticket) {
 	const m = room?.meta,
 		member = room?.members?.get(ticket.memberId);
@@ -114,7 +127,7 @@ export function mediaSeat(room, ticket) {
 	const p = pendingPlans(m).find((x) => x.id === ticket.meetingId);
 	if (!p || p.until <= Date.now()) return;
 	const lease = pendingSeat(room, member, p);
-	if (lease)
+	if (lease && lease.until === member.lease.until)
 		return {
 			meta: { ...m, preparing: p, meetingId: p.id, mediaRoute: p.to },
 			lease,
@@ -468,7 +481,7 @@ export class MeetingDirectory {
 	// Only the server's metering path may change the room transport guard.
 	// A direct meeting is never restarted or switched behind a user's back.
 	planActive(room) {
-		const expired = pendingPlans(room.meta).filter((p) => p.until <= Date.now());
+		const expired = pendingPlans(room.meta).filter((p) => !currentPlan(room, p));
 		if (expired.length) {
 			for (const p of expired) discardPlan(room, p);
 			room.meta.lastMove = Date.now();

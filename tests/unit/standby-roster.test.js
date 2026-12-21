@@ -1,8 +1,11 @@
 // @vitest-environment node
 import { afterEach, it, vi, expect } from 'vitest';
+import worker from '../../worker/index.js';
+import { readMeetingTicket } from '../../worker/calls.js';
 import { managedFixture } from '../helpers/meeting.js';
 import { mac } from '../../shared/media-gateway.js';
 import { MEDIA_DIGEST } from '../../shared/media-release.js';
+import { readyTarget } from '../../worker/topology.js';
 import { saveMeasurements } from '../../worker/probes.js';
 import { checkInterruption } from '../../worker/route-recovery.js';
 
@@ -178,3 +181,51 @@ it.each([true, false])(
 		expect(meeting.meta.meetingId).not.toBe(before);
 	}
 );
+
+it('retires stale pre-renewal reserves before they can be selected as ready', async () => {
+	const { env, room, meeting, command, poll, tickets, ids } = scenario();
+	let grant;
+	const send = room._sendEncryptedToClient;
+	room._sendEncryptedToClient = (id, msg) => {
+		if (id === ids[0] && msg.event?.type === 'prepare') grant = msg.event.token;
+		send(id, msg);
+	};
+	await poll();
+	const { meetingId, preparing } = meeting.meta;
+	for (let i = 0; i < 16; i++)
+		command('sfu', i, 'prepared', { meetingId, next: preparing.id, ready: true });
+	const reserve = meeting.members.get(ids[0]).next;
+	const stale = readMeetingTicket(env, 'Bearer ' + grant);
+	const healthy = [
+		{
+			id: 'n2',
+			sfu: true,
+			ok: true,
+			verified: true,
+			state: 'active',
+			load: 0.1,
+			mbps: 2,
+			capacity: 150,
+		},
+	];
+	expect(readyTarget(meeting, healthy, 'n1')).toBe('n2');
+	expect(room.activePermit(stale)).toBe(reserve);
+	vi.advanceTimersByTime(46 * 60000);
+	const renew = await worker.fetch(
+		new Request('https://room.example.com/api/calls/renew', {
+			method: 'POST',
+			headers: { Origin: 'https://room.example.com', Authorization: 'Bearer ' + tickets.sfu[0] },
+		}),
+		env
+	);
+	expect(renew.status).toBe(200);
+	const token = (await renew.json()).token;
+	expect(room.activePermit(readMeetingTicket(env, 'Bearer ' + token))).toBeTruthy();
+	expect(room.activePermit(stale)).toBeNull();
+	expect(readyTarget(meeting, healthy, 'n1')).toBeUndefined();
+	expect(command('sfu', 1, 'sync').state.readyPaths).toEqual([]);
+	await poll(8100);
+	expect(meeting.meta.preparing).toBeUndefined();
+	expect(meeting.release).toHaveBeenCalledTimes(16);
+	expect(meeting.meta.meetingId).toBe(meetingId);
+});
