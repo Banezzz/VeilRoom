@@ -204,9 +204,14 @@ it('sizes large-room display keyframes before capture attachment and restores te
 	}
 });
 
-it.each([true, false])(
-	'keeps a large presentation moving while its encoder is limited (recovery %s)',
-	async (resuming) => {
+it.each([
+	[16, true],
+	[16, false],
+	[10, true],
+	[8, false],
+])(
+	'keeps a %i-person presentation moving while its encoder is limited (recovery %s)',
+	async (seats, resuming) => {
 		vi.useFakeTimers();
 		const track = { getSettings: () => ({ width: 1280, height: 720 }) };
 		const sender = {
@@ -224,7 +229,7 @@ it.each([true, false])(
 		};
 		const monitor = networkMonitor({
 			links: () => [{ pc, outgoing: [{ role: 'screen', transceiver: { sender, mid: '4' } }] }],
-			conferenceSize: () => 16,
+			conferenceSize: () => seats,
 		});
 		try {
 			monitor.beginPresentation(resuming);
