@@ -523,7 +523,14 @@ export function networkMonitor({
 			// Changing layers involves two SDP exchanges, so require six stable
 			// receive samples before upgrading. Sender adaptation remains faster.
 			const large = (conferenceSize?.() || 0) >= 12;
-			if (onPressure && large && receiveLevel !== undefined) {
+			if (onPressure && large && presentationActive() && adaptiveDisplay()) {
+				// The display and the microphone share this receive transport.
+				// Its pressure is not a camera-only sample. Keep adapting the
+				// sender immediately, but re-evaluate the receiver layer with
+				// fresh measurements after withdrawal.
+				stableReceive = 0;
+				lastPoor = undefined;
+			} else if (onPressure && large && receiveLevel !== undefined) {
 				if (receiveLevel === 2) stableReceive = 0;
 				else if (stableReceive < 6) stableReceive++;
 				const confirmed = poorLink && (urgentReceive || lastPoor === poorLink);

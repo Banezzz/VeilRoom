@@ -519,3 +519,47 @@ it('alarms promptly on simultaneous loss of a busy private conference without po
 		stop();
 	}
 });
+it('does not use mixed presentation congestion to switch the camera on withdrawal', async () => {
+	vi.useFakeTimers();
+	let presenting = true,
+		rtt = 0.75;
+	const onPressure = vi.fn();
+	const pc = {
+		connectionState: 'connected',
+		getStats: async () =>
+			snapshot({
+				type: 'candidate-pair',
+				id: 'pair',
+				nominated: true,
+				state: 'succeeded',
+				currentRoundTripTime: rtt,
+			}),
+	};
+	const monitor = networkMonitor({
+		links: () => [{ pc, incoming: [{ transceiver: { mid: '0' } }] }],
+		conferenceSize: () => 16,
+		presentationActive: () => presenting,
+		onPressure,
+	});
+	try {
+		await vi.advanceTimersByTimeAsync(15000);
+		expect(onPressure).not.toHaveBeenCalled();
+		presenting = false;
+		rtt = 0.12;
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(onPressure).not.toHaveBeenCalled();
+		rtt = 0.75;
+		await vi.advanceTimersByTimeAsync(2500);
+		expect(onPressure.mock.calls).toEqual([[2]]);
+		presenting = true;
+		rtt = 0.12;
+		await vi.advanceTimersByTimeAsync(17500);
+		expect(onPressure.mock.calls).toEqual([[2]]);
+		presenting = false;
+		await vi.advanceTimersByTimeAsync(15000);
+		expect(onPressure.mock.calls).toEqual([[2], [0]]);
+	} finally {
+		monitor.close();
+		vi.useRealTimers();
+	}
+});
