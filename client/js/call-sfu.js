@@ -419,14 +419,15 @@ export async function createSFU({
 		if (data === 'ready') ready = true;
 		else fail(new Error('SFU encryption failed'));
 	};
-	// Mutations and their SDP exchanges must be atomic relative to other mutations.
-	let queue = Promise.resolve();
-	function enqueue(task) {
-		const result = queue.then(() => {
+	// Serialize each PeerConnection's own SDP changes. A slow subscriber
+	// exchange must not hold a verified publisher silent during promotion.
+	const queues = { publish: Promise.resolve(), subscribe: Promise.resolve() };
+	function enqueue(task, direction = 'publish') {
+		const result = queues[direction].then(() => {
 			signal.throwIfAborted();
 			return task();
 		});
-		queue = result.catch(fail);
+		queues[direction] = result.catch(fail);
 		return result;
 	}
 
@@ -461,7 +462,7 @@ export async function createSFU({
 				await reconcile();
 			}
 			reconnecting = false;
-		});
+		}, 'subscribe');
 	}
 
 	function updateRoster(previousSize) {
@@ -759,7 +760,7 @@ export async function createSFU({
 					throw error;
 				recover(error, subscriber.pc);
 			}
-		});
+		}, 'subscribe');
 	}
 
 	function desiredTracks() {
@@ -932,7 +933,9 @@ export async function createSFU({
 			connected,
 			async verified() {
 				if (signal.aborted) return false;
-				await queue;
+				const { publish, subscribe } = queues;
+				await Promise.all([publish, subscribe]);
+				if (publish !== queues.publish || subscribe !== queues.subscribe) return false;
 				if (refreshQueued || !connected()) return false;
 				for (const tag of desiredTracks().keys()) if (!subscriptions.has(tag)) return false;
 				return true;
