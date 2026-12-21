@@ -570,7 +570,18 @@ export async function createSFU({
 		// A connectivity failure still takes the normal bounded retry path.
 		if (parallel && publisher.selfHosted && !relay) {
 			parallel = false;
-			publisher.ready().catch(fail);
+			// The control round trip and ICE can outlast the startup
+			// budget. Keep recovery settings for the first live pictures.
+			const display = added.find((e) => e.role === 'screen');
+			publisher
+				.ready()
+				.then(() => {
+					if (!signal.aborted && display && local.get('screen') === display) {
+						monitor.beginPresentation(true);
+						return monitor.apply();
+					}
+				})
+				.catch(fail);
 		} else await publisher.ready();
 		for (const entry of added) entry.live = true;
 		monitor.apply();
@@ -792,7 +803,7 @@ export async function createSFU({
 		const holdLayer = quality === 'auto' && presentationActive() && peers.size >= 7;
 		for (const [id, tracks] of peers) {
 			const currentLayer =
-				holdLayer && focused === id
+				holdLayer && !standby && focused === id
 					? [...tracks.values()].find(
 							(t) => ['camera', 'preview'].includes(t.role) && subscriptions.has(t.tag)
 						)
