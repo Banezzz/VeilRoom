@@ -56,6 +56,8 @@ export function selectSpeaker(peers, selected, pinned, now, holdUntil = 0) {
 		choices.find((p) => p.id === pinned)?.id ||
 		(now < holdUntil && current?.id) ||
 		stable.find((p) => p === current)?.id ||
+		// A short playout gap should not tear down the focused camera.
+		(current && !current.muted && now - current.lastVoice < 1300 && current.id) ||
 		stable[0]?.id ||
 		current?.id ||
 		choices[0]?.id ||

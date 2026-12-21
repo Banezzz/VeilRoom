@@ -521,6 +521,7 @@ export function createRoomCall(room, render, available) {
 			moving(s) ||
 			s.reconnecting ||
 			s.phase !== 'active' ||
+			Date.now() < s.resumeProbesAt ||
 			Date.now() - s.lastProbe < 90000
 		)
 			return;
@@ -563,6 +564,7 @@ export function createRoomCall(room, render, available) {
 	// tracks, mute state, active screen and chat. Never re-open a capture device.
 	async function reroute(s, meetingId, resumed, fast = false) {
 		s.measurement?.abort();
+		s.resumeProbesAt = Date.now() + 20000;
 		fast = fast && [...s.peers.values()].some((p) => p.stream?.active || p.screenStream?.active);
 		s.meetingId = meetingId;
 		s.reconnecting = true;
@@ -727,6 +729,9 @@ export function createRoomCall(room, render, available) {
 		clearWarm(s, [next.preparing]);
 		s.measurement?.abort();
 		s.meetingId = w.id;
+		// Do not create competing ICE probes in the first congestion window.
+		// Keep the actual measurement timestamps and normal server rate limits.
+		s.resumeProbesAt = Date.now() + 20000;
 		// Lost speech samples must not cause a second SDP exchange across
 		// every reserve. Explicit layout, pins and withdrawals still win.
 		if (w.standby) s.focusHoldUntil = Date.now() + 3200;
