@@ -1189,6 +1189,8 @@ export function createRoomCall(room, render, available) {
 			voiceOnly: s.profile.voiceOnly,
 			accessCode: w?.token || s.token,
 			parallel,
+			initialQuality: s.qualityMode,
+			initialDocumentMode: s.documentMode,
 			rosterSize: () => controller.state?.participants?.length,
 			recoveryPeers: parallel ? (controller.state?.participants?.length || 1) - 1 : 0,
 			standby: w?.standby === true,
