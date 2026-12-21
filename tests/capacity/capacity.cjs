@@ -238,7 +238,13 @@ function status(previous, current) {
 function firstOnRoute(history, current, route) {
 	return current.map((s, i) => {
 		const samples = history.filter((x) => x.route === route).map((x) => x.frames[i]);
-		const first = (role, v) => v && samples.map((x) => x[role]).find((x) => x?.id === v.id);
+		// A live receiver can precede its first stats report or decoded
+		// image. An absent counter or marker cannot be a baseline.
+		const first = (role, v) =>
+			v &&
+			samples
+				.map((x) => x[role])
+				.find((x) => x?.id === v.id && Number.isFinite(x.value) && (role !== 'screen' || x.token));
 		return {
 			audio: samples.flatMap((x) => x.audio),
 			video: samples.flatMap((x) => x.video),
