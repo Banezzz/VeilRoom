@@ -135,6 +135,8 @@ bash scripts/verify-capacity.sh "${args[@]}" --sessions 64
 
 Use `--hold-ms 12000` for a longer sustained window or `--no-standby` for cold recovery. The lab verifies individual decoded streams, changing presentation pixels and tab audio, consecutive UDP outages, post-share playback and cleanup. It does not predict public network latency.
 
+To exercise a larger TURN pool, add `--turn-bps 60000000 --turn-max-bps 600000` to the 64-slot lab run. Both values are bytes per second. Defaults remain 6000000 and 300000. The lab does not change production settings. `mediaMs` marks the start of continuous media coverage. `completeMs` also requires the expected standbys. The stop-share clock starts at the click. `tcpPublishers` and `tcpReceivers` count observed transports independently of credentials.
+
 ## Private media fast failover
 
 When a private SFU rejects relay assistance for an active seat or a replacement after retirement, the controller checks the gateway again. Capacity pressure triggers promotion only after two signed checks confirm blocked load, bandwidth or session capacity and an acknowledged standby still has headroom. A CPU spike or a browser report alone cannot trigger this promotion.

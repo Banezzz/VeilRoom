@@ -1,6 +1,6 @@
 ---
 name: verify-veilroom
-description: Verify VeilRoom (v3.8.1 Full-Stack PQ + hibernatable per-room sharded DOs) against a real Cloudflare Worker (local wrangler dev or deployed URL) and real headless Google Chrome via CDP, checking encrypted room join, messaging, optional host-led ten-person audio and three-party video meetings, multi-volume file transfer SHA-256 integrity, CSP/security headers (with optional --ignore-cf-jsd audit filtering for live Cloudflare deployments), and clean PID-based teardown. Use after modifying client/js/, client/, shared/, worker/, or wrangler.toml.
+description: Verify VeilRoom (v3.8.2 Full-Stack PQ + hibernatable per-room sharded DOs) against a real Cloudflare Worker (local wrangler dev or deployed URL) and real headless Google Chrome via CDP, checking encrypted room join, messaging, optional host-led ten-person audio and three-party video meetings, multi-volume file transfer SHA-256 integrity, CSP/security headers (with optional --ignore-cf-jsd audit filtering for live Cloudflare deployments), and clean PID-based teardown. Use after modifying client/js/, client/, shared/, worker/, or wrangler.toml.
 ---
 
 # Verify VeilRoom (Real-Surface Verification Harness)
@@ -80,7 +80,7 @@ For manual checks see [room controls](features/room-controls.md) and [privacy](f
 
 ## Optional private media verification
 
-For large private meetings run `bash scripts/verify-capacity.sh --people 16 --workers 4 --sessions 64 --rich --hold-ms 12000` with Docker. Repeat at 48 slots, and with 10 callers. Inspect the per-phase counts, two real UDP outages, standby activation, page errors and signed cleanup. Keep public interference confined to isolated test clients and an isolated controller.
+For large private meetings run `bash scripts/verify-capacity.sh --people 16 --workers 4 --sessions 64 --rich --hold-ms 12000` with Docker. For a large pool add `--turn-bps 60000000 --turn-max-bps 600000` and compare mediaMs, completeMs and the actual TCP counts. Repeat at 48 slots, and with 10 callers. Inspect the per-phase counts, two real UDP outages, standby activation, page errors and signed cleanup. Keep public interference confined to isolated test clients and an isolated controller.
 
 Run `bash scripts/verify-private-media.sh` with Docker and netem support. The lab uses synthetic devices, temporary credentials, isolated networks and no public listener. Verify control signatures, the candidate allowlist, TURN relay selection, ten-person SFU, screen receipts, membership changes, drain/off and cleanup. Confirm actual ICE migration after TURN disable and SFU UDP failure. Check both providers separately and reject double-counted tunnel bytes. Pair this with `npx vitest run tests/unit/media-pool.test.js tests/unit/media-operations.test.js` for provider pins, budget guards and fail-closed behavior. Never put live deployment inventory in evidence.
 
