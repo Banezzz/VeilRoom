@@ -121,7 +121,7 @@ Rerun plan to update link measurements. Upgrade a single idle node at a time aft
 
 ## Large meeting capacity tests
 
-A private SFU with eight or more callers can recover a failed receive transport over authorized TCP relay on that gateway without republishing. This consumes TURN allocations and credentials under existing bandwidth and monthly guards. Standby clients can retry missing path samples once after an incomplete measurement. A retry never refreshes the original timestamp or invents scores. Automatic quality bounds gallery previews and microphone bitrate at large sizes. Explicit quality, P2P and TURN calls are unchanged.
+A private SFU with eight or more callers can recover a failed receive transport over authorized TCP relay on that gateway without republishing. This consumes TURN allocations and credentials under existing bandwidth and monthly guards. Standby clients can retry missing path samples after an incomplete measurement. If only one gap remains, a dual-standby seat may recheck that single path once within the original quota. A retry never refreshes the original timestamp or invents scores. Automatic quality bounds gallery previews and microphone bitrate at large sizes. Explicit quality, P2P and TURN calls are unchanged.
 
 Each caller generally needs a publisher and a subscriber on each live or reserved SFU. With 16 callers, 32 sessions leave no room for retries or TURN. An idle node with 48 slots can host a first standby. With 64 slots another independent node can also host a second standby. From 12 callers, the second standby requires projected bandwidth and base SFU sessions at or below 60% and load below 55%. The first uses the existing 75% and 70% thresholds. If the unchanged roster acknowledges both reservations and all clients support retention, the second can survive the first takeover. Roster changes and revocation still release reservations.
 
@@ -138,6 +138,12 @@ Use `--hold-ms 12000` for a longer sustained window or `--no-standby` for cold r
 To exercise a larger TURN pool, add `--turn-bps 60000000 --turn-max-bps 600000` to the 64-slot lab run. Both values are bytes per second. Defaults remain 6000000 and 300000. The lab does not change production settings. `mediaMs` marks the start of continuous media coverage. `completeMs` also requires the expected standbys. The stop-share clock starts at the click. `tcpPublishers` and `tcpReceivers` count observed transports independently of credentials.
 
 ## Private media fast failover
+
+The lab starts timing at the outage request. It immediately stops only the disposable UDP forwarding container owned by this run. Earlier results included a one-second grace period for the placeholder process. Recovery retains the full-window `mediaMs` and `completeMs` checks and adds `playbackMs` and `playbackHeldMs`. The additional check compares each new track on the new path against its first usable sample. Every endpoint must show progressing audio energy, decoded frames and playback clocks, with changing screen markers. A first frame, a connected transport or buffered media on the retired path cannot qualify by itself. The original comparison across roughly 1.6 seconds must still pass.
+
+After consolidation onto a faster gateway the controller checks spare placement again. It can reorder reservations so the second spare meets the stricter capacity threshold.
+
+A busy self-hosted SFU with eight or more seats may request a health check after about 300 ms of simultaneous receive silence. With one primary and a ready standby, two independent primary checks can overlap, starting at least 220 ms apart. Automatic speaker changes pause briefly through handoff. Pins, layout changes, revoked shares and departures still apply. Long paths, limited bandwidth and cold starts can extend recovery time.
 
 When a private SFU rejects relay assistance for an active seat or a replacement after retirement, the controller checks the gateway again. Capacity pressure triggers promotion only after two signed checks confirm blocked load, bandwidth or session capacity and an acknowledged standby still has headroom. A CPU spike or a browser report alone cannot trigger this promotion.
 
