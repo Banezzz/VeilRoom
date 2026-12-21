@@ -1,4 +1,4 @@
-import { mediaSeat, pendingPlans } from '../shared/meeting.js';
+import { currentPlan, mediaSeat, pendingPlans } from '../shared/meeting.js';
 // Only compute a split when every seat has fresh measurements and the operator
 // supplied a link cost for each pair. No client can select a relay address.
 import { signedRequest } from '../shared/media-gateway.js';
@@ -170,7 +170,7 @@ export function readyTarget(room, reports, skip, outage = false) {
 	let fallback;
 	const seats = [...room.members.values()].filter((m) => m.lease).length;
 	for (const plan of pendingPlans(room.meta)) {
-		if (!plan.ready || plan.until <= Date.now() || plan.to === skip) continue;
+		if (!plan.ready || plan.to === skip || !currentPlan(room, plan)) continue;
 		const n = reports.find((x) => x.id === plan.to);
 		if (
 			n?.verified &&
