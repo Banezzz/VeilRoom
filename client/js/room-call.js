@@ -1277,6 +1277,8 @@ export function createRoomCall(room, render, available) {
 				}
 			},
 			canReceiveScreen: (id) => presentingNow(id),
+			presentationActive: () =>
+				!!(controller.state?.presenter || controller.state?.presenters?.length),
 			onScreen(id, stream) {
 				if (w && !w.active) {
 					w.screens.set(id, stream);

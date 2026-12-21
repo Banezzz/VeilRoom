@@ -274,6 +274,7 @@ export function networkMonitor({
 	onPublishing,
 	onReceiving,
 	conferenceSize,
+	presentationActive = () => false,
 	onPressure,
 	onInterruption,
 	mesh = false,
@@ -338,6 +339,13 @@ export function networkMonitor({
 		if (role === 'camera') {
 			cap.maxBitrate = Math.min(cap.maxBitrate, size >= 12 ? 320000 : 450000);
 			cap.maxFramerate = Math.min(cap.maxFramerate, 15);
+			if (presentationActive() && !mesh) {
+				// Reserve headroom for display keyframes on every uplink. Keep
+				// the negotiated speaker track and restore detail on withdrawal.
+				cap.maxBitrate = Math.min(cap.maxBitrate, size >= 12 ? 48000 : 80000);
+				cap.maxFramerate = Math.min(cap.maxFramerate, 8);
+				cap.scaleResolutionDownBy = Math.max(2, cap.scaleResolutionDownBy);
+			}
 			if (restartTimer && fastStart()) {
 				cap.maxBitrate = Math.min(cap.maxBitrate, 80000);
 				cap.maxFramerate = Math.min(cap.maxFramerate, 8);
@@ -535,16 +543,22 @@ export function networkMonitor({
 			documentMode = documentPriority;
 			return apply();
 		},
-		beginPresentation(resuming = false) {
-			resumingScreen = resuming || level === 2;
+		beginPresentation(resuming = false, publishing = false) {
+			// Late regional subscribers need a decodable picture after the
+			// initial burst. Stage the first resolution increase during join.
+			const starting = publishing && !resuming && adaptiveDisplay();
+			resumingScreen = resuming || starting || level === 2;
 			clearTimeout(restartTimer);
 			restartTimer = undefined;
 			// Restore the normal adaptive profile even if getStats is unavailable.
-			if (resuming && adaptiveDisplay()) {
-				restartTimer = setTimeout(() => {
-					restartTimer = undefined;
-					apply();
-				}, 2500);
+			if ((resuming || starting) && adaptiveDisplay()) {
+				restartTimer = setTimeout(
+					() => {
+						restartTimer = undefined;
+						apply();
+					},
+					starting ? 1750 : 2500
+				);
 			}
 			warmingScreen = 3;
 		},

@@ -308,3 +308,36 @@ it('bounds the simultaneous restart burst and restores the camera independently 
 		monitor.close();
 	}
 });
+
+it('budgets the active speaker in place for a large presentation and restores it on withdrawal', async () => {
+	vi.useFakeTimers();
+	let sharing = true;
+	const sender = {
+		track: { getSettings: () => ({ width: 640, height: 360 }) },
+		getParameters: () => ({ encodings: [{}] }),
+		setParameters: vi.fn().mockResolvedValue(undefined),
+	};
+	const display = { getSettings: () => ({ width: 1280, height: 720 }) };
+	const monitor = networkMonitor({
+		conferenceSize: () => 16,
+		presentationActive: () => sharing,
+		links: () => [{ outgoing: [{ role: 'camera', transceiver: { sender } }] }],
+	});
+	try {
+		monitor.beginPresentation(false, true);
+		expect(monitor.initial('screen', display).scaleResolutionDownBy).toBe(2.5);
+		await monitor.apply();
+		const current = () => sender.setParameters.mock.lastCall[0].encodings[0];
+		expect(current()).toMatchObject({ maxBitrate: 48000, scaleResolutionDownBy: 2 });
+		await vi.advanceTimersByTimeAsync(1800);
+		expect(monitor.initial('screen', display).scaleResolutionDownBy).toBe(2);
+		await monitor.setQuality('high');
+		expect(current().maxBitrate).toBeGreaterThan(320000);
+		sharing = false;
+		await monitor.setQuality('auto');
+		expect(current()).toMatchObject({ maxBitrate: 320000, scaleResolutionDownBy: 1 });
+	} finally {
+		monitor.close();
+		vi.useRealTimers();
+	}
+});

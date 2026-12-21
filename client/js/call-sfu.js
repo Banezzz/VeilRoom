@@ -247,6 +247,7 @@ export async function createSFU({
 	standby = false,
 	onPublishing,
 	canReceiveScreen = () => true,
+	presentationActive = () => false,
 	signal: parent,
 	onStream,
 	onError,
@@ -357,6 +358,7 @@ export async function createSFU({
 		},
 	});
 	const monitor = networkMonitor({
+		presentationActive,
 		onInterruption,
 		conferenceSize: () =>
 			publisher?.selfHosted ? Math.max(peers.size + 1, rosterSize?.() || 0) : 0,
@@ -519,7 +521,8 @@ export async function createSFU({
 		if (!media.length) return;
 		if (!publisher) publisher = await openTransport('publish', retryPath);
 		const { pc, api, sessionId } = publisher;
-		if (media.some(([role]) => role === 'screen')) monitor.beginPresentation(standby || parallel);
+		if (media.some(([role]) => role === 'screen'))
+			monitor.beginPresentation(standby || parallel, true);
 		// Separate encoded senders have separate authenticated frame counters and
 		// keys. The low track always uses the already filtered camera source.
 		const camera = media.find(([role]) => role === 'camera');
@@ -784,12 +787,21 @@ export async function createSFU({
 			[...peers.entries()].some(
 				([id, t]) => canReceiveScreen(id) && [...t.values()].some((e) => e.role === 'screen')
 			);
+		// All auto senders lower the speaker budget while presenting. Keep
+		// the negotiated layer rather than renegotiating on every RTT spike.
+		const holdLayer = quality === 'auto' && presentationActive() && peers.size >= 7;
 		for (const [id, tracks] of peers) {
+			const currentLayer =
+				holdLayer && focused === id
+					? [...tracks.values()].find(
+							(t) => ['camera', 'preview'].includes(t.role) && subscriptions.has(t.tag)
+						)
+					: undefined;
 			const small =
 				[...tracks.values()].some((t) => t.role === 'preview') &&
 				(quality === 'low' ||
 					quality === 'eco' ||
-					pressure === 2 ||
+					(currentLayer ? currentLayer.role === 'preview' : pressure === 2 || holdLayer) ||
 					// The speaker view already limits cameras to a single track.
 					// Switching its layer on share start/stop serializes an
 					// unnecessary close before every screen negotiation.
@@ -998,6 +1010,9 @@ export async function createSFU({
 				scheduleRefresh();
 			},
 			refreshSubscriptions() {
+				// Adapt outgoing cameras in place rather than waiting for every
+				// receiver to close one subscription and open another.
+				void monitor.apply();
 				// Immediately detach a revoked presenter's tracks even when the
 				// SFU is still processing a previous SDP exchange.
 				const desired = desiredTracks();
