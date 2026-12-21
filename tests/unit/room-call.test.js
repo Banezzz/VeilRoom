@@ -706,3 +706,52 @@ describe('audio-only meeting boundaries', () => {
 		expect(chat.sendCallSignal).not.toHaveBeenCalled();
 	});
 });
+
+it('exchanges the fresh hello while opening a cold SFU and accepts only the current targeted publication', async () => {
+	const { call, chat, join, directory } = example({ connection: 'sfu' });
+	const next = Promise.withResolvers();
+	const make = () => ({
+		add: vi.fn(),
+		addMany: vi.fn(),
+		receive: vi.fn(),
+		close: vi.fn(),
+		setQuality() {},
+		setVisible() {},
+	});
+	const old = make(),
+		current = make();
+	vi.mocked(createSFU).mockClear().mockResolvedValueOnce(old).mockReturnValueOnce(next.promise);
+	try {
+		await call.actions.join({ mode: 'sfu', accessCode: 'test', listenOnly: true });
+		join('bob');
+		const r = directory.rooms.get('test'),
+			before = r.meta.meetingId;
+		const peer = { ...hello(), mode: 'sfu', meetingId: before };
+		call.receive('bob', peer);
+		createSFU.mock.calls[0][0].onStream('bob', { active: true });
+		const previous = chat.sendCallSignal.mock.calls.at(-1)[1].session;
+		r.meta.mediaRoute = 'n1';
+		expect(directory.migrate('test', before, 'n1', 'n2', 'unreachable')).toBe(true);
+		const meetingId = r.meta.meetingId;
+		const target = chat.sendCallSignal.mock.calls.find(
+			([, m]) => m.type === 'hello' && m.meetingId === meetingId
+		)?.[1].session;
+		expect(target).toBeTruthy();
+		expect(target).not.toBe(previous);
+		const remote = { ...peer, session: crypto.randomUUID(), meetingId };
+		call.receive('bob', remote);
+		const data = { sessionId: 'd'.repeat(64), tracks: [] };
+		const msg = { ...remote, type: 'sfu', target, data };
+		call.receive('bob', msg);
+		for (const invalid of [{ target: previous }, { session: peer.session }, { meetingId: before }])
+			call.receive('bob', { ...msg, ...invalid, data: { sessionId: 'e'.repeat(64), tracks: [] } });
+		expect(current.receive).not.toHaveBeenCalled();
+		next.resolve(current);
+		await vi.waitFor(() => expect(current.receive).toHaveBeenCalledTimes(1));
+		expect(current.receive).toHaveBeenCalledWith('bob', data);
+		expect(current.addMany).toHaveBeenCalledTimes(1);
+	} finally {
+		next.resolve(current);
+		call.actions.leave();
+	}
+});

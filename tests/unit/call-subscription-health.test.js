@@ -308,3 +308,79 @@ it('bounds the simultaneous restart burst and restores the camera independently 
 		monitor.close();
 	}
 });
+
+it('budgets the active speaker in place for a large presentation and restores it on withdrawal', async () => {
+	vi.useFakeTimers();
+	let sharing = true;
+	const sender = {
+		track: { getSettings: () => ({ width: 640, height: 360 }) },
+		getParameters: () => ({ encodings: [{}] }),
+		setParameters: vi.fn().mockResolvedValue(undefined),
+	};
+	const display = { getSettings: () => ({ width: 1280, height: 720 }) };
+	const monitor = networkMonitor({
+		conferenceSize: () => 16,
+		presentationActive: () => sharing,
+		links: () => [{ outgoing: [{ role: 'camera', transceiver: { sender } }] }],
+	});
+	try {
+		monitor.beginPresentation(false, true);
+		expect(1280 / monitor.initial('screen', display).scaleResolutionDownBy).toBe(384);
+		await monitor.apply();
+		const current = () => sender.setParameters.mock.lastCall[0].encodings[0];
+		expect(current()).toMatchObject({ maxBitrate: 64000, scaleResolutionDownBy: 4 });
+		await vi.advanceTimersByTimeAsync(1500);
+		expect(monitor.initial('screen', display).scaleResolutionDownBy).toBe(2.5);
+		await vi.advanceTimersByTimeAsync(1100);
+		expect(monitor.initial('screen', display).scaleResolutionDownBy).toBe(2);
+		await monitor.setQuality('high');
+		expect(current().maxBitrate).toBeGreaterThan(320000);
+		sharing = false;
+		await monitor.setQuality('auto');
+		expect(current()).toMatchObject({ maxBitrate: 320000, scaleResolutionDownBy: 1 });
+	} finally {
+		monitor.close();
+		vi.useRealTimers();
+	}
+});
+
+it('keeps a 30 kbps presentation moving and rejects a single bandwidth spike as a recovery', async () => {
+	vi.useFakeTimers();
+	let targetBitrate = 30000;
+	const pc = {
+		connectionState: 'connected',
+		getStats: async () =>
+			new Map([
+				['send', { id: 'send', type: 'outbound-rtp', kind: 'video', mid: '4', targetBitrate }],
+			]),
+	};
+	const track = { getSettings: () => ({ width: 1280, height: 720 }) };
+	const sender = {
+		track,
+		getParameters: () => ({ encodings: [{}] }),
+		setParameters: vi.fn().mockResolvedValue(undefined),
+	};
+	const monitor = networkMonitor({
+		links: () => [{ pc, outgoing: [{ role: 'screen', transceiver: { mid: '4', sender } }] }],
+		conferenceSize: () => 16,
+	});
+	const width = () => 1280 / monitor.initial('screen', track).scaleResolutionDownBy;
+	try {
+		await monitor.setQuality('auto', true);
+		monitor.beginPresentation(true);
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(width()).toBe(320);
+		targetBitrate = 375000;
+		await vi.advanceTimersByTimeAsync(2500);
+		expect(width()).toBe(320);
+		targetBitrate = 95000;
+		await vi.advanceTimersByTimeAsync(2500);
+		expect(width()).toBe(320);
+		targetBitrate = 375000;
+		await vi.advanceTimersByTimeAsync(7500);
+		expect(width()).toBe(1280);
+	} finally {
+		monitor.close();
+		vi.useRealTimers();
+	}
+});

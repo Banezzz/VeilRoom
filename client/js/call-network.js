@@ -274,6 +274,7 @@ export function networkMonitor({
 	onPublishing,
 	onReceiving,
 	conferenceSize,
+	presentationActive = () => false,
 	onPressure,
 	onInterruption,
 	mesh = false,
@@ -302,6 +303,11 @@ export function networkMonitor({
 	// empty congestion window. Bound the initial burst independently of
 	// the longer adaptive screen recovery, including before the first SDP.
 	let restartTimer;
+	let detailTimer;
+	// Bandwidth can collapse after ICE becomes connected. Keep a distinct
+	// low tier until two successive samples can sustain the larger picture.
+	let tightDisplay = false;
+	let recoveredDisplay = 0;
 	// Use the same threshold for the handoff keyframe and the automatic screen budget.
 	const displaySeats = 8;
 	const adaptiveDisplay = () => !mesh && quality === 'auto' && conferenceSize?.() >= displaySeats;
@@ -331,13 +337,31 @@ export function networkMonitor({
 				: warmingScreen || level === 2
 					? 960
 					: 1280;
-			const width = restartTimer && fastStart() ? 512 : target;
+			const width = tightDisplay
+				? documentMode
+					? 320
+					: 288
+				: restartTimer && fastStart()
+					? detailTimer
+						? 384
+						: 512
+					: target;
 			cap.scaleResolutionDownBy = Math.max(1, longest / width);
 			if (warmingScreen) cap.maxBitrate = Math.min(cap.maxBitrate, 520000);
 		}
 		if (role === 'camera') {
 			cap.maxBitrate = Math.min(cap.maxBitrate, size >= 12 ? 320000 : 450000);
 			cap.maxFramerate = Math.min(cap.maxFramerate, 15);
+			if (presentationActive() && !mesh) {
+				// Reserve headroom for display keyframes on every uplink. Keep
+				// the negotiated speaker track and restore detail on withdrawal.
+				cap.maxBitrate = Math.min(cap.maxBitrate, size >= 12 ? 64000 : 80000);
+				cap.maxFramerate = Math.min(cap.maxFramerate, 8);
+				const source = track?.getSettings?.();
+				const longest = Math.max(source?.width || 0, source?.height || 0);
+				const reduced = Math.min(size >= 12 ? 4 : 2, longest / 160);
+				cap.scaleResolutionDownBy = Math.max(cap.scaleResolutionDownBy, reduced);
+			}
 			if (restartTimer && fastStart()) {
 				cap.maxBitrate = Math.min(cap.maxBitrate, 80000);
 				cap.maxFramerate = Math.min(cap.maxFramerate, 8);
@@ -385,7 +409,8 @@ export function networkMonitor({
 									);
 							}
 							params.degradationPreference =
-								!documentMode && (fastStart() || sender.track.contentHint === 'motion')
+								(tightDisplay && adaptiveDisplay()) ||
+								(!documentMode && (fastStart() || sender.track.contentHint === 'motion'))
 									? 'maintain-framerate'
 									: 'maintain-resolution';
 						}
@@ -409,6 +434,7 @@ export function networkMonitor({
 			let sendLevel = 0;
 			let active = false;
 			let displayLimited = false;
+			let displayBudget;
 			let receiveLevel, poorLink;
 			let urgentReceive = false;
 			let uplink = 0,
@@ -445,6 +471,8 @@ export function networkMonitor({
 							report.targetBitrate < (fastStart() ? 320000 : 240000)
 						)
 							displayLimited = true;
+						if (adaptiveDisplay() && report?.targetBitrate > 0)
+							displayBudget = report.targetBitrate;
 						if (report?.frameWidth && report.frameHeight)
 							onPublishing?.({
 								width: report.frameWidth,
@@ -474,6 +502,13 @@ export function networkMonitor({
 				report.quality = ratings.at(Math.max(ratings.indexOf(report.quality), sendLevel));
 				onQuality?.(id, report);
 			}
+			if (displayBudget !== undefined) {
+				const tight = tightDisplay;
+				if (displayBudget < 125000) tightDisplay = true;
+				recoveredDisplay = tightDisplay && displayBudget >= 225000 ? recoveredDisplay + 1 : 0;
+				if (recoveredDisplay >= 2) tightDisplay = false;
+				if (tight !== tightDisplay) apply();
+			}
 			if (displayLimited && !fastStart()) {
 				resumingScreen = true;
 				warmingScreen = 3;
@@ -488,7 +523,14 @@ export function networkMonitor({
 			// Changing layers involves two SDP exchanges, so require six stable
 			// receive samples before upgrading. Sender adaptation remains faster.
 			const large = (conferenceSize?.() || 0) >= 12;
-			if (onPressure && large && receiveLevel !== undefined) {
+			if (onPressure && large && presentationActive() && adaptiveDisplay()) {
+				// The display and the microphone share this receive transport.
+				// Its pressure is not a camera-only sample. Keep adapting the
+				// sender immediately, but re-evaluate the receiver layer with
+				// fresh measurements after withdrawal.
+				stableReceive = 0;
+				lastPoor = undefined;
+			} else if (onPressure && large && receiveLevel !== undefined) {
 				if (receiveLevel === 2) stableReceive = 0;
 				else if (stableReceive < 6) stableReceive++;
 				const confirmed = poorLink && (urgentReceive || lastPoor === poorLink);
@@ -535,12 +577,27 @@ export function networkMonitor({
 			documentMode = documentPriority;
 			return apply();
 		},
-		beginPresentation(resuming = false) {
-			resumingScreen = resuming || level === 2;
+		beginPresentation(resuming = false, publishing = false) {
+			// Late regional subscribers need a decodable picture after the
+			// initial burst. Stage the first resolution increase during join.
+			tightDisplay = false;
+			recoveredDisplay = 0;
+			const starting = publishing && !resuming && adaptiveDisplay();
+			resumingScreen = resuming || starting || level === 2;
 			clearTimeout(restartTimer);
+			clearTimeout(detailTimer);
+			detailTimer = undefined;
 			restartTimer = undefined;
 			// Restore the normal adaptive profile even if getStats is unavailable.
-			if (resuming && adaptiveDisplay()) {
+			if (starting) {
+				// Let nearby and distant receivers acquire successive sizes
+				// instead of sending one large burst to a cold decoder.
+				detailTimer = setTimeout(() => {
+					detailTimer = undefined;
+					apply();
+				}, 1350);
+			}
+			if ((resuming || starting) && adaptiveDisplay()) {
 				restartTimer = setTimeout(() => {
 					restartTimer = undefined;
 					apply();
@@ -554,6 +611,8 @@ export function networkMonitor({
 		close() {
 			closed = true;
 			clearTimeout(restartTimer);
+			clearTimeout(detailTimer);
+			detailTimer = undefined;
 			clearInterval(interval);
 			stopWatch?.();
 		},
