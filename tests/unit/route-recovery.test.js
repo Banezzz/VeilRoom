@@ -503,3 +503,18 @@ it('does not restart an ongoing outage check when a repair is denied on the same
 	expect(log.filter((id) => id === 'n1')).toHaveLength(2);
 	await Promise.all([check, failure]);
 });
+
+it.each([false, true])(
+	'checks a slow failed primary without serializing a cold start (recovered %s)',
+	async (recovered) => {
+		const { room, log, alarm, frames } = fixture('sfu', { lag: true, healthy: true, recovered });
+		const run = alarm();
+		await vi.advanceTimersByTimeAsync(1010);
+		expect(room.meta.mediaRoute).toBe('n1');
+		await vi.advanceTimersByTimeAsync(230);
+		expect(room.meta.mediaRoute).toBe(recovered ? 'n1' : 'n3');
+		expect(log.filter((n) => n === 'n1')).toHaveLength(2);
+		if (!recovered) expect(frames.get(a).event).toMatchObject({ type: 'reroute', parallel: true });
+		await run;
+	}
+);

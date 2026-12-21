@@ -88,9 +88,11 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 	const warm = reserves.filter((n) => readyIds.includes(n.id));
 	// A signed UDP health request may itself spend one second waiting for
 	// the failed path. Stagger two independent observations by start time.
-	// Restrict speculation to a single primary and at most two ready spares
+	// Restrict speculation to one primary and at most two candidates
 	// so the Worker stays below its concurrent outbound connection limit.
-	const overlap = current.length === 1 && warm.length > 0 && warm.length <= 2;
+	// Cold SFU routes need the same protection against serialized timeouts.
+	const candidates = warm.length ? warm : reserves;
+	const overlap = kind === 'sfu' && current.length === 1 && candidates.length <= 2;
 	let initial;
 	const first = inspectPool(current, { scope, timeoutMs: 1050 }).then((rows) => {
 		initial = rows;
@@ -106,7 +108,7 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 		if (!active() || (initial && !initial.some(failed))) return [[], []];
 		return Promise.all([
 			inspectPool(current, { scope, timeoutMs: 1400, concurrency: 3 }),
-			inspectPool(warm.length ? warm : reserves, {
+			inspectPool(candidates, {
 				scope,
 				timeoutMs: warm.length ? 2000 : 1800,
 				concurrency: Math.max(2, 5 - current.length),
