@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-VeilRoom (`v3.8.4`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
+VeilRoom (`v3.8.5`) supports ephemeral encrypted chat, audio-only meetings and video calls. Browsers use `@noble/*` for hybrid peer and relay handshakes and Web Crypto for encoded media. The relay handles routing metadata, authenticated meeting control and ciphertext. It has no access to plaintext chat, media keys or media content.
 
 ## Project identity and compatibility
 
@@ -72,7 +72,7 @@ SERVER (two deployment options)
 
 Ensure initial same-gateway TCP only applies to opted-in private video seats with signed capacity. Exercise post-share fullscreen and manual layout restoration. Use the isolated Docker capacity lab for 10 and 16 callers. A nominated pair alone is insufficient. Check 240 directed audio paths and gallery video, 15 changing shared images and 15 presentation audio paths, two consecutive outages and zero sessions after departure. Keep spare, recovery and repair request windows distinct, bound per-seat openings and verify retirement against the live session owner. Additional worker threads share only encrypted RTP. Test usage, mute and leave paths when changing the scheduler.
 
-### Security Model (Full-Stack Post-Quantum v3.8.4)
+### Security Model (Full-Stack Post-Quantum v3.8.5)
 
 VeilRoom strictly separates peer-to-peer content encryption from relay signaling, using audited `@noble/*` pure-JS cryptography on both layers:
 

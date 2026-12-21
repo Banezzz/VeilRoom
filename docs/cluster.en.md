@@ -139,6 +139,12 @@ To exercise a larger TURN pool, add `--turn-bps 60000000 --turn-max-bps 600000` 
 
 ## Private media fast failover
 
+Without a ready standby, clients negotiate new transports. A self-hosted SFU with a single primary and at most two candidates may overlap its independent failure checks even on a cold start. Both must confirm the same failing path. Signature and capacity checks still apply, and split routes still check the bridges.
+
+Old and new sessions can overlap during a regional move. Planned moves follow primary capacity checks. A preparation deadline alone does not grant extra recovery TURN capacity. When the first placement check finds all ingress nodes busy, a later routine sample can qualify a spare. The controller does not repeat an issued placement for the same roster and measurements.
+
+During automatic-quality presentation recovery in self-hosted meetings of eight or more, the main camera uses a smaller initial budget and the display starts at up to 512 pixels on its long edge. This reduces competition between keyframes. After 2.5 seconds normal adaptation resumes. Initial negotiation honors manual quality and document preferences. Recovery time depends on bandwidth, loss, path length and browser encoder behavior.
+
 The lab starts timing at the outage request. It immediately stops only the disposable UDP forwarding container owned by this run. Earlier results included a one-second grace period for the placeholder process. Recovery retains the full-window `mediaMs` and `completeMs` checks and adds `playbackMs` and `playbackHeldMs`. The additional check compares each new track on the new path against its first usable sample. Every endpoint must show progressing audio energy, decoded frames and playback clocks, with changing screen markers. A first frame, a connected transport or buffered media on the retired path cannot qualify by itself. The original comparison across roughly 1.6 seconds must still pass.
 
 After consolidation onto a faster gateway the controller checks spare placement again. It can reorder reservations so the second spare meets the stricter capacity threshold.

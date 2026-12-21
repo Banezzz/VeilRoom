@@ -651,7 +651,8 @@ export async function handleCallRequest(request, env, url, room) {
 		} else if (!validBody(action, body)) return fail(400);
 		const meta = room.mediaMeta(ticket);
 		const plan = meta?.preparing;
-		const standby = plan?.reason === 'standby' && plan.id === ticket.meetingId;
+		const preparing = plan?.id === ticket.meetingId;
+		const standby = preparing && plan.reason === 'standby';
 		const shortTurn = request.headers.get('X-VeilRoom-Turn') === 'short';
 		const assisted = standby && lease.receiveRelay && shortTurn && !lease.ready && !plan.ready;
 		if (
@@ -850,7 +851,10 @@ export async function handleCallRequest(request, env, url, room) {
 							selfHosted: true,
 							relayAvailable: node.turn,
 							...(primaryRelay ? { primaryRelay: true } : {}),
-							...(node.turn && (assisted || (!standby && lease.recoveryUntil > Date.now()))
+							// Planned moves have a preparation deadline too. Only a live
+							// recovery may request the additional failover relay. Planned
+							// transports still use the normal verified primary budget.
+							...(node.turn && (assisted || (!preparing && lease.recoveryUntil > Date.now()))
 								? {
 										receiveRelay: true,
 										...(assisted && lease.publishRelay ? { publishRelay: true } : {}),

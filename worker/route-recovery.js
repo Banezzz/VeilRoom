@@ -88,9 +88,11 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 	const warm = reserves.filter((n) => readyIds.includes(n.id));
 	// A signed UDP health request may itself spend one second waiting for
 	// the failed path. Stagger two independent observations by start time.
-	// Restrict speculation to a single primary and at most two ready spares
+	// Restrict speculation to one primary and at most two candidates
 	// so the Worker stays below its concurrent outbound connection limit.
-	const overlap = current.length === 1 && warm.length > 0 && warm.length <= 2;
+	// Cold SFU routes need the same protection against serialized timeouts.
+	const candidates = warm.length ? warm : reserves;
+	const overlap = kind === 'sfu' && current.length === 1 && candidates.length <= 2;
 	let initial;
 	const first = inspectPool(current, { scope, timeoutMs: 1050 }).then((rows) => {
 		initial = rows;
@@ -106,7 +108,7 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 		if (!active() || (initial && !initial.some(failed))) return [[], []];
 		return Promise.all([
 			inspectPool(current, { scope, timeoutMs: 1400, concurrency: 3 }),
-			inspectPool(warm.length ? warm : reserves, {
+			inspectPool(candidates, {
 				scope,
 				timeoutMs: warm.length ? 2000 : 1800,
 				concurrency: Math.max(2, 5 - current.length),
@@ -173,7 +175,7 @@ export function retryStandby(room) {
 	return true;
 }
 
-// After a successful cascade, use the next regular health reports once.
+// After a successful cascade, use regular health reports until a reservation fits.
 // This does not bypass the placement cooldown or request extra probes.
 export function cascadeStandby(room, reports) {
 	const { meetingId, preparing, lastMove } = room.meta;
@@ -197,8 +199,13 @@ export function cascadeStandby(room, reports) {
 	const coverage = seats.reduce((sum, s) => sum + Object.keys(s.scores).length, 0);
 	const retry = retryStandby(room);
 	if (!retry && sameRoster && previous.coverage === coverage) return;
-	placed.set(room, { id: meetingId, count: seats.length, leases: new WeakSet(seats), coverage });
-	return standbyTarget(room, reports, retry);
+	const target = standbyTarget(room, reports, retry);
+	// Temporary load and overlapping old seats can make every candidate
+	// ineligible during the first health poll. Consume the placement only
+	// for an actual proposal or an explicitly scheduled retry.
+	if (target || retries.has(room) || retry)
+		placed.set(room, { id: meetingId, count: seats.length, leases: new WeakSet(seats), coverage });
+	return target;
 }
 
 // Only reserve a measured, verified private path with headroom for other rooms.

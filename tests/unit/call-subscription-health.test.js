@@ -259,3 +259,52 @@ it.each([
 		}
 	}
 );
+
+it('bounds the simultaneous restart burst and restores the camera independently of screen pressure', async () => {
+	vi.useFakeTimers();
+	const layers = (width) => ({
+		track: { getSettings: () => ({ width, height: (width * 9) / 16 }) },
+		getParameters: () => ({ encodings: [{}] }),
+		setParameters: vi.fn().mockResolvedValue(undefined),
+	});
+	const camera = layers(640),
+		screen = layers(1280);
+	const outgoing = [
+		{ role: 'camera', transceiver: { sender: camera, mid: '1' } },
+		{ role: 'screen', transceiver: { sender: screen, mid: '2' } },
+	];
+	const pc = {
+		connectionState: 'connected',
+		getStats: async () =>
+			new Map([
+				['tx', { id: 'tx', type: 'outbound-rtp', kind: 'video', mid: '2', targetBitrate: 136000 }],
+			]),
+	};
+	const monitor = networkMonitor({ links: () => [{ pc, outgoing }], conferenceSize: () => 16 });
+	try {
+		await monitor.setQuality('auto', true);
+		monitor.beginPresentation(true);
+		const cam = monitor.initial('camera', camera.track);
+		expect(640 / cam.scaleResolutionDownBy).toBe(320);
+		expect(cam.maxBitrate).toBeLessThan(150000);
+		expect(1280 / monitor.initial('screen', screen.track).scaleResolutionDownBy).toBe(512);
+		expect(monitor.initial('preview', camera.track).scaleResolutionDownBy).toBe(4);
+		await monitor.apply();
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(camera.setParameters.mock.lastCall[0].encodings[0]).toMatchObject({
+			scaleResolutionDownBy: 1,
+			maxBitrate: 150000,
+		});
+		expect(1280 / screen.setParameters.mock.lastCall[0].encodings[0].scaleResolutionDownBy).toBe(
+			768
+		);
+		monitor.beginPresentation(true);
+		await monitor.setQuality('high');
+		expect(monitor.initial('screen', screen.track)).toMatchObject({
+			maxBitrate: 2600000,
+			scaleResolutionDownBy: 1,
+		});
+	} finally {
+		monitor.close();
+	}
+});

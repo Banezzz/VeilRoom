@@ -298,6 +298,10 @@ export function networkMonitor({
 	// Explicit quality settings and mesh budgets remain user-controlled.
 	let warmingScreen = 0;
 	let resumingScreen = false;
+	// A handoff starts camera, preview and display keyframes on the same
+	// empty congestion window. Bound the initial burst independently of
+	// the longer adaptive screen recovery, including before the first SDP.
+	let restartTimer;
 	// Use the same threshold for the handoff keyframe and the automatic screen budget.
 	const displaySeats = 8;
 	const adaptiveDisplay = () => !mesh && quality === 'auto' && conferenceSize?.() >= displaySeats;
@@ -327,12 +331,18 @@ export function networkMonitor({
 				: warmingScreen || level === 2
 					? 960
 					: 1280;
-			cap.scaleResolutionDownBy = Math.max(1, longest / target);
+			const width = restartTimer && fastStart() ? 512 : target;
+			cap.scaleResolutionDownBy = Math.max(1, longest / width);
 			if (warmingScreen) cap.maxBitrate = Math.min(cap.maxBitrate, 520000);
 		}
 		if (role === 'camera') {
 			cap.maxBitrate = Math.min(cap.maxBitrate, size >= 12 ? 320000 : 450000);
 			cap.maxFramerate = Math.min(cap.maxFramerate, 15);
+			if (restartTimer && fastStart()) {
+				cap.maxBitrate = Math.min(cap.maxBitrate, 80000);
+				cap.maxFramerate = Math.min(cap.maxFramerate, 8);
+				cap.scaleResolutionDownBy = Math.max(2, cap.scaleResolutionDownBy);
+			}
 		}
 		if (role === 'preview') {
 			cap.maxBitrate = Math.min(cap.maxBitrate, size >= 12 ? 28000 : 48000);
@@ -527,6 +537,15 @@ export function networkMonitor({
 		},
 		beginPresentation(resuming = false) {
 			resumingScreen = resuming || level === 2;
+			clearTimeout(restartTimer);
+			restartTimer = undefined;
+			// Restore the normal adaptive profile even if getStats is unavailable.
+			if (resuming && adaptiveDisplay()) {
+				restartTimer = setTimeout(() => {
+					restartTimer = undefined;
+					apply();
+				}, 2500);
+			}
 			warmingScreen = 3;
 		},
 		initial: settingsFor,
@@ -534,6 +553,7 @@ export function networkMonitor({
 		forget: meter.forget,
 		close() {
 			closed = true;
+			clearTimeout(restartTimer);
 			clearInterval(interval);
 			stopWatch?.();
 		},

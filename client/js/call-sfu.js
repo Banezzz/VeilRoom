@@ -240,6 +240,8 @@ export async function createSFU({
 	onInterruption,
 	expectedTrack = () => true,
 	parallel = false,
+	initialQuality = 'auto',
+	initialDocumentMode = false,
 	recoveryPeers = 0,
 	rosterSize,
 	standby = false,
@@ -269,8 +271,8 @@ export async function createSFU({
 		focused = null;
 	let visible = true,
 		pressure = 0,
-		quality = 'auto',
-		documentPriority = false;
+		quality = initialQuality,
+		documentPriority = initialDocumentMode;
 	let relay,
 		relayRequest,
 		relayUntil = Infinity;
@@ -901,6 +903,8 @@ export async function createSFU({
 
 	try {
 		await waitFor(worker, 'message', () => ready, signal, 5000);
+		// Apply the existing room preferences before the first encoder is negotiated.
+		await monitor.setQuality(quality, documentPriority);
 		if (parallel) {
 			reserved = openTransport('subscribe');
 			reserved.catch(fail);
