@@ -5,6 +5,26 @@ import { getCurrentLanguage } from './util.i18n.js';
 import '../css/meeting-tools.css';
 import { icon, label, setText, tr } from './meeting-view-ui.js';
 
+// Hiding a fullscreen element does not exit the browser's top layer.
+// Keep the meeting itself fullscreen if the user expanded the whole stage.
+function exitHiddenSource(target, video) {
+	if (!target.hidden) return;
+	if (document.fullscreenElement === target) document.exitFullscreen().catch(() => {});
+	else if (video.webkitDisplayingFullscreen) {
+		try {
+			video.webkitExitFullscreen?.();
+		} catch {
+			// Native playback may have already ended during track teardown.
+		}
+	}
+}
+
+function showSource(target, video, visible) {
+	if (target.hidden === !visible) return;
+	target.hidden = !visible;
+	exitHiddenSource(target, video);
+}
+
 function makeTile() {
 	const tile = document.createElement('article');
 	tile.className = 'call-tile';
@@ -41,6 +61,7 @@ function makeTile() {
 		if (!fit.hidden && !e.sourceCapabilities?.firesTouchEvents) fit.click();
 	};
 	video.disableRemotePlayback = audio.disableRemotePlayback = true;
+	video.onfullscreenchange = () => exitHiddenSource(video, video);
 	fullscreen.onclick = () => {
 		if (video.requestFullscreen) video.requestFullscreen().catch(() => {});
 		else video.webkitEnterFullscreen?.();
@@ -160,6 +181,7 @@ export function createGallery(get, actions, onNetwork) {
 	const sharedVideo = content.querySelector('video');
 	const sharedAudio = content.querySelector('audio');
 	sharedVideo.disableRemotePlayback = sharedAudio.disableRemotePlayback = true;
+	share.onfullscreenchange = () => exitHiddenSource(share, sharedVideo);
 	let output = '';
 	let zoom = 1;
 	let primary;
@@ -314,7 +336,7 @@ export function createGallery(get, actions, onNetwork) {
 		const showScreen = next && requested === 'present';
 		if (next?.id !== presenter) zoomTo(1);
 		presenter = next?.id;
-		share.hidden = !showScreen;
+		showSource(share, sharedVideo, showScreen);
 		renderSources(sharing);
 		ink.render(state, showScreen ? next : null);
 		attach(sharedVideo, showScreen ? next.screenStream?.getVideoTracks()[0] : undefined);
@@ -391,7 +413,7 @@ export function createGallery(get, actions, onNetwork) {
 			const picture = p.video ? p.stream?.getVideoTracks()[0] : undefined;
 			attach(audio, p.local ? undefined : p.stream?.getAudioTracks()[0]);
 			attach(video, picture);
-			video.hidden = !picture;
+			showSource(video, video, picture);
 			fullscreen.hidden = !picture || !(video.requestFullscreen || video.webkitEnterFullscreen);
 			label(fullscreen, tr('fullscreen'));
 			pin.setAttribute('aria-pressed', String(p.id === state.pinned));

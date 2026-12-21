@@ -23,6 +23,8 @@ beforeEach(() => {
 });
 afterEach(() => {
 	document.body.replaceChildren();
+	Reflect.deleteProperty(document, 'fullscreenElement');
+	Reflect.deleteProperty(document, 'exitFullscreen');
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
@@ -92,4 +94,32 @@ it('restores all gallery cameras after manually returning to a presentation', ()
 	session.share(false);
 	expect(document.getElementById('call-stage').dataset.layout).toBe('grid');
 	expect(pictures()).toHaveLength(2);
+});
+
+it.each([
+	['#call-presentation', 1],
+	['#chat-container', 0],
+])('leaves fullscreen only for the removed presentation (%s)', (selector, calls) => {
+	const session = meeting();
+	session.share(true);
+	const exit = vi.fn(async () => {});
+	Object.defineProperties(document, {
+		fullscreenElement: { value: document.querySelector(selector), configurable: true },
+		exitFullscreen: { value: exit, configurable: true },
+	});
+	session.share(false);
+	expect(exit).toHaveBeenCalledTimes(calls);
+});
+
+it('exits a camera fullscreen when speaker mode detaches its picture', () => {
+	meeting();
+	const video = document.querySelector('.call-tile[data-peer=b] video');
+	const exit = vi.fn(async () => {});
+	Object.defineProperties(document, {
+		fullscreenElement: { value: video, configurable: true },
+		exitFullscreen: { value: exit, configurable: true },
+	});
+	click('speaker');
+	expect(video.srcObject).toBeNull();
+	expect(exit).toHaveBeenCalledOnce();
 });
