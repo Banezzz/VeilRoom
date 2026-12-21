@@ -698,6 +698,10 @@ export function createRoomCall(room, render, available) {
 		s.warming.delete(w.id);
 		clearWarm(s, [next.preparing]);
 		s.meetingId = w.id;
+		// Lost speech samples must not cause a second SDP exchange across
+		// every reserve. Explicit layout, pins and withdrawals still win.
+		if (w.standby) s.focusHoldUntil = Date.now() + 3200;
+		s.lastInterruption = 0;
 		clearTimeout(s.retryTimer);
 		s.token = w.token;
 		s.renew?.(s.token, w.remaining - (Date.now() - w.at));
@@ -791,7 +795,7 @@ export function createRoomCall(room, render, available) {
 					? true
 					: false;
 		const selected = s.focus
-			? selectSpeaker(s.peers.values(), s.selected, s.pinned, Date.now())
+			? selectSpeaker(s.peers.values(), s.selected, s.pinned, Date.now(), s.focusHoldUntil)
 			: null;
 		if (s.selected === selected) return;
 		s.selected = selected;
@@ -1160,6 +1164,7 @@ export function createRoomCall(room, render, available) {
 			return;
 		if (s.lastInterruption > Date.now() - 2500) return;
 		s.lastInterruption = Date.now();
+		if (s.standby && s.warming.size) s.focusHoldUntil = s.lastInterruption + 3000;
 		room.chat?.sendMeeting?.('budget', crypto.randomUUID(), { interruption: s.meetingId });
 	}
 	function waitForRoute(s, generation) {

@@ -121,6 +121,10 @@ it('retains pins and suppresses brief speaker bursts while preserving low layers
 	expect(selectSpeaker(people, 'a', null, 420)).toBe('a');
 	expect(selectSpeaker(people, 'a', null, 1300)).toBe('b');
 	expect(selectSpeaker(people, 'b', 'a', 1300)).toBe('a');
+	expect(selectSpeaker(people, 'a', null, 1300, 2000)).toBe('a');
+	expect(selectSpeaker(people, 'a', 'b', 1300, 2000)).toBe('b');
+	expect(selectSpeaker(people.slice(1), 'a', null, 1300, 2000)).toBe('b');
+	expect(selectSpeaker(people, 'a', null, 2000, 2000)).toBe('b');
 	expect(encoding('preview').maxBitrate).toBeLessThan(encoding('camera').maxBitrate);
 	expect(diagnosis({ uplinkLoss: 7 }, false)).toContain('Uplink');
 });
