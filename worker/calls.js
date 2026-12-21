@@ -21,6 +21,38 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 const REALTIME = 'https://rtc.live.cloudflare.com/v1';
 const MAX_SFU_SESSIONS = 6;
 const issuing = new WeakMap();
+// The first receivers join before the final room size is known. On an
+// opted-in video seat, check that the selected private gateway can afford
+// a full room and two allocations per credential. Never ask a different
+// gateway or consume the cloud budget. Share one lookup for the opening pair.
+const admissionChecks = new WeakMap();
+function initialTransport(node, lease) {
+	const saved = admissionChecks.get(lease);
+	if (saved?.node === node.id && saved.until > Date.now()) return saved.result;
+	const result = inspectNode(node, undefined, false, undefined, 1250)
+		.then(
+			(n) =>
+				n.verified &&
+				n.current?.measured &&
+				!n.maintenance &&
+				eligible(n, 'sfu') &&
+				eligible(n, 'turn') &&
+				n.maxSessions >= 64 &&
+				n.sessions + 3 <= n.maxSessions * 0.75 &&
+				n.mbps + 3 <= n.capacity * 0.75 &&
+				n.load < 0.75 &&
+				n.turnLoad < 0.75 &&
+				Number.isSafeInteger(n.turnSlots) &&
+				n.turnSlots >= 64 &&
+				n.turnSlots <= 96 &&
+				Number.isSafeInteger(n.turnLeases) &&
+				n.turnLeases >= 0 &&
+				(n.turnLeases + 1) * 2 <= n.turnSlots * 0.75
+		)
+		.catch(() => false);
+	admissionChecks.set(lease, { node: node.id, until: Date.now() + 5000, result });
+	return result;
+}
 // Reclaiming a live transport must not turn its concurrent limit into
 // unlimited creation. These windows are per server-issued seat, never per IP.
 const seatWindows = new WeakMap();
@@ -787,9 +819,19 @@ export async function handleCallRequest(request, env, url, room) {
 		if (node && !chargeSession(lease, standby)) return fail(429);
 		issuing.set(lease, pending + 1);
 		try {
-			const data = node
-				? await allocate('session')
-				: await upstream(path, method, env.SFU_APP_SECRET, undefined);
+			const checkPrimary =
+				node?.turn &&
+				node.sfu &&
+				shortTurn &&
+				ticket.mode === 'sfu' &&
+				lease.standby &&
+				!standby &&
+				!lease.retired &&
+				lease.sessions.length < 2;
+			const [data, primaryRelay] = await Promise.all([
+				node ? allocate('session') : upstream(path, method, env.SFU_APP_SECRET, undefined),
+				checkPrimary ? initialTransport(node, lease) : false,
+			]);
 			if (!isSession(data?.sessionId)) return fail(502);
 			if (room.activePermit(ticket) !== lease) {
 				// A late new session can race revocation of a whole generation.
@@ -804,6 +846,7 @@ export async function handleCallRequest(request, env, url, room) {
 					? {
 							selfHosted: true,
 							relayAvailable: node.turn,
+							...(primaryRelay ? { primaryRelay: true } : {}),
 							...(node.turn && (assisted || (!standby && lease.recoveryUntil > Date.now()))
 								? {
 										receiveRelay: true,

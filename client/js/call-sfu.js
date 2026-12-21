@@ -124,7 +124,7 @@ function tcpServers({ iceServers }) {
 	return servers;
 }
 
-async function connect(accessCode, signal, fail, relay, prepare, requireDuplex = false) {
+async function connect(accessCode, signal, fail, relay, prepare, requireDuplex = false, primary) {
 	const session = await request(accessCode, signal, null, 'new');
 	signal.throwIfAborted();
 	if (
@@ -134,16 +134,17 @@ async function connect(accessCode, signal, fail, relay, prepare, requireDuplex =
 	)
 		throw new Error('Invalid SFU session');
 	let prepared = false;
+	const setup = session.primaryRelay && primary ? primary : prepare;
 	if (
-		prepare &&
+		setup &&
 		!relay &&
 		session.selfHosted &&
-		session.receiveRelay &&
 		session.relayAvailable &&
-		(!requireDuplex || session.publishRelay)
+		((session.primaryRelay && primary) ||
+			(session.receiveRelay && (!requireDuplex || session.publishRelay)))
 	) {
 		try {
-			relay = await prepare(session);
+			relay = await setup(session);
 			signal.throwIfAborted();
 			prepared = true;
 		} catch {
@@ -511,7 +512,8 @@ export async function createSFU({
 				// room. Reuse the same grant, never ask for a second standby
 				// credential or attach capture before promotion.
 				!retryPath && (standby || preferTcp) ? relaySetup() : undefined,
-				!preferTcp
+				!preferTcp,
+				!standby && !retryPath && !voiceOnly ? prepareTcp : undefined
 			);
 		const { pc, api, sessionId } = publisher;
 		if (media.some(([role]) => role === 'screen')) monitor.beginPresentation(standby || parallel);
@@ -638,7 +640,9 @@ export async function createSFU({
 						signal,
 						recover,
 						currentRelay(),
-						!retryPath && relaySetup()
+						!retryPath && relaySetup(),
+						false,
+						!standby && !retryPath && !voiceOnly ? prepareTcp : undefined
 					);
 		}
 		const { pc, api } = subscriber;
@@ -910,7 +914,15 @@ export async function createSFU({
 	try {
 		await waitFor(worker, 'message', () => ready, signal, 5000);
 		if (parallel) {
-			reserved = connect(() => accessCode, signal, recover, currentRelay(), relaySetup());
+			reserved = connect(
+				() => accessCode,
+				signal,
+				recover,
+				currentRelay(),
+				relaySetup(),
+				false,
+				!voiceOnly ? prepareTcp : undefined
+			);
 			reserved.catch(fail);
 		}
 		await publish([...tracksByRole(stream, screenStream)]);
