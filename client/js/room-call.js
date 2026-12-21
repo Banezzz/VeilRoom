@@ -496,6 +496,15 @@ export function createRoomCall(room, render, available) {
 		if (!s) return;
 		fanout(s, 'setVisible', visible(s)).catch(() => fail(s, networkError()));
 	}
+	function measureRound(s) {
+		const token = s.token;
+		return measurePaths(
+			available.probes,
+			token,
+			s.abort.signal,
+			s.standby ? () => session === s && !s.suspended && s.token === token : undefined
+		);
+	}
 	function retest(s) {
 		if (
 			!s?.measure ||
@@ -508,7 +517,7 @@ export function createRoomCall(room, render, available) {
 			return;
 		s.lastProbe = Date.now();
 		s.retesting = true;
-		measurePaths(available.probes, s.token, s.abort.signal).finally(() => {
+		measureRound(s).finally(() => {
 			s.retesting = false;
 		});
 	}
@@ -689,6 +698,10 @@ export function createRoomCall(room, render, available) {
 		s.warming.delete(w.id);
 		clearWarm(s, [next.preparing]);
 		s.meetingId = w.id;
+		// Lost speech samples must not cause a second SDP exchange across
+		// every reserve. Explicit layout, pins and withdrawals still win.
+		if (w.standby) s.focusHoldUntil = Date.now() + 3200;
+		s.lastInterruption = 0;
 		clearTimeout(s.retryTimer);
 		s.token = w.token;
 		s.renew?.(s.token, w.remaining - (Date.now() - w.at));
@@ -782,7 +795,7 @@ export function createRoomCall(room, render, available) {
 					? true
 					: false;
 		const selected = s.focus
-			? selectSpeaker(s.peers.values(), s.selected, s.pinned, Date.now())
+			? selectSpeaker(s.peers.values(), s.selected, s.pinned, Date.now(), s.focusHoldUntil)
 			: null;
 		if (s.selected === selected) return;
 		s.selected = selected;
@@ -1151,6 +1164,7 @@ export function createRoomCall(room, render, available) {
 			return;
 		if (s.lastInterruption > Date.now() - 2500) return;
 		s.lastInterruption = Date.now();
+		if (s.standby && s.warming.size) s.focusHoldUntil = s.lastInterruption + 3000;
 		room.chat?.sendMeeting?.('budget', crypto.randomUUID(), { interruption: s.meetingId });
 	}
 	function waitForRoute(s, generation) {
@@ -1396,15 +1410,8 @@ export function createRoomCall(room, render, available) {
 				if (options.measure && available.probes) {
 					s.measure = true;
 					s.lastProbe = Date.now();
-					const partial = await measurePaths(available.probes, s.token, s.abort.signal);
+					await measureRound(s);
 					if (aborted()) return;
-					if (partial && s.standby) {
-						const retry = setTimeout(() => {
-							if (session === s && !aborted() && !s.suspended && s.token === ticket.token)
-								void measurePaths(available.probes, s.token, s.abort.signal);
-						}, 3500);
-						s.abort.signal.addEventListener('abort', () => clearTimeout(retry), { once: true });
-					}
 				}
 				s.totals = mediaTotals((bytes) => {
 					if (s.meetingId === controller.state?.meetingId) {

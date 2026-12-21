@@ -377,3 +377,113 @@ it('retains one authorized measurement retry for all 16 seats within the join mi
 		vi.useRealTimers();
 	}
 });
+
+it.each(['active', 'expired', 'left', 'opt-out'])(
+	'recovers once from a batch without any gateway answers for an eligible seat (%s)',
+	async (state) => {
+		vi.useFakeTimers();
+		try {
+			const config = env(),
+				{ room, tickets } = managedFixture(config);
+			const lease = [...room.meetings.rooms.get('room-sfu').members.values()][0].lease;
+			lease.standby = state !== 'opt-out';
+			const controller = new AbortController();
+			let gatewayRequests = 0;
+			const sdp = ['a=ice-ufrag:', 'a=ice-pwd:', 'a=fingerprint:sha-256 ']
+				.map((field, i) => field + offer[i])
+				.join('\r\n');
+			vi.stubGlobal(
+				'RTCPeerConnection',
+				class {
+					createDataChannel() {
+						return (this.dc = {
+							readyState: 'open',
+							send: (data) => queueMicrotask(() => this.dc.onmessage({ data })),
+						});
+					}
+					async createOffer() {
+						return { sdp };
+					}
+					async setLocalDescription() {}
+					async setRemoteDescription() {
+						this.dc.onopen();
+					}
+					close() {}
+				}
+			);
+			const reports = [];
+			vi.stubGlobal('fetch', async (url, init) => {
+				if (url.startsWith('/api/')) {
+					const values = JSON.parse(init.body).values;
+					if (url.endsWith('report')) reports.push(values);
+					return request(config, url.endsWith('report') ? '/report' : '', tickets.sfu[0], values);
+				}
+				if (++gatewayRequests <= 3) return new Response(null, { status: 503 });
+				return Response.json({
+					type: 'answer',
+					sdp: 'v=0\r\na=candidate:1 1 udp 1 10.0.0.2 51001 typ host\r\n',
+				});
+			});
+			await measurePaths(
+				3,
+				tickets.sfu[0],
+				controller.signal,
+				lease.standby ? () => state !== 'expired' : undefined
+			);
+			expect(reports).toEqual([[null, null, null]]);
+			expect(lease.scores).toBeUndefined();
+			if (state === 'left') controller.abort();
+			await vi.advanceTimersByTimeAsync(16000);
+			expect(gatewayRequests).toBe(state === 'active' ? 6 : 3);
+			if (state === 'active') {
+				expect(Object.keys(lease.scores)).toEqual(slots);
+				expect(reports).toHaveLength(2);
+			} else expect(lease.scores).toBeUndefined();
+		} finally {
+			vi.useRealTimers();
+		}
+	}
+);
+
+it.each([true, false])(
+	'limits a terminal ICE retry to one missing route for dual seats (dual %s)',
+	async (dual) => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		try {
+			const e = env(),
+				{ tickets, room } = managedFixture(e),
+				token = tickets.sfu[0];
+			const lease = [...room.meetings.rooms.get('room-sfu').members.values()][0].lease;
+			Object.assign(lease, { standby: true, dual });
+			const post = vi.fn(async () =>
+				Response.json({
+					type: 'answer',
+					sdp: 'v=0\r\na=candidate:1 1 udp 1 10.0.0.2 51001 typ host\r\n',
+				})
+			);
+			vi.stubGlobal('fetch', post);
+			const list = nodes.map(() => offer);
+			const start = () => request(e, '', token, list);
+			const report = (x) => request(e, '/report', token, x);
+			expect((await start()).ok).toBe(true);
+			expect((await report([null, [80, 0, 0], [90, 0, 0]])).ok).toBe(true);
+			const original = lease.sampledAt;
+			vi.advanceTimersByTime(7000);
+			expect((await (await start()).json()).answers.map(Boolean)).toEqual([true, false, false]);
+			const receipt = await (await report([null, null, null])).json();
+			expect(!!receipt.recheck).toBe(dual);
+			vi.advanceTimersByTime(4000);
+			if (dual) {
+				expect((await (await start()).json()).answers.map(Boolean)).toEqual([true, false, false]);
+				expect((await report([null, null, null])).ok).toBe(true);
+				vi.advanceTimersByTime(4000);
+			}
+			expect((await start()).status).toBe(403);
+			expect(post).toHaveBeenCalledTimes(dual ? 5 : 4);
+			expect(lease.sampledAt).toBe(original);
+			expect(Object.keys(lease.scores)).toEqual(['n2', 'n3']);
+		} finally {
+			vi.useRealTimers();
+		}
+	}
+);

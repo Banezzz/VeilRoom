@@ -48,12 +48,13 @@ function rank(q) {
 		(q.jitter || 0) * 5
 	);
 }
-export function selectSpeaker(peers, selected, pinned, now) {
+export function selectSpeaker(peers, selected, pinned, now, holdUntil = 0) {
 	const choices = Array.from(peers).filter((p) => p.video);
 	const current = choices.find((p) => p.id === selected);
 	const stable = choices.filter((p) => p.speaking && !p.muted && now - p.speakingSince >= 520);
 	return (
 		choices.find((p) => p.id === pinned)?.id ||
+		(now < holdUntil && current?.id) ||
 		stable.find((p) => p === current)?.id ||
 		stable[0]?.id ||
 		current?.id ||

@@ -43,7 +43,7 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 		return false;
 	};
 	const recent = previous?.meetingId === meetingId && Date.now() - previous.at < COOLDOWN;
-	if (recent && (!denied || previous.denied)) {
+	if (recent && (!denied || previous.denied || previous.outage)) {
 		if (live(previous) || previous.replaced) {
 			if (previous.deniedNode === deniedNode) previous.reporters.add(lease);
 			return;
@@ -81,33 +81,40 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 		(r.load >= 1 || r.mbps >= r.capacity || r.sessions >= r.maxSessions);
 	const failed = (r) => down(r) || blocked(r);
 	const started = Date.now();
-	const initial = await inspectPool(current, { scope, timeoutMs: 1050 });
-	const bad = new Set(initial.filter(failed).map((r) => r.id));
-	if (!bad.size || !active()) return;
-	// Confirm the same failure independently while checking reserve capacity.
-	// On inconclusive evidence leave the existing route and normal polling intact.
 	const reserves = nodes.filter((n) => !paths.has(n.id));
-	// A slow, unrelated candidate must not hold up a verified ready spare.
 	const readyIds = pendingPlans(room.meta)
-		.filter((p) => p.ready)
+		.filter((p) => p.ready && p.until > started)
 		.map((p) => p.to);
 	const warm = reserves.filter((n) => readyIds.includes(n.id));
-	const spareChecks = inspectPool(warm.length ? warm : reserves, {
-		scope,
-		// This runs in parallel with confirmation. An intercontinental reply
-		// can take longer than the initial outage probe, even on a live spare.
-		timeoutMs: warm.length ? 2000 : 1800,
-		concurrency: Math.max(2, 5 - current.length),
+	// A signed UDP health request may itself spend one second waiting for
+	// the failed path. Stagger two independent observations by start time.
+	// Restrict speculation to a single primary and at most two ready spares
+	// so the Worker stays below its concurrent outbound connection limit.
+	const overlap = current.length === 1 && warm.length > 0 && warm.length <= 2;
+	let initial;
+	const first = inspectPool(current, { scope, timeoutMs: 1050 }).then((rows) => {
+		initial = rows;
+		state.outage = rows.some(down);
+		return rows;
 	});
-	const [confirmed, spare] = await Promise.all([
-		(async () => {
-			const delay = 220 - (Date.now() - started);
-			if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
-			if (!active()) return [];
-			return inspectPool(current, { scope, timeoutMs: 1400, concurrency: 3 });
-		})(),
-		spareChecks,
-	]);
+	// A second alarm from an admission denial must not replace a
+	// confirmed outage while the signed standby replies are in flight.
+	const next = async () => {
+		if (!overlap) await first;
+		const delay = 220 - (Date.now() - started);
+		if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+		if (!active() || (initial && !initial.some(failed))) return [[], []];
+		return Promise.all([
+			inspectPool(current, { scope, timeoutMs: 1400, concurrency: 3 }),
+			inspectPool(warm.length ? warm : reserves, {
+				scope,
+				timeoutMs: warm.length ? 2000 : 1800,
+				concurrency: Math.max(2, 5 - current.length),
+			}),
+		]);
+	};
+	const [observations, [confirmed, spare]] = await Promise.all([first, next()]);
+	const bad = new Set(observations.filter(failed).map((r) => r.id));
 	if (!active() || !confirmed.some((r) => bad.has(r.id) && failed(r))) return;
 	const seats = [...room.members.values()].filter((m) => m.lease).length;
 	const fits = (r) =>
@@ -209,6 +216,32 @@ export function standbyTarget(room, reports, retry = false) {
 	if (seats.length < 2 || !seats.every((s) => s.warm && s.standby && s.until > Date.now() + 120000))
 		return;
 	const target = chooseStandby(room, reports, seats);
+	// A single-spare plan freezes the roster. Give a pending, authorized
+	// gap measurement one bounded opportunity to qualify another route.
+	// Never treat a missing score as connectivity or defer the active call.
+	if (target && !retry && seats.every((s) => s.dual)) {
+		const now = Date.now();
+		const candidates = reports.filter(
+			(n) =>
+				n.id !== target &&
+				!routeSet(room).has(n.id) &&
+				standbySeats(n, seats.length >= 12) >= seats.length
+		);
+		const pending = candidates.some((n) => {
+			const missing = seats.filter((s) => !Number.isFinite(s.scores?.[n.id]));
+			return (
+				missing.length > 0 &&
+				missing.every((s) => now < s.probeAt + 21000 && (s.probeRetryUntil > now || s.fillingGaps))
+			);
+		});
+		if (pending && !chooseStandby(room, candidates, seats)) {
+			retries.set(room, {
+				id: meta.meetingId,
+				at: Math.max(...seats.map((s) => (s.probeAt || 0) + 21000)),
+			});
+			return;
+		}
+	}
 	if (!target && !retry && reports.some((n) => !n.ok))
 		retries.set(room, { id: meta.meetingId, at: Date.now() + 20000 });
 	else retries.delete(room);
@@ -219,15 +252,38 @@ export function standbyTarget(room, reports, retry = false) {
 export function reserveStandby(meetings, channel, room, reports, first) {
 	const { meetingId, mediaRoute } = room.meta;
 	const seats = [...room.members.values()].map((m) => m.lease).filter(Boolean);
-	const alternate = seats.every((s) => s.dual)
-		? chooseStandby(
+	let alternate;
+	if (seats.every((s) => s.dual)) {
+		const large = seats.length >= 12;
+		const other = reports.filter((n) => n.id !== first);
+		alternate = chooseStandby(
+			room,
+			other.filter((n) => !large || standbySeats(n, true) >= seats.length),
+			seats
+		);
+		// A recently vacated route can still hold short TURN grants. If it
+		// fits only the first reservation, keep the more spacious gateway
+		// for the stricter second slot. Never reuse an active ingress.
+		if (
+			!alternate &&
+			large &&
+			standbySeats(
+				reports.find((n) => n.id === first),
+				true
+			) >= seats.length
+		) {
+			const used = routeSet(room);
+			const replacement = chooseStandby(
 				room,
-				reports.filter(
-					(n) => n.id !== first && (seats.length < 12 || standbySeats(n, true) >= seats.length)
-				),
+				other.filter((n) => !used.has(n.id)),
 				seats
-			)
-		: undefined;
+			);
+			if (replacement) {
+				alternate = first;
+				first = replacement;
+			}
+		}
+	}
 	// An idle TCP receive allocation costs an additional slot. Never
 	// displace another room or require a relay on a small gateway.
 	const assisted = new Map(

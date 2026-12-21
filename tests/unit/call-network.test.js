@@ -469,6 +469,11 @@ it('does not churn the private speaker layer during uplink spikes or short recov
 	try {
 		await vi.advanceTimersByTimeAsync(7500);
 		expect(onPressure).not.toHaveBeenCalled();
+		receive = 0.513;
+		await vi.advanceTimersByTimeAsync(2500);
+		receive = 0.244;
+		await vi.advanceTimersByTimeAsync(2500);
+		expect(onPressure).not.toHaveBeenCalled();
 		receive = 0.7;
 		await vi.advanceTimersByTimeAsync(2500);
 		expect(onPressure.mock.calls).toEqual([[2]]);
@@ -477,8 +482,40 @@ it('does not churn the private speaker layer during uplink spikes or short recov
 		expect(onPressure.mock.calls).toEqual([[2]]);
 		await vi.advanceTimersByTimeAsync(2500);
 		expect(onPressure.mock.calls).toEqual([[2], [0]]);
+		receive = 0.513;
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(onPressure.mock.calls).toEqual([[2], [0], [2]]);
 	} finally {
 		monitor.close();
 		vi.useRealTimers();
+	}
+});
+
+it('alarms promptly on simultaneous loss of a busy private conference without polling full stats', async () => {
+	vi.useFakeTimers();
+	let timestamp = 1;
+	const source = {
+		transceiver: { receiver: { getSynchronizationSources: () => [{ timestamp }] } },
+	};
+	const pc = { connectionState: 'connected', getStats: vi.fn() };
+	const notify = vi.fn();
+	const stop = watchReception(
+		() => [{ pc, incoming: Array(8).fill(source) }],
+		notify,
+		() => true
+	);
+	try {
+		for (let i = 0; i < 6; i++) {
+			timestamp += 120;
+			await vi.advanceTimersByTimeAsync(120);
+		}
+		expect(notify).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(490);
+		expect(notify).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(notify).toHaveBeenCalledTimes(1);
+		expect(pc.getStats).not.toHaveBeenCalled();
+	} finally {
+		stop();
 	}
 });

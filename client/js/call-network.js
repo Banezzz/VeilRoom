@@ -142,7 +142,13 @@ export function trafficMeter() {
 			results.set(id, report);
 		}
 		for (const report of results.values()) level = Math.max(level, severity(report));
-		return { level, results, uplinkLoss };
+		// A single RTT excursion during a layer change can be the cost of
+		// renegotiation itself. Loss, jitter and extreme RTT remain urgent.
+		const urgent =
+			rtt >= 650 ||
+			uplinkLoss >= 8 ||
+			[...results.values()].some((r) => r.loss >= 8 || r.jitter >= 85);
+		return { level, results, uplinkLoss, urgent };
 	}
 	return {
 		sample,
@@ -279,6 +285,7 @@ export function networkMonitor({
 	let improving = 0;
 	let selectedPressure = 0;
 	let stableReceive = 0;
+	let lastPoor;
 	let closed = false;
 	let reading = false;
 	let budget = 0;
@@ -392,7 +399,8 @@ export function networkMonitor({
 			let sendLevel = 0;
 			let active = false;
 			let displayLimited = false;
-			let receiveLevel;
+			let receiveLevel, poorLink;
+			let urgentReceive = false;
 			let uplink = 0,
 				availableKbps = 0,
 				uplinkLoss = 0,
@@ -405,7 +413,11 @@ export function networkMonitor({
 				active = true;
 				const stats = currentStats(raw, outgoing);
 				if (incoming.length) onReceiving?.(pc, stats, incoming);
-				const { level: score, results, uplinkLoss: loss } = meter.sample(stats, incoming);
+				const { level: score, results, uplinkLoss: loss, urgent } = meter.sample(stats, incoming);
+				if (incoming.length && score === 2) {
+					poorLink = pc;
+					urgentReceive ||= urgent;
+				}
 				if (incoming.length) receiveLevel = Math.max(receiveLevel ?? 0, score);
 				worst = Math.max(worst, score);
 				if (outgoing.length) {
@@ -469,11 +481,14 @@ export function networkMonitor({
 			if (onPressure && large && receiveLevel !== undefined) {
 				if (receiveLevel === 2) stableReceive = 0;
 				else if (stableReceive < 6) stableReceive++;
-				if ((receiveLevel === 2 || stableReceive >= 6) && selectedPressure !== receiveLevel) {
+				const confirmed = poorLink && (urgentReceive || lastPoor === poorLink);
+				lastPoor = poorLink;
+				if ((confirmed || stableReceive >= 6) && selectedPressure !== receiveLevel) {
 					selectedPressure = receiveLevel;
 					onPressure(selectedPressure);
 				}
 			} else if (!large) {
+				lastPoor = undefined;
 				stableReceive = 0;
 				if (selectedPressure !== level) {
 					selectedPressure = level;
@@ -500,7 +515,8 @@ export function networkMonitor({
 		}
 	}
 	const interval = setInterval(poll, 2500);
-	const stopWatch = onInterruption && watchReception(links, onInterruption);
+	const stopWatch =
+		onInterruption && watchReception(links, onInterruption, () => !mesh && conferenceSize?.() >= 8);
 	return {
 		apply,
 		setQuality(value, documentPriority = false) {
@@ -526,23 +542,30 @@ export function networkMonitor({
 
 // Detect transport silence without changing adaptation cadence. A missing
 // frame on a static slide is never by itself a reason to switch the room.
-export function watchReception(links, notify) {
+export function watchReception(links, notify, conference = () => false) {
 	const seen = new WeakMap();
 	let closed = false;
-	function sample(state, counter) {
+	function sample(state, counter, dense = false) {
 		const now = performance.now();
 		if (counter !== state.counter) {
+			// Fast alarms need an established sequence of frequent RTP updates.
+			// Static slides, sparse senders and getStats keep the normal grace.
+			state.frequent =
+				dense && now - state.last <= 200 ? Math.min(3, (state.frequent || 0) + 1) : 0;
 			state.counter = counter;
 			state.last = now;
 			state.signalled = false;
-		} else if (!state.signalled && now - state.last >= 720) {
+		} else if (
+			!state.signalled &&
+			now - state.last >= (dense && state.frequent === 3 ? 300 : 720)
+		) {
 			state.signalled = true;
 			notify();
 		}
 	}
 	// Use the receiver's last delivered packet where available. Avoid frequent
 	// full getStats() snapshots across every connection in a large audio mesh.
-	function tick({ pc, incoming }) {
+	function tick({ pc, incoming }, fast) {
 		if (!incoming?.length) return;
 		const state = seen.get(pc) || {};
 		seen.set(pc, state);
@@ -566,7 +589,7 @@ export function watchReception(links, notify) {
 			for (const source of receiver.getSynchronizationSources())
 				latest = Math.max(latest, source.timestamp);
 		}
-		if (latest > 0) return sample(state, latest);
+		if (latest > 0) return sample(state, latest, fast && incoming.length >= 7);
 		state.reading = true;
 		pc.getStats()
 			.then((stats) => {
@@ -581,17 +604,22 @@ export function watchReception(links, notify) {
 				state.reading = false;
 			});
 	}
-	const timer = setInterval(() => {
+	let timer;
+	function poll() {
+		if (closed) return;
+		const fast = conference();
+		timer = setTimeout(poll, fast ? 100 : 250);
 		for (const link of links()) {
 			try {
-				tick(link);
+				tick(link, fast);
 			} catch {
 				/* Diagnostics cannot end a call. */
 			}
 		}
-	}, 250);
+	}
+	timer = setTimeout(poll, 250);
 	return () => {
 		closed = true;
-		clearInterval(timer);
+		clearTimeout(timer);
 	};
 }

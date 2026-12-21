@@ -59,6 +59,11 @@ function fixture(mode = 'sfu', options = {}) {
 		const { nonce, payload } = JSON.parse(body);
 		expect(payload.op).toBe('health');
 		log.push(n.id);
+		if (options.lag && n.id === 'n1') {
+			const first = log.filter((id) => id === 'n1').length === 1;
+			await new Promise((resolve) => setTimeout(resolve, first ? 1000 : 830));
+			if (first || !options.recovered) return new Response(null, { status: 503 });
+		}
 		if (options.slowSpare && n.id === 'n3') {
 			await new Promise((resolve) => setTimeout(resolve, 1250));
 			signal.throwIfAborted();
@@ -427,4 +432,74 @@ it('offers one standby pass after a quality move without another measurement or 
 	vi.advanceTimersByTime(5500);
 	expect(retryStandby(room)).toBe(true);
 	expect(retryStandby(room)).toBe(false);
+});
+
+it.each([false, true])(
+	'overlaps slow independent checks for a ready spare without promoting on recovery (%s)',
+	async (recovered) => {
+		const { arm, room, alarm, log } = spareRoom({ lag: true, healthy: true, recovered });
+		const { prepare } = arm();
+		prepare(a);
+		prepare(b);
+		const run = alarm();
+		await vi.advanceTimersByTimeAsync(1010);
+		expect(room.meta.mediaRoute).toBe('n1');
+		await vi.advanceTimersByTimeAsync(250);
+		expect(log.filter((id) => id === 'n1')).toHaveLength(2);
+		expect(room.meta.mediaRoute).toBe(recovered ? 'n1' : 'n3');
+		await run;
+	}
+);
+
+it.each([true, false])(
+	'bounds dual reservation waiting when a late score arrives (%s)',
+	(arrives) => {
+		const { room, meetings } = spareRoom();
+		const reports = ['n2', 'n3'].map((id) => ({
+			id,
+			verified: true,
+			current: { measured: true },
+			ok: true,
+			sfu: true,
+			state: 'active',
+			load: 0.1,
+			capacity: 200,
+			mbps: 0,
+			maxSessions: 64,
+			sessions: 0,
+			ms: 20,
+			weight: 1,
+			loss: 0,
+			jitter: 0,
+		}));
+		for (const id of [a, b]) room.members.get(id).lease.dual = true;
+		const seat = room.members.get(a).lease;
+		delete seat.scores.n2;
+		seat.probeAt = Date.now() - 18000;
+		seat.probeRetryUntil = Date.now() + 4000;
+		expect(standbyTarget(room, reports)).toBeUndefined();
+		expect(retryStandby(room)).toBe(false);
+		vi.advanceTimersByTime(3200);
+		if (arrives) seat.scores.n2 = 32;
+		expect(retryStandby(room)).toBe(true);
+		const first = standbyTarget(room, reports, true);
+		expect(first).toBeTruthy();
+		expect(reserveStandby(meetings, 'room', room, reports, first)).toBe(true);
+		expect(Boolean(room.meta.alternate)).toBe(arrives);
+		if (!arrives) expect(room.meta.preparing.to).toBe('n3');
+	}
+);
+
+it('does not restart an ongoing outage check when a repair is denied on the same failed node', async () => {
+	const { room, meetings, env, arm, alarm, log } = spareRoom({ slowSpare: true });
+	const { prepare } = arm();
+	prepare(a);
+	prepare(b);
+	const check = alarm();
+	await vi.advanceTimersByTimeAsync(400);
+	const failure = checkInterruption(meetings, env, 'room', b, room.meta.meetingId, 'n1');
+	await vi.advanceTimersByTimeAsync(1500);
+	expect(room.meta.mediaRoute).toBe('n3');
+	expect(log.filter((id) => id === 'n1')).toHaveLength(2);
+	await Promise.all([check, failure]);
 });

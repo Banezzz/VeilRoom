@@ -33,6 +33,14 @@ export async function startProbes(nodes, ticket, lease, offers, save) {
 	lease.probed = true;
 	delete lease.probeRetryUntil;
 	const gaps = retry && !lease.retryEmpty;
+	const single = retry && lease.probeSingle;
+	delete lease.probeSingle;
+	delete lease.probePending;
+	if (gaps && !single && lease.dual && freshProbe(lease)) {
+		lease.probePending = nodes
+			.filter((n) => !Number.isFinite(lease.scores?.[n.id]))
+			.map((n) => n.id);
+	}
 	delete lease.retryEmpty;
 	lease.fillingGaps = retry;
 	if (!retry) lease.probeAt = now;
@@ -40,7 +48,8 @@ export async function startProbes(nodes, ticket, lease, offers, save) {
 	save();
 	const answers = await mapPool(nodes, 2300, async (n, i, timeout) => {
 		// An incomplete first measurement can only retry the missing nodes.
-		if (!timeout || (gaps && Number.isFinite(lease.scores?.[n.id]))) return null;
+		if (!timeout || (single && n.id !== single) || (gaps && Number.isFinite(lease.scores?.[n.id])))
+			return null;
 		try {
 			const d = await control(
 				n,
@@ -80,13 +89,9 @@ export function saveMeasurements(lease, values) {
 	delete lease.probeSlots;
 	const filling = lease.fillingGaps;
 	delete lease.fillingGaps;
-	if (
-		!filling &&
-		lease.standby &&
-		lease.probeAt &&
-		ids.some(Boolean) &&
-		!Object.keys(scores).length
-	) {
+	const pending = lease.probePending;
+	delete lease.probePending;
+	if (!filling && lease.standby && lease.probeAt && !Object.keys(scores).length) {
 		// No valid measurement. Preserve the old timestamp; a single retry
 		// may record real replies but cannot infer a score from a timeout.
 		lease.probeRetryUntil = Date.now() + 15000;
@@ -98,6 +103,15 @@ export function saveMeasurements(lease, values) {
 		if (freshProbe(lease)) {
 			Object.assign(lease.scores, scores);
 			Object.assign(lease.paths, paths);
+			// One terminal check of a single remaining gap. This consumes the
+			// existing retry quota, cannot renew old scores and cannot recurse.
+			if (pending && lease.standby && lease.dual) {
+				const missing = pending.filter((id) => !Number.isFinite(lease.scores[id]));
+				if (missing.length === 1 && Date.now() < lease.probeAt + 16000) {
+					lease.probeSingle = missing[0];
+					lease.probeRetryUntil = Date.now() + 7500;
+				}
+			}
 		}
 		return true;
 	}
