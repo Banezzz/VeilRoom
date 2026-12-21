@@ -232,6 +232,21 @@ function status(previous, current) {
 		tcpPublishers,
 	};
 }
+// Compare each new track with its earliest sample in the same rolling
+// window. Never use counters from the previous gateway or count a first
+// frame without subsequent decoded progress. Keep the full-window check.
+function firstOnRoute(history, current, route) {
+	return current.map((s, i) => {
+		const samples = history.filter((x) => x.route === route).map((x) => x.frames[i]);
+		const first = (role, v) => v && samples.map((x) => x[role]).find((x) => x?.id === v.id);
+		return {
+			audio: samples.flatMap((x) => x.audio),
+			video: samples.flatMap((x) => x.video),
+			screen: first('screen', s.screen),
+			tab: first('tab', s.tab),
+		};
+	});
+}
 const read = () => Promise.all(pages.map((p) => p.evaluate(sample, ingress)));
 async function stable(
 	label,
@@ -240,6 +255,8 @@ async function stable(
 	phase = label;
 	const all = count * (count - 1),
 		history = [];
+	const recovery = phase.startsWith('recovery-');
+	let playbackSince = 0;
 	let mediaSince = 0,
 		activeRoute = null,
 		since = 0,
@@ -251,7 +268,7 @@ async function stable(
 			t = Date.now();
 		// A blocked renderer cannot prove sustained playback during a gap.
 		if (history.length && t - history.at(-1).t > 2500) {
-			mediaSince = since = 0;
+			playbackSince = mediaSince = since = 0;
 			history.length = 0;
 		}
 		history.push({ frames, t });
@@ -259,9 +276,23 @@ async function stable(
 		current = status(history[0].frames, frames);
 		if (current.route && !linked) linked = t - start;
 		if (activeRoute !== current.route) {
-			mediaSince = since = 0;
+			playbackSince = mediaSince = since = 0;
 			activeRoute = current.route;
 		}
+		history.at(-1).route = current.route;
+		const progress =
+			recovery && current.route
+				? status(firstOnRoute(history, frames, current.route), frames)
+				: null;
+		if (
+			progress &&
+			progress.audio === all &&
+			progress.cameras === count &&
+			progress.screen === count - 1 &&
+			progress.tab === count - 1
+		)
+			playbackSince ||= t;
+		else playbackSince = 0;
 		const playing =
 			current.route &&
 			current.audio === all &&
@@ -274,8 +305,15 @@ async function stable(
 		if (playing) mediaSince ||= t;
 		else mediaSince = 0;
 		const pass = playing && current.spares.length >= minSpares;
-		if (t - lastLog > 4500) {
-			log('sample', { elapsed: t - start, ...current, http });
+		if (t - lastLog > 4500 || (recovery && t - start < 5000)) {
+			log('sample', {
+				elapsed: t - start,
+				...current,
+				http,
+				...(progress
+					? { playback: [progress.audio, progress.cameras, progress.screen, progress.tab] }
+					: {}),
+			});
 			lastLog = t;
 		}
 		if (pass) {
@@ -284,6 +322,12 @@ async function stable(
 				log('sustained', {
 					...current,
 					linkedMs: linked,
+					...(recovery
+						? {
+								playbackMs: playbackSince ? playbackSince - start : null,
+								playbackHeldMs: playbackSince ? t - playbackSince : 0,
+							}
+						: {}),
 					mediaMs: mediaSince - start,
 					completeMs: since - start,
 					heldMs: t - since,
@@ -291,7 +335,7 @@ async function stable(
 				return current;
 			}
 		} else since = 0;
-		await wait(430);
+		await wait(recovery && t - start < 5500 ? 120 : 430);
 	}
 	log('timeout', { ...current, http });
 	throw Error('media deadline');
@@ -325,7 +369,20 @@ async function run() {
 			.newPage({ locale: 'en-US', viewport: { width: 1440, height: 900 } });
 		pages.push(p);
 		p.on('pageerror', () => pageErrors++);
-		p.on('response', (res) => {
+		p.on('response', async (res) => {
+			const path = new URL(res.url()).pathname;
+			if (path === '/api/calls/probe') {
+				const answers = res.ok() ? await res.json().catch(() => null) : null;
+				log('probe', { i, code: res.status(), slots: answers?.answers?.map(Boolean) });
+			}
+			if (path === '/api/calls/probe/report') {
+				log('report', {
+					i,
+					code: res.status(),
+					slots: res.request().postDataJSON()?.values?.map(Boolean),
+				});
+			}
+
 			if (!res.ok() && new URL(res.url()).pathname.startsWith('/api/calls/'))
 				http[res.status()] = (http[res.status()] || 0) + 1;
 		});
@@ -392,6 +449,7 @@ async function run() {
 			assert(Date.now() - start < 7000, 'missing outage acknowledgment');
 			await wait(50);
 		}
+		log('cut-ack', { elapsed: Date.now() - start });
 		const prior = active;
 		active = await stable('recovery-' + k, { sharing: true, start, timeout: 65000 });
 		log('takeover', { id: active.route, reserved: prior.spares.includes(active.route) });

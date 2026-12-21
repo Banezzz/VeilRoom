@@ -135,11 +135,13 @@ for ((k=1;k<=failures;k++));do
   while kill -0 "$pid" 2>/dev/null;do
     if target=$(docker exec "$prefix-qa" cat "/tmp/cut-$k" 2>/dev/null);then
       [[ "$target" =~ ^[123]$ ]] && owned "udp$target" || exit 1
-      docker stop -t 1 "$prefix-udp$target" >/dev/null
+      # PID 1 is a placeholder sleep. Terminate the disposable network
+      # namespace immediately instead of billing its stop grace to WebRTC.
+      docker kill "$prefix-udp$target" >/dev/null
       docker exec "$prefix-qa" touch "/tmp/down-$k"
       break
     fi
-    sleep 0.25
+    sleep 0.1
   done
 done
 result=0
