@@ -450,3 +450,42 @@ it.each([false, true])(
 		await run;
 	}
 );
+
+it.each([true, false])(
+	'bounds dual reservation waiting when a late score arrives (%s)',
+	(arrives) => {
+		const { room, meetings } = spareRoom();
+		const reports = ['n2', 'n3'].map((id) => ({
+			id,
+			verified: true,
+			current: { measured: true },
+			ok: true,
+			sfu: true,
+			state: 'active',
+			load: 0.1,
+			capacity: 200,
+			mbps: 0,
+			maxSessions: 64,
+			sessions: 0,
+			ms: 20,
+			weight: 1,
+			loss: 0,
+			jitter: 0,
+		}));
+		for (const id of [a, b]) room.members.get(id).lease.dual = true;
+		const seat = room.members.get(a).lease;
+		delete seat.scores.n2;
+		seat.probeAt = Date.now() - 11000;
+		seat.probeRetryUntil = Date.now() + 4000;
+		expect(standbyTarget(room, reports)).toBeUndefined();
+		expect(retryStandby(room)).toBe(false);
+		vi.advanceTimersByTime(3200);
+		if (arrives) seat.scores.n2 = 32;
+		expect(retryStandby(room)).toBe(true);
+		const first = standbyTarget(room, reports, true);
+		expect(first).toBeTruthy();
+		expect(reserveStandby(meetings, 'room', room, reports, first)).toBe(true);
+		expect(Boolean(room.meta.alternate)).toBe(arrives);
+		if (!arrives) expect(room.meta.preparing.to).toBe('n3');
+	}
+);

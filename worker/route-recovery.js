@@ -219,6 +219,29 @@ export function standbyTarget(room, reports, retry = false) {
 	if (seats.length < 2 || !seats.every((s) => s.warm && s.standby && s.until > Date.now() + 120000))
 		return;
 	const target = chooseStandby(room, reports, seats);
+	// A single-spare plan freezes the roster. Give a pending, authorized
+	// gap measurement one bounded opportunity to qualify another route.
+	// Never treat a missing score as connectivity or defer the active call.
+	if (target && !retry && seats.every((s) => s.dual)) {
+		const now = Date.now();
+		const candidates = reports.filter(
+			(n) =>
+				n.id !== target &&
+				!routeSet(room).has(n.id) &&
+				standbySeats(n, seats.length >= 12) >= seats.length
+		);
+		const pending = candidates.some((n) => {
+			const missing = seats.filter((s) => !Number.isFinite(s.scores?.[n.id]));
+			return (
+				missing.length > 0 &&
+				missing.every((s) => now < s.probeAt + 14000 && (s.probeRetryUntil > now || s.fillingGaps))
+			);
+		});
+		if (pending && !chooseStandby(room, candidates, seats)) {
+			retries.set(room, { id: meta.meetingId, at: now + 3000 });
+			return;
+		}
+	}
 	if (!target && !retry && reports.some((n) => !n.ok))
 		retries.set(room, { id: meta.meetingId, at: Date.now() + 20000 });
 	else retries.delete(room);
