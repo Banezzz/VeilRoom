@@ -33,6 +33,8 @@
 
 未满足条件时仍可使用原自建 SFU 路径。首次 ICE 失败时，只在同一网关有限重试。每次申请中继都须提供有效席位和该会话的所有权令牌。不会因该优化申请 Cloudflare Realtime 或自动切为 P2P。启用前确认中继能回连本机的公网候选，UDP 和 TCP 3478 均被阻断时仍可能无法入会。
 
+自建 SFU 的视频会议达到 8 人时，自动画质会在共享线路切换或编码带宽受限时暂时缩小共享画面，优先让接收端尽快看到更新。编码带宽恢复并连续采样稳定后再提高分辨率。文字共享仍优先保留细节，手动指定画质不受此调整影响。这项调整不改变备用 TCP 预连的人数门槛。
+
 隔离测试时先构建客户端，将 `PLAYWRIGHT_MODULE` 指向 Playwright 安装目录，`VEILROOM_TEST_POOL` 指向仓库外的私有测试配置。在 `VEILROOM_TEST_MODE=sfu` 和 `VEILROOM_TEST_TCP=1` 环境下运行 `node scripts/verify-compatibility.mjs iPhone`。该检查使用模拟设备和仅允许中继的来宾。Safari 聚焦缩放、软键盘、实体镜头及双向通话还需真机验证。
 
 ## 本机转发与浏览器测速
