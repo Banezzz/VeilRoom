@@ -262,6 +262,7 @@ export async function createSFU({
 	const peers = new Map();
 	const local = new Map();
 	const subscriptions = new Map();
+	const delivered = new Map();
 	const deniedSessions = new Set();
 	let retryTimer,
 		refreshQueued = false;
@@ -394,6 +395,7 @@ export async function createSFU({
 		monitor.close();
 		local.clear();
 		subscriptions.clear();
+		delivered.clear();
 		peers.clear();
 	}
 	function fail(error) {
@@ -597,23 +599,27 @@ export async function createSFU({
 		else monitor.apply();
 	}
 
-	function refresh(id) {
+	function refresh(id, desired = desiredTracks()) {
 		if (!peers.has(id)) return;
 		// Visibility, presentation grants or the selected layer may have changed
 		// while the SDP exchange was in flight. Never attach a stale subscription.
-		const desired = desiredTracks();
 		const media = Array.from(subscriptions.values()).filter(
-			(e) => e.id === id && desired.has(e.tag)
+			(e) => e.id === id && e.accepted && desired.has(e.tag)
 		);
+		let prior = delivered.get(id);
+		if (!prior) delivered.set(id, (prior = new Map()));
 		for (const [screen, handler] of [
 			[false, onStream],
 			[true, onScreen],
 		]) {
 			if (!handler || (voiceOnly && screen)) continue;
-			handler(
-				id,
-				new MediaStream(media.filter((e) => isScreen(e.role) === screen).map((e) => e.track))
-			);
+			// A screen grant or withdrawal must not rebind an unchanged
+			// microphone/camera pair (and vice versa).
+			const tracks = media.filter((e) => isScreen(e.role) === screen).map((e) => e.track);
+			const last = prior.get(screen);
+			if (last?.length === tracks.length && tracks.every((t, i) => t === last.at(i))) continue;
+			prior.set(screen, tracks);
+			handler(id, new MediaStream(tracks));
 		}
 	}
 
@@ -665,6 +671,7 @@ export async function createSFU({
 			return;
 		}
 		const pending = new Map();
+		const attached = [];
 		let retry = false;
 		response.tracks.forEach((track, index) => {
 			// A publisher can withdraw a track while its subscription is in flight.
@@ -714,7 +721,7 @@ export async function createSFU({
 				const transform = new RTCRtpScriptTransform(worker, { tag: entry.tag });
 				transceiver.receiver.transform = transform;
 				transceiver.setCodecPreferences(codecs(kindOf(entry.role)));
-				subscriptions.set(entry.tag, {
+				const subscription = {
 					id: entry.id,
 					role: entry.role,
 					trackName: entry.trackName,
@@ -722,7 +729,10 @@ export async function createSFU({
 					transceiver,
 					track,
 					transform,
-				});
+					accepted: false,
+				};
+				subscriptions.set(entry.tag, subscription);
+				attached.push(subscription);
 				pending.delete(transceiver.mid);
 			} catch (error) {
 				fail(error);
@@ -738,7 +748,11 @@ export async function createSFU({
 		);
 		await api('renegotiate', { sessionDescription });
 		await subscriber.ready();
-		for (const id of new Set(entries.map((entry) => entry.id))) refresh(id);
+		// ontrack runs before the server has accepted the answer. Unrelated
+		// roster updates can refresh the view during that exchange.
+		for (const entry of attached) entry.accepted = true;
+		const desired = desiredTracks();
+		for (const id of new Set(entries.map((entry) => entry.id))) refresh(id, desired);
 	}
 
 	function scheduleRefresh() {
@@ -765,18 +779,21 @@ export async function createSFU({
 
 	function desiredTracks() {
 		const desired = new Map();
-		const sharing = [...peers.entries()].some(
-			([id, t]) => canReceiveScreen(id) && [...t.values()].some((e) => e.role === 'screen')
-		);
+		const sharing =
+			!focused &&
+			[...peers.entries()].some(
+				([id, t]) => canReceiveScreen(id) && [...t.values()].some((e) => e.role === 'screen')
+			);
 		for (const [id, tracks] of peers) {
 			const small =
 				[...tracks.values()].some((t) => t.role === 'preview') &&
 				(quality === 'low' ||
 					quality === 'eco' ||
 					pressure === 2 ||
-					documentPriority ||
-					sharing ||
-					(!focused && peers.size >= 3));
+					// The speaker view already limits cameras to a single track.
+					// Switching its layer on share start/stop serializes an
+					// unnecessary close before every screen negotiation.
+					(!focused && (documentPriority || sharing || peers.size >= 3)));
 			for (const [tag, e] of tracks) {
 				if (isScreen(e.role) && !canReceiveScreen(id)) continue;
 				if (kindOf(e.role) === 'video') {
@@ -946,6 +963,7 @@ export async function createSFU({
 				const previous = peers.get(id);
 				if (!previous) return;
 				peers.delete(id);
+				delivered.delete(id);
 				health.forget(id);
 				updateRoster(peers.size + 1);
 				monitor.forget(id);
@@ -982,7 +1000,8 @@ export async function createSFU({
 			refreshSubscriptions() {
 				// Immediately detach a revoked presenter's tracks even when the
 				// SFU is still processing a previous SDP exchange.
-				for (const id of peers.keys()) refresh(id);
+				const desired = desiredTracks();
+				for (const id of peers.keys()) refresh(id, desired);
 				scheduleRefresh();
 			},
 			focus(id) {
