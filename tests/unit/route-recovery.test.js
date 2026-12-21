@@ -54,11 +54,18 @@ function fixture(mode = 'sfu', options = {}) {
 	expect(room.members.get(b).lease).toBeTruthy();
 	room.meta.mediaRoute = 'n1';
 	const log = [];
+	const probes = [];
 	vi.stubGlobal('fetch', async (url, { body, signal }) => {
 		const n = nodes.find((n) => url === n.control + '/v1/control');
 		const { nonce, payload } = JSON.parse(body);
 		expect(payload.op).toBe('health');
 		log.push(n.id);
+		const probe = { node: n.id, nonce, scope: payload.scope, at: Date.now() };
+		probes.push(probe);
+		if (options.trip) {
+			await new Promise((resolve) => setTimeout(resolve, options.trip[n.id]));
+			probe.end = Date.now();
+		}
 		if (options.lag && n.id === 'n1') {
 			const first = log.filter((id) => id === 'n1').length === 1;
 			await new Promise((resolve) => setTimeout(resolve, first ? 1000 : 830));
@@ -95,7 +102,10 @@ function fixture(mode = 'sfu', options = {}) {
 		});
 		return new Response(raw, {
 			headers: {
-				'x-veil-response': options.unsigned ? 'x' : mac(n.key, 'reply:' + nonce + ':' + raw),
+				'x-veil-response':
+					options.unsigned || options.unsignedNode === n.id
+						? 'x'
+						: mac(n.key, 'reply:' + nonce + ':' + raw),
 			},
 		});
 	});
@@ -105,6 +115,7 @@ function fixture(mode = 'sfu', options = {}) {
 		frames,
 		meetings,
 		log,
+		probes,
 		send,
 		alarm: (id = a, gen = meetingId) => checkInterruption(meetings, env, 'room', id, gen),
 	};
@@ -548,4 +559,67 @@ it('uses the next ordinary capacity sample after a busy split and never doubles 
 	expect(cascadeStandby(room, [node])).toBeUndefined();
 	vi.advanceTimersByTime(8000);
 	expect(cascadeStandby(room, [{ ...node, load: 0.5 }])).toBeUndefined();
+});
+
+function regionalRoom(options = {}) {
+	const state = spareRoom({ trip: { n1: 240, n2: 980, n3: 200 }, ...options });
+	const { room, arm } = state;
+	room.members.get(a).lease.route = 'n2';
+	room.members.get(b).lease.route = 'n3';
+	const { prepare, next } = arm();
+	prepare(a);
+	prepare(b);
+	return { ...state, next };
+}
+it('promotes a signed active standby on two scoped failures without stalling on the third ingress', async () => {
+	const { alarm, room, next, frames, probes } = regionalRoom();
+	const before = room.meta.meetingId;
+	const run = alarm();
+	await vi.advanceTimersByTimeAsync(450);
+	expect(room.meta.meetingId).toBe(before);
+	await vi.advanceTimersByTimeAsync(80);
+	expect(room.meta.meetingId).toBe(next);
+	expect(frames.get(a).event.type).toBe('promote');
+	expect(room.meta.cascadeBlocked).toBe(true);
+	await vi.advanceTimersByTimeAsync(2500);
+	await run;
+	expect(room.meta.moves).toBe(1);
+	const failed = probes.filter((p) => p.node === 'n1');
+	expect(failed).toHaveLength(2);
+	expect(failed[1].at - failed[0].at).toBeGreaterThanOrEqual(220);
+	expect(failed[1].nonce).not.toBe(failed[0].nonce);
+	expect(probes.every((p) => p.scope === before)).toBe(true);
+});
+it('limits concurrent checks to five and skips late unsigned standby responses', async () => {
+	const { alarm, room, next, probes } = regionalRoom({
+		trip: { n1: 520, n2: 850, n3: 330 },
+		unsignedNode: 'n3',
+	});
+	const before = room.meta.meetingId;
+	const run = alarm();
+	await vi.advanceTimersByTimeAsync(3200);
+	await run;
+	expect(room.meta.meetingId).toBe(before);
+	expect(room.meta.meetingId).not.toBe(next);
+	for (const { at } of probes)
+		expect(probes.filter((p) => p.at <= at && p.end > at).length).toBeLessThanOrEqual(5);
+});
+it('does not promote while another ingress is slow if the reported path recovers', async () => {
+	const { alarm, room } = regionalRoom({ transient: true });
+	const before = room.meta.meetingId;
+	const run = alarm();
+	await vi.advanceTimersByTimeAsync(3500);
+	await run;
+	expect(room.meta.meetingId).toBe(before);
+});
+it('does not block a healthy acknowledged spare behind a slow second reserve', async () => {
+	const { alarm, room, first, second, prepare } = reservePair({ slowSpare: true });
+	prepare(first);
+	prepare(second);
+	const run = alarm();
+	await vi.advanceTimersByTimeAsync(360);
+	expect(room.meta.meetingId).toBe(first);
+	await vi.advanceTimersByTimeAsync(2000);
+	await run;
+	expect(room.meta.moves).toBe(1);
 });

@@ -3,7 +3,7 @@ import { standbySeats } from '../shared/standby.js';
 // Keep these short-lived checks out of socket attachments and room snapshots.
 import { pendingPlans } from '../shared/meeting.js';
 import { freshProbe } from './probes.js';
-import { providers, eligible, inspectPool } from './providers.js';
+import { providers, eligible, inspectNode, inspectPool } from './providers.js';
 import { roomCandidates } from './directory.js';
 import { routeSet, recoveryTarget, readyTarget } from './topology.js';
 
@@ -86,38 +86,68 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 		.filter((p) => p.ready && p.until > started)
 		.map((p) => p.to);
 	const warm = reserves.filter((n) => readyIds.includes(n.id));
-	// A signed UDP health request may itself spend one second waiting for
-	// the failed path. Stagger two independent observations by start time.
-	// Restrict speculation to one primary and at most two candidates
-	// so the Worker stays below its concurrent outbound connection limit.
-	// Cold SFU routes need the same protection against serialized timeouts.
 	const candidates = warm.length ? warm : reserves;
-	const overlap = kind === 'sfu' && current.length === 1 && candidates.length <= 2;
-	let initial;
-	const first = inspectPool(current, { scope, timeoutMs: 1050 }).then((rows) => {
-		initial = rows;
-		state.outage = rows.some(down);
-		return rows;
-	});
-	// A second alarm from an admission denial must not replace a
-	// confirmed outage while the signed standby replies are in flight.
-	const next = async () => {
-		if (!overlap) await first;
-		const delay = 220 - (Date.now() - started);
-		if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
-		if (!active() || (initial && !initial.some(failed))) return [[], []];
-		return Promise.all([
-			inspectPool(current, { scope, timeoutMs: 1400, concurrency: 3 }),
-			inspectPool(candidates, {
-				scope,
-				timeoutMs: warm.length ? 2000 : 1800,
-				concurrency: Math.max(2, 5 - current.length),
-			}),
-		]);
+	const skip = split ? undefined : mediaRoute;
+	const move = (target) =>
+		meetings.migrate(
+			channel,
+			meetingId,
+			mediaRoute,
+			target,
+			split ? 'bridge' : 'unreachable',
+			split ? new Map() : undefined
+		);
+	const overlap = kind === 'sfu' && current.length + candidates.length <= 3;
+	const initial = [],
+		confirmed = [],
+		spare = [];
+	// Both observations must show the same failure on the same ingress.
+	// In particular one denial followed by one outage cannot authorize a move.
+	const twice = (test) =>
+		confirmed.some((r) => test(r) && initial.some((a) => a.id === r.id && test(a)));
+	const probe = async (node, wave, timeout) => {
+		const report = await inspectNode(node, undefined, false, scope, timeout);
+		wave.push(report);
+		if (wave === initial && down(report)) state.outage = true;
+		// Signal an ordinary, fully acknowledged standby immediately. A slow
+		// unrelated check must not stall playback. Cold selection and host
+		// pressure exceptions still wait for all reports. Late replies cannot
+		// promote twice because move() changes the meeting generation.
+		if (readyIds.length && twice(down) && active()) {
+			const ready = readyTarget(room, [...confirmed, ...spare], skip);
+			if (ready) move(ready);
+		}
 	};
-	const [observations, [confirmed, spare]] = await Promise.all([first, next()]);
-	const bad = new Set(observations.filter(failed).map((r) => r.id));
-	if (!active() || !confirmed.some((r) => bad.has(r.id) && failed(r))) return;
+	// In a small SFU pool stagger two independent signed requests even
+	// when an ingress spends a full second probing its private UDP path.
+	// Three active ingresses start six requests; release one slot before
+	// starting round two, keeping one of the Worker's six slots free.
+	const pending = overlap ? current.map((node) => probe(node, initial, 1050)) : [];
+	if (!overlap) {
+		initial.push(...(await inspectPool(current, { scope, timeoutMs: 1050 })));
+		state.outage = initial.some(down);
+	} else if (current.length === 3) await Promise.race(pending);
+	const delay = 220 - (Date.now() - started);
+	if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+	if (!active() || (initial.length === current.length && !initial.some(failed))) {
+		await Promise.all(pending);
+		return;
+	}
+	const collect = async (nodes, wave, timeoutMs, concurrency) => {
+		if (!overlap) {
+			wave.push(...(await inspectPool(nodes, { scope, timeoutMs, concurrency })));
+			return;
+		}
+		await Promise.all(nodes.map((node) => probe(node, wave, timeoutMs)));
+	};
+	await Promise.all([
+		...pending,
+		collect(current, confirmed, 1400, 3),
+		collect(candidates, spare, warm.length ? 2000 : 1800, Math.max(2, 5 - current.length)),
+	]);
+	if (!active()) return;
+	const outage = twice(down);
+	if (!outage && !twice(blocked)) return;
 	const seats = [...room.members.values()].filter((m) => m.lease).length;
 	const fits = (r) =>
 		r.verified &&
@@ -127,14 +157,8 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 	const reports = [...confirmed, ...spare];
 	// Capacity pressure alone never starts a cold migration. Only take over
 	// acknowledged private seats after two signed observations of the block.
-	const outage = confirmed.some((r) => down(r) && initial.some((a) => a.id === r.id && down(a)));
-	const ready = readyTarget(room, reports, split ? undefined : mediaRoute, outage);
-	if (
-		!outage &&
-		(!ready ||
-			!confirmed.some((r) => blocked(r) && initial.some((a) => a.id === r.id && blocked(a))))
-	)
-		return;
+	const ready = readyTarget(room, reports, skip, outage);
+	if (!outage && !ready) return;
 	if (warm.length && !ready) {
 		reports.push(
 			...(await inspectPool(
@@ -144,17 +168,8 @@ export async function checkInterruption(meetings, env, channel, memberId, meetin
 		);
 		if (!active() || seats !== [...room.members.values()].filter((m) => m.lease).length) return;
 	}
-	const target =
-		ready || recoveryTarget(room, reports.filter(fits), split ? undefined : mediaRoute);
-	if (!target) return;
-	meetings.migrate(
-		channel,
-		meetingId,
-		mediaRoute,
-		target,
-		split ? 'bridge' : 'unreachable',
-		split ? new Map() : undefined
-	);
+	const target = ready || recoveryTarget(room, reports.filter(fits), skip);
+	if (target) move(target);
 }
 
 // One later attempt for a slow health response, never a permanent polling loop.
