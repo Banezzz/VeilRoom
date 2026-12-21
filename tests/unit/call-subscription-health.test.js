@@ -329,13 +329,54 @@ it('budgets the active speaker in place for a large presentation and restores it
 		await monitor.apply();
 		const current = () => sender.setParameters.mock.lastCall[0].encodings[0];
 		expect(current()).toMatchObject({ maxBitrate: 48000, scaleResolutionDownBy: 2 });
-		await vi.advanceTimersByTimeAsync(1800);
+		await vi.advanceTimersByTimeAsync(2200);
 		expect(monitor.initial('screen', display).scaleResolutionDownBy).toBe(2);
 		await monitor.setQuality('high');
 		expect(current().maxBitrate).toBeGreaterThan(320000);
 		sharing = false;
 		await monitor.setQuality('auto');
 		expect(current()).toMatchObject({ maxBitrate: 320000, scaleResolutionDownBy: 1 });
+	} finally {
+		monitor.close();
+		vi.useRealTimers();
+	}
+});
+
+it('keeps a 30 kbps presentation moving and rejects a single bandwidth spike as a recovery', async () => {
+	vi.useFakeTimers();
+	let targetBitrate = 30000;
+	const pc = {
+		connectionState: 'connected',
+		getStats: async () =>
+			new Map([
+				['send', { id: 'send', type: 'outbound-rtp', kind: 'video', mid: '4', targetBitrate }],
+			]),
+	};
+	const track = { getSettings: () => ({ width: 1280, height: 720 }) };
+	const sender = {
+		track,
+		getParameters: () => ({ encodings: [{}] }),
+		setParameters: vi.fn().mockResolvedValue(undefined),
+	};
+	const monitor = networkMonitor({
+		links: () => [{ pc, outgoing: [{ role: 'screen', transceiver: { mid: '4', sender } }] }],
+		conferenceSize: () => 16,
+	});
+	const width = () => 1280 / monitor.initial('screen', track).scaleResolutionDownBy;
+	try {
+		await monitor.setQuality('auto', true);
+		monitor.beginPresentation(true);
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(width()).toBe(384);
+		targetBitrate = 375000;
+		await vi.advanceTimersByTimeAsync(2500);
+		expect(width()).toBe(384);
+		targetBitrate = 95000;
+		await vi.advanceTimersByTimeAsync(2500);
+		expect(width()).toBe(384);
+		targetBitrate = 375000;
+		await vi.advanceTimersByTimeAsync(7500);
+		expect(width()).toBe(1280);
 	} finally {
 		monitor.close();
 		vi.useRealTimers();

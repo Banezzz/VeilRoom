@@ -303,6 +303,10 @@ export function networkMonitor({
 	// empty congestion window. Bound the initial burst independently of
 	// the longer adaptive screen recovery, including before the first SDP.
 	let restartTimer;
+	// Bandwidth can collapse after ICE becomes connected. Keep a distinct
+	// low tier until two successive samples can sustain the larger picture.
+	let tightDisplay = false;
+	let recoveredDisplay = 0;
 	// Use the same threshold for the handoff keyframe and the automatic screen budget.
 	const displaySeats = 8;
 	const adaptiveDisplay = () => !mesh && quality === 'auto' && conferenceSize?.() >= displaySeats;
@@ -332,7 +336,13 @@ export function networkMonitor({
 				: warmingScreen || level === 2
 					? 960
 					: 1280;
-			const width = restartTimer && fastStart() ? 512 : target;
+			const width = tightDisplay
+				? documentMode
+					? 384
+					: 320
+				: restartTimer && fastStart()
+					? 512
+					: target;
 			cap.scaleResolutionDownBy = Math.max(1, longest / width);
 			if (warmingScreen) cap.maxBitrate = Math.min(cap.maxBitrate, 520000);
 		}
@@ -417,6 +427,7 @@ export function networkMonitor({
 			let sendLevel = 0;
 			let active = false;
 			let displayLimited = false;
+			let displayBudget;
 			let receiveLevel, poorLink;
 			let urgentReceive = false;
 			let uplink = 0,
@@ -453,6 +464,8 @@ export function networkMonitor({
 							report.targetBitrate < (fastStart() ? 320000 : 240000)
 						)
 							displayLimited = true;
+						if (adaptiveDisplay() && report?.targetBitrate > 0)
+							displayBudget = report.targetBitrate;
 						if (report?.frameWidth && report.frameHeight)
 							onPublishing?.({
 								width: report.frameWidth,
@@ -481,6 +494,13 @@ export function networkMonitor({
 				report.uplinkLoss = Math.round(uplinkLoss * 10) / 10;
 				report.quality = ratings.at(Math.max(ratings.indexOf(report.quality), sendLevel));
 				onQuality?.(id, report);
+			}
+			if (displayBudget !== undefined) {
+				const tight = tightDisplay;
+				if (displayBudget < 125000) tightDisplay = true;
+				recoveredDisplay = tightDisplay && displayBudget >= 225000 ? recoveredDisplay + 1 : 0;
+				if (recoveredDisplay >= 2) tightDisplay = false;
+				if (tight !== tightDisplay) apply();
 			}
 			if (displayLimited && !fastStart()) {
 				resumingScreen = true;
@@ -546,6 +566,8 @@ export function networkMonitor({
 		beginPresentation(resuming = false, publishing = false) {
 			// Late regional subscribers need a decodable picture after the
 			// initial burst. Stage the first resolution increase during join.
+			tightDisplay = false;
+			recoveredDisplay = 0;
 			const starting = publishing && !resuming && adaptiveDisplay();
 			resumingScreen = resuming || starting || level === 2;
 			clearTimeout(restartTimer);
@@ -557,7 +579,7 @@ export function networkMonitor({
 						restartTimer = undefined;
 						apply();
 					},
-					starting ? 1750 : 2500
+					starting ? 2130 : 2500
 				);
 			}
 			warmingScreen = 3;
