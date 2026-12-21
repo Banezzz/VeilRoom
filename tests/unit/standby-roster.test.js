@@ -229,3 +229,29 @@ it('retires stale pre-renewal reserves before they can be selected as ready', as
 	expect(meeting.release).toHaveBeenCalledTimes(16);
 	expect(meeting.meta.meetingId).toBe(meetingId);
 });
+
+it('restores both measured spare paths after consolidating 16 seats onto a faster primary', async () => {
+	const { room, meeting, leases, command, ids, poll } = scenario({ split: true });
+	for (const seat of leases) {
+		seat.dual = true;
+		seat.route = 'n1';
+	}
+	const { meetingId } = meeting.meta;
+	meeting.meta.checkedSamples = 16;
+	expect(
+		room.meetings.migrate(
+			channel,
+			meetingId,
+			'n1',
+			'n2',
+			'consolidate',
+			new Map(ids.map((id) => [id, 'n2']))
+		)
+	).toBe(true);
+	const next = meeting.meta.preparing.id;
+	for (let i = 0; i < 16; i++) command('sfu', i, 'prepared', { meetingId, next, ready: true });
+	expect(meeting.meta.mediaRoute).toBe('n2');
+	await poll(8500);
+	expect(meeting.meta.preparing).toMatchObject({ reason: 'standby', to: 'n1' });
+	expect(meeting.meta.alternate?.to).toBe('n3');
+});

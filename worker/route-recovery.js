@@ -249,15 +249,38 @@ export function standbyTarget(room, reports, retry = false) {
 export function reserveStandby(meetings, channel, room, reports, first) {
 	const { meetingId, mediaRoute } = room.meta;
 	const seats = [...room.members.values()].map((m) => m.lease).filter(Boolean);
-	const alternate = seats.every((s) => s.dual)
-		? chooseStandby(
+	let alternate;
+	if (seats.every((s) => s.dual)) {
+		const large = seats.length >= 12;
+		const other = reports.filter((n) => n.id !== first);
+		alternate = chooseStandby(
+			room,
+			other.filter((n) => !large || standbySeats(n, true) >= seats.length),
+			seats
+		);
+		// A recently vacated route can still hold short TURN grants. If it
+		// fits only the first reservation, keep the more spacious gateway
+		// for the stricter second slot. Never reuse an active ingress.
+		if (
+			!alternate &&
+			large &&
+			standbySeats(
+				reports.find((n) => n.id === first),
+				true
+			) >= seats.length
+		) {
+			const used = routeSet(room);
+			const replacement = chooseStandby(
 				room,
-				reports.filter(
-					(n) => n.id !== first && (seats.length < 12 || standbySeats(n, true) >= seats.length)
-				),
+				other.filter((n) => !used.has(n.id)),
 				seats
-			)
-		: undefined;
+			);
+			if (replacement) {
+				alternate = first;
+				first = replacement;
+			}
+		}
+	}
 	// An idle TCP receive allocation costs an additional slot. Never
 	// displace another room or require a relay on a small gateway.
 	const assisted = new Map(
