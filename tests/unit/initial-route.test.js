@@ -12,6 +12,8 @@ afterEach(() => {
 let minute = 0;
 it.each([
 	'ok',
+	'lastSeat',
+	'overBoundary',
 	'old',
 	'unsigned',
 	'full',
@@ -82,7 +84,14 @@ it.each([
 			state: 'active',
 			maintenance: scenario === 'maintenance',
 			maxSessions: 64,
-			sessions: scenario === 'full' ? 48 : 10,
+			sessions:
+				scenario === 'full'
+					? 48
+					: scenario === 'lastSeat'
+						? 46
+						: scenario === 'overBoundary'
+							? 47
+							: 10,
 			turnSlots: scenario === 'small' ? 20 : 96,
 			turnLeases: 3,
 		});
@@ -107,6 +116,6 @@ it.each([
 		env
 	);
 	expect(res.status).toBe(200);
-	expect(!!(await res.json()).primaryRelay).toBe(scenario === 'ok');
+	expect(!!(await res.json()).primaryRelay).toBe(scenario === 'ok' || scenario === 'lastSeat');
 	expect(ops).not.toContain('turn');
 });

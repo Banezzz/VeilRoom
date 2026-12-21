@@ -124,7 +124,7 @@ function tcpServers({ iceServers }) {
 	return servers;
 }
 
-async function connect(accessCode, signal, fail, relay, prepare, requireDuplex = false, primary) {
+async function connect(accessCode, signal, fail, relay, prepare) {
 	const session = await request(accessCode, signal, null, 'new');
 	signal.throwIfAborted();
 	if (
@@ -134,21 +134,14 @@ async function connect(accessCode, signal, fail, relay, prepare, requireDuplex =
 	)
 		throw new Error('Invalid SFU session');
 	let prepared = false;
-	const setup = session.primaryRelay && primary ? primary : prepare;
-	if (
-		setup &&
-		!relay &&
-		session.selfHosted &&
-		session.relayAvailable &&
-		((session.primaryRelay && primary) ||
-			(session.receiveRelay && (!requireDuplex || session.publishRelay)))
-	) {
+	if (!relay && session.selfHosted && session.relayAvailable && prepare) {
 		try {
-			relay = await setup(session);
+			relay = await prepare(session);
 			signal.throwIfAborted();
-			prepared = true;
-		} catch {
+			prepared = !!relay;
+		} catch (error) {
 			signal.throwIfAborted();
+			if (error.status === 401 || error.status === 403) throw error;
 		}
 	}
 	const pc = new RTCPeerConnection({
@@ -305,8 +298,25 @@ export async function createSFU({
 			return tcpServers(grant);
 		}));
 	};
-	const relaySetup = () =>
-		preferTcp || (!voiceOnly && (rosterSize?.() || 0) >= 12) ? prepareTcp : undefined;
+	function openTransport(direction, retryPath = false) {
+		const sending = direction === 'publish';
+		function prepare(grant) {
+			// A damaged publisher stalls its source for everyone. Use the
+			// same short credential in both directions only when authorized.
+			if (!standby && !voiceOnly && grant.primaryRelay) return prepareTcp(grant);
+			if (!grant.receiveRelay) return;
+			if (preferTcp) return prepareTcp(grant);
+			if (voiceOnly || (rosterSize?.() || 0) < 12) return;
+			if (!sending || (standby && grant.publishRelay)) return prepareTcp(grant);
+		}
+		return connect(
+			() => accessCode,
+			signal,
+			sending ? fail : recover,
+			currentRelay(),
+			retryPath ? undefined : prepare
+		);
+	}
 	async function rescue(connection, error) {
 		if (!error?.pathFailure || signal.aborted) throw error;
 		// A standby may replace one failed handshake per direction, on the
@@ -502,19 +512,7 @@ export async function createSFU({
 	async function publishOnce(media, retryPath = false) {
 		if (voiceOnly && media.some(([role]) => role !== 'mic')) throw new Error('Unexpected media');
 		if (!media.length) return;
-		if (!publisher)
-			publisher = await connect(
-				() => accessCode,
-				signal,
-				fail,
-				currentRelay(),
-				// A damaged publishing path stalls that source for the entire
-				// room. Reuse the same grant, never ask for a second standby
-				// credential or attach capture before promotion.
-				!retryPath && (standby || preferTcp) ? relaySetup() : undefined,
-				!preferTcp,
-				!standby && !retryPath && !voiceOnly ? prepareTcp : undefined
-			);
+		if (!publisher) publisher = await openTransport('publish', retryPath);
 		const { pc, api, sessionId } = publisher;
 		if (media.some(([role]) => role === 'screen')) monitor.beginPresentation(standby || parallel);
 		// Separate encoded senders have separate authenticated frame counters and
@@ -633,17 +631,7 @@ export async function createSFU({
 		if (!subscriber) {
 			const opening = reserved;
 			reserved = null;
-			subscriber = opening
-				? await opening
-				: await connect(
-						() => accessCode,
-						signal,
-						recover,
-						currentRelay(),
-						!retryPath && relaySetup(),
-						false,
-						!standby && !retryPath && !voiceOnly ? prepareTcp : undefined
-					);
+			subscriber = await (opening || openTransport('subscribe', retryPath));
 		}
 		const { pc, api } = subscriber;
 		const tracks = entries.map(({ sessionId, trackName }) => ({
@@ -914,15 +902,7 @@ export async function createSFU({
 	try {
 		await waitFor(worker, 'message', () => ready, signal, 5000);
 		if (parallel) {
-			reserved = connect(
-				() => accessCode,
-				signal,
-				recover,
-				currentRelay(),
-				relaySetup(),
-				false,
-				!voiceOnly ? prepareTcp : undefined
-			);
+			reserved = openTransport('subscribe');
 			reserved.catch(fail);
 		}
 		await publish([...tracksByRole(stream, screenStream)]);

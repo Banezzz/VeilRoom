@@ -38,7 +38,7 @@ function initialTransport(node, lease) {
 				eligible(n, 'sfu') &&
 				eligible(n, 'turn') &&
 				n.maxSessions >= 64 &&
-				n.sessions + 3 <= n.maxSessions * 0.75 &&
+				n.sessions + 2 <= n.maxSessions * 0.75 &&
 				n.mbps + 3 <= n.capacity * 0.75 &&
 				n.load < 0.75 &&
 				n.turnLoad < 0.75 &&
@@ -828,11 +828,14 @@ export async function handleCallRequest(request, env, url, room) {
 				!standby &&
 				!lease.retired &&
 				lease.sessions.length < 2;
-			const [data, primaryRelay] = await Promise.all([
-				node ? allocate('session') : upstream(path, method, env.SFU_APP_SECRET, undefined),
-				checkPrimary ? initialTransport(node, lease) : false,
-			]);
+			const data = node
+				? await allocate('session')
+				: await upstream(path, method, env.SFU_APP_SECRET, undefined);
 			if (!isSession(data?.sessionId)) return fail(502);
+			// Read after the opening is acknowledged. The report already
+			// includes this session: reserve at most its partner and one TURN
+			// credential. Sampling concurrently could count this opening twice.
+			const primaryRelay = checkPrimary && (await initialTransport(node, lease));
 			if (room.activePermit(ticket) !== lease) {
 				// A late new session can race revocation of a whole generation.
 				if (node) await nodeRequest(node, ticket, 'retire', data.sessionId, {}).catch(() => {});
