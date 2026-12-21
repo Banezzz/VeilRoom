@@ -13,6 +13,8 @@ let minute = 0;
 it.each([
 	'ok',
 	'lastSeat',
+	'plannedAtCapacity',
+	'coldAtCapacity',
 	'overBoundary',
 	'old',
 	'unsigned',
@@ -56,7 +58,19 @@ it.each([
 		sampledAt: Date.now(),
 		scores: { n1: 14 },
 	});
-	const token = meetingAccess(env, room.objectId).issue(id, r.meta, m.lease);
+	let target = r.meta,
+		seat = m.lease;
+	if (scenario === 'plannedAtCapacity') {
+		for (const { lease } of r.members.values()) if (lease) lease.warm = true;
+		const routes = new Map([...r.members.keys()].map((member) => [member, 'n1']));
+		expect(room.meetings.migrate('room-sfu', r.meta.meetingId, 'n1', 'n1', 'cascade', routes)).toBe(
+			true
+		);
+		target = { ...r.meta, meetingId: r.meta.preparing.id };
+		seat = m.next;
+	}
+	if (scenario === 'coldAtCapacity') seat.recoveryUntil = Date.now() + 30000;
+	const token = meetingAccess(env, room.objectId).issue(id, target, seat);
 	const ops = [];
 	vi.stubGlobal('fetch', async (url, { body }) => {
 		const { payload, nonce } = JSON.parse(body);
@@ -84,8 +98,9 @@ it.each([
 			state: 'active',
 			maintenance: scenario === 'maintenance',
 			maxSessions: 64,
-			sessions:
-				scenario === 'full'
+			sessions: scenario.endsWith('AtCapacity')
+				? 63
+				: scenario === 'full'
 					? 48
 					: scenario === 'lastSeat'
 						? 46
@@ -116,6 +131,8 @@ it.each([
 		env
 	);
 	expect(res.status).toBe(200);
-	expect(!!(await res.json()).primaryRelay).toBe(scenario === 'ok' || scenario === 'lastSeat');
+	const ticket = await res.json();
+	expect(!!ticket.receiveRelay).toBe(scenario === 'coldAtCapacity');
+	expect(!!ticket.primaryRelay).toBe(scenario === 'ok' || scenario === 'lastSeat');
 	expect(ops).not.toContain('turn');
 });
