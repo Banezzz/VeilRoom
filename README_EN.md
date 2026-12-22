@@ -1,4 +1,4 @@
-# VeilRoom 3.8.7
+# VeilRoom 3.8.8
 
 [简体中文](README.md) · [Open VeilRoom](https://privacy.curvlabs.xyz/) · [Author Banezzz](https://github.com/Banezzz)
 
@@ -16,7 +16,9 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 4. Share a timed invitation from the room menu through a trusted channel. Guests can open the link, paste a same-site invitation under **Join room**, or enter room details manually. The user confirms redemption. Ask for the password separately when omitted. Entry alone does not start media capture.
 5. Click a peer’s shield and compare all eight groups of the safety number independently. Expand **QR and identity check** to show the QR or enter the code provided by the peer. A match applies to this connection only. Recheck after reconnecting. Pasting your own code back cannot establish who is at the other end.
 
-**Random nicknames.** Click the dice next to your name or leave it blank when creating a room, joining one or accepting an invite. Your browser picks one of 600 short words in the current language and independently draws four digits (0000–9999), for example Lark0042. Each language has six million combinations. Names can repeat. Use safety numbers to verify identity.
+**Random nicknames.** Click the dice next to your name or leave it blank when creating a room, joining one or accepting an invite. Your browser picks one of 600 short words in the current language and independently draws four digits (0000–9999), for example Lark0042. Each language has six million combinations.
+
+Updated clients with the same authenticated room roster assign distinct prefixes to generated names locally. Manual names have priority. When words collide, the four digits stay the same. Multiple words are combined if the pool runs out. A conflicting label may change when people join, leave or reconnect. Check the member list or your own call tile for your current generated name. Older clients do not resolve collisions, and manual names may repeat. Use safety numbers to verify identity.
 
 **Self-hosting** includes encrypted chat and direct P2P calls by default. To hide IP addresses from other callers or host video meetings for 5–16 people, review the [connection options](#room-calls) and [managed setup](#optional-cloudflare-realtime-setup). The hosted instance and your deployment manage rooms and quotas separately.
 
@@ -41,7 +43,7 @@ VeilRoom is a self-hostable, end-to-end encrypted chat and meeting app. Join a r
 - **Live Connection Status & Clear Chat & Cache**: Real-time header status badge (`Connected` / `Connecting...` / `Reconnecting...` / `Disconnected`) plus one-click `Clear Chat & Cache` to purge in-memory messages and cached file transfers for the active room.
 - **Strict CSP & Security Headers**: Cloudflare Worker enforces strict `Content-Security-Policy` (`script-src` excludes `'unsafe-inline'` and `blob:`, `worker-src 'self' blob:` supports `fflate` workers and same-origin media encryption workers), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security`, WebSocket `Origin` enforcement, and `DOMPurify` HTML sanitization.
 
-## Security Architecture (v3.8.7)
+## Security Architecture (v3.8.8)
 
 VeilRoom separates end-to-end content protection from the encrypted client-to-relay channel. Both use `@noble/*` for hybrid key agreement.
 
