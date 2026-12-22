@@ -1,4 +1,4 @@
-import { ensureNickname } from './nickname.js';
+import { ensureNickname, isRandomNickname, setNickname } from './nickname.js';
 import {addCodeCheck, verifiedPeer} from './identity-check.js';
 import { installEntryForm, prepareEntry, useJoinMode } from './entry.js';
 import {enableInstall} from './install-app.js';
@@ -695,15 +695,15 @@ export function loginFormHandler(modal) {
 			if (!room.value.trim()) room.value = generateRandomRoomName();
 			if (!pwd.value.trim()) pwd.value = generateRandomPassword(16);
 		}
-		let userName, roomName, password, btn, roomInput, warnTip;
+		const nameInput = document.getElementById(modal ? 'userName-modal' : 'userName');
+		const userName = ensureNickname(nameInput);
+		let roomName, password, btn, roomInput, warnTip;
 		if (modal) {
-			userName = ensureNickname(document.getElementById('userName-modal'));
 			roomName = document.getElementById('roomName-modal').value.trim();
 			password = document.getElementById('password-modal').value.trim();
 			btn = modal.querySelector('.login-btn');
 			roomInput = document.getElementById('roomName-modal')
 		} else {
-			userName = document.getElementById('userName').value.trim();
 			roomName = document.getElementById('roomName').value.trim();
 			password = document.getElementById('password').value.trim();
 			btn = document.querySelector('#login-form .login-btn');
@@ -766,7 +766,7 @@ export function loginFormHandler(modal) {
 					btn.innerText = getCurrentLanguage() === 'zh' ? '连接中断，点击重试' : 'Connection lost · Retry';
 				}
 			}
-		}, policy, null)
+		}, policy, null, isRandomNickname(nameInput))
 	}
 }
 
@@ -1013,7 +1013,7 @@ window.addEventListener('regenerateLoginForm', () => {
 	const nextRoom = document.getElementById('roomName');
 	const nextPwd = document.getElementById('password');
 	const nextToggle = document.getElementById('togglePasswordBtn');
-	if (nextUser && snapshot.userVal) nextUser.value = snapshot.userVal;
+	if (nextUser && snapshot.userVal) setNickname(nextUser, snapshot.userVal, isRandomNickname(prevUser));
 	if (nextRoom && snapshot.roomVal) {
 		nextRoom.value = snapshot.roomVal;
 		nextRoom.readOnly = snapshot.roomReadOnly;

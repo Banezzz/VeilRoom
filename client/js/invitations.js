@@ -1,5 +1,5 @@
 import QR from 'qrcode';
-import { ensureNickname } from './nickname.js';
+import { ensureNickname, isRandomNickname, setNickname } from './nickname.js';
 import {
 	collectInvite,
 	publishInvite,
@@ -360,7 +360,7 @@ export function showInvitations(rd) {
 }
 
 // Do not spend one-use invitations on link previews, crawlers or page reloads.
-export function receiveInvitation(fragment, nickname = '', short = false) {
+export function receiveInvitation(fragment, nickname = '', short = false, generated = false) {
 	history.replaceState({}, '', location.pathname);
 	const kind = short ? shortKind(fragment) : inviteKind(fragment);
 	if (!kind) {
@@ -383,7 +383,7 @@ export function receiveInvitation(fragment, nickname = '', short = false) {
 		<form><label>${t('昵称', 'Name')}<input name="nickname" placeholder="${t('留空使用随机昵称', 'Random if empty')}" maxlength="32" autocomplete="off"></label>
 		<button class="primary">${title}</button></form><p role="status"></p>`);
 	const form = el.querySelector('form');
-	form.elements.nickname.value = nickname;
+	setNickname(form.elements.nickname, nickname, generated);
 	const submit = form.querySelector('button');
 	let invite, secretInput, cancelPending;
 	const closing = new AbortController();
@@ -502,10 +502,19 @@ export function receiveInvitation(fragment, nickname = '', short = false) {
 				);
 				submit.disabled = false;
 			};
-			cancelPending = window.joinRoom(name, invite.room, password, null, joined, undefined, {
-				kind: invite.kind,
-				muted: invite.muted,
-			});
+			cancelPending = window.joinRoom(
+				name,
+				invite.room,
+				password,
+				null,
+				joined,
+				undefined,
+				{
+					kind: invite.kind,
+					muted: invite.muted,
+				},
+				isRandomNickname(form.elements.nickname)
+			);
 		} catch {
 			if (!el.open) return;
 			form.elements.nickname.readOnly = false;

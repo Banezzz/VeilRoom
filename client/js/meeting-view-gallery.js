@@ -5,6 +5,11 @@ import { getCurrentLanguage } from './util.i18n.js';
 import '../css/meeting-tools.css';
 import { icon, label, setText, tr } from './meeting-view-ui.js';
 
+function participantLabel(p) {
+	if (!p.local) return p.name;
+	return p.generatedName ? tr('me') + ' · ' + p.name : tr('me');
+}
+
 // Hiding a fullscreen element does not exit the browser's top layer.
 // Keep the meeting itself fullscreen if the user expanded the whole stage.
 function exitHiddenSource(target, video) {
@@ -219,7 +224,7 @@ export function createGallery(get, actions, onNetwork) {
 				button.type = 'button';
 				sources.append(button);
 			}
-			setText(button, i + 1 + ' · ' + (p.local ? tr('me') : p.name));
+			setText(button, i + 1 + ' · ' + participantLabel(p));
 			button.setAttribute('aria-pressed', String(p.id === presenter));
 			button.onclick = () => {
 				if (presenter === p.id || !activeState) return;
@@ -343,11 +348,7 @@ export function createGallery(get, actions, onNetwork) {
 		attach(sharedAudio, next && !next.local ? next.screenStream?.getAudioTracks()[0] : undefined);
 		setText(
 			get('presenter'),
-			next
-				? (next.local ? tr('me') : next.name) +
-						' · ' +
-						tr(next.sharePaused ? 'paused' : 'screen')
-				: ''
+			next ? participantLabel(next) + ' · ' + tr(next.sharePaused ? 'paused' : 'screen') : ''
 		);
 		const mode =
 			requested === 'duo' && participants.length === 2
@@ -432,7 +433,7 @@ export function createGallery(get, actions, onNetwork) {
 			tile.classList.toggle('is-video', Boolean(picture));
 			tile.classList.toggle('is-speaking', p.speaking && !p.muted);
 			tile.classList.toggle('is-primary', layout === 'speaker' && p.id === primary);
-			setText(name, p.local ? tr('me') : p.name);
+			setText(name, participantLabel(p));
 			setText(initial, Array.from(name.textContent)[0] || '?');
 			micOff.hidden = !p.muted && !p.listenOnly;
 			label(micOff, tr(p.listenOnly ? 'listener' : 'muted'));
