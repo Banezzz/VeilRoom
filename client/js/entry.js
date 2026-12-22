@@ -1,3 +1,4 @@
+import { ensureNickname, randomNickname } from './nickname.js';
 import { getCurrentLanguage, setLanguage } from './util.i18n.js';
 import { toggleColorMode, resetColorModeToSystem } from './util.colorMode.js';
 import { readPreference, writePreference } from './util.storage.js';
@@ -94,13 +95,6 @@ function drawVeil() {
 		lines.join('') +
 		'</g></svg>';
 }
-function randomName() {
-	const n = crypto.getRandomValues(new Uint16Array(2));
-	return (
-		[t('松鼠', 'Squirrel'), t('云雀', 'Lark'), t('海獭', 'Otter'), t('飞鱼', 'Fin')].at(n[0] % 4) +
-		((n[1] % 900) + 100)
-	);
-}
 function setMode(form, mode) {
 	form.dataset.mode = mode;
 	form.removeAttribute('data-invite-pasted');
@@ -145,7 +139,7 @@ export function installEntryForm(form) {
 	name.parentElement.append(
 		btn(t('生成昵称', 'Generate nickname'), 'dice', () => {
 			form.cancelEntry?.();
-			name.value = randomName();
+			name.value = randomNickname();
 		})
 	);
 	const random = form.querySelector('#randomNodeBtn');
@@ -237,8 +231,7 @@ export function installEntryForm(form) {
 export function prepareEntry(form) {
 	if (!form?.closest('.door-card')) return true;
 	if (form.dataset.mode === 'join' && form.onOpenInvitation?.()) return false;
-	const name = form.querySelector('#userName');
-	if (!name.value.trim()) name.value = randomName();
+	ensureNickname(form.querySelector('#userName'));
 	return true;
 }
 export function setupEntry() {

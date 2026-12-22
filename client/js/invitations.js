@@ -1,4 +1,5 @@
 import QR from 'qrcode';
+import { ensureNickname } from './nickname.js';
 import {
 	collectInvite,
 	publishInvite,
@@ -379,7 +380,7 @@ export function receiveInvitation(fragment, nickname = '', short = false) {
 	const el =
 		modal(`<header><h2>${title}</h2><button type="button" class="dismiss" aria-label="${t('关闭', 'Close')}">×</button></header>
 		<p>${t('确认后兑换邀请。入会前仍可选择设备，摄像头和麦克风不会自动开启。', 'Confirm to redeem. Choose devices before joining. No capture starts automatically.')}</p>
-		<form><label>${t('昵称', 'Name')}<input name="nickname" required maxlength="32" autocomplete="off"></label>
+		<form><label>${t('昵称', 'Name')}<input name="nickname" placeholder="${t('留空使用随机昵称', 'Random if empty')}" maxlength="32" autocomplete="off"></label>
 		<button class="primary">${title}</button></form><p role="status"></p>`);
 	const form = el.querySelector('form');
 	form.elements.nickname.value = nickname;
@@ -421,8 +422,8 @@ export function receiveInvitation(fragment, nickname = '', short = false) {
 	);
 	form.onsubmit = async (e) => {
 		e.preventDefault();
-		const name = form.elements.nickname.value.trim();
-		if (!name || /\s|[<>"'&]/.test(name)) {
+		const name = ensureNickname(form.elements.nickname);
+		if (/\s|[<>"'&]/.test(name)) {
 			el.querySelector('[role=status]').textContent = t(
 				'请选择不含空格和特殊字符的昵称。',
 				'Use a name without spaces or special characters.'
