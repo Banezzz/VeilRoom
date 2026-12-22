@@ -88,6 +88,8 @@ class NodeCrypt {
 		this.baseReconnectDelay = 1000;
 		this.maxReconnectDelay = 30000;
 		this.callbacks = {
+			chooseNickname: callbacks.chooseNickname || null,
+			onNicknameChanged: callbacks.onNicknameChanged || null,
 			onServerClosed: callbacks.onServerClosed || null,
 			onServerSecured: callbacks.onServerSecured || null,
 			onClientSecured: callbacks.onClientSecured || null,
@@ -293,7 +295,7 @@ class NodeCrypt {
 		this.closeNotified = false;
 		this._messageQueue = Promise.resolve();
 		this._wipeAllPeers();
-		this.nicknameRank = undefined;
+		this._clearIntroduction();
 		try {
 			const socket = new WebSocket(targetUrl);
 			this.connection = socket;
@@ -322,6 +324,9 @@ class NodeCrypt {
 			pingInterval: 15000,
 			debug: false
 		};
+		this._clearIntroduction();
+		this.callbacks.chooseNickname = null;
+		this.callbacks.onNicknameChanged = null;
 		this.callbacks.onServerClosed = null;
 		this.callbacks.onServerSecured = null;
 		this.callbacks.onClientSecured = null;
@@ -444,6 +449,7 @@ class NodeCrypt {
 					meet: 1, policy: this.config.meetingPolicy, resume: this.meetingResume
 				} : {})
 			});
+			if (sentJoin && this.callbacks.chooseNickname) this.introduction = { earlier: null };
 			if (sentJoin && this.callbacks.onServerSecured) {
 				try {
 					this.callbacks.onServerSecured();
@@ -518,8 +524,6 @@ class NodeCrypt {
 				this.clientId = serverDecrypted.s;
 			}
 
-			// A room-local tie breaker only. No device time or nickname reaches the relay.
-			if (this.credentials?.generated) this.nicknameRank ??= serverDecrypted.p.length;
 			const activePeerSet = new Set(serverDecrypted.p);
 			for (const peerId of Object.keys(this.channel)) {
 				if (!activePeerSet.has(peerId)) {
@@ -569,6 +573,18 @@ class NodeCrypt {
 				}
 			}
 
+			// Both relays send the initial roster before forwarding peer frames.
+			// Waiting only for that snapshot makes concurrent joins acyclic.
+			const pending = this.introduction;
+			if (pending && !pending.earlier) {
+				pending.earlier = Object.keys(this.channel);
+				// A silent socket must not block the entire room. Only authenticated
+				// introductions can reserve a name, even when the wait expires.
+				pending.timer = setTimeout(() => {
+					if (this.introduction === pending) this._finishIntroduction(true);
+				}, 5000);
+			}
+			this._finishIntroduction();
 			if (outboundInits.length > 0) {
 				this._sendBatchedChannelEntries(outboundInits);
 			}
@@ -597,13 +613,56 @@ class NodeCrypt {
 		}
 	}
 
+	_clearIntroduction() {
+		clearTimeout(this.introduction?.timer);
+		this.introduction = null;
+	}
+
 	_introduce(peerId) {
-		// Only the original authenticated introduction may declare a generated name.
-		this._sendPeerPayload(peerId, {
-			a: 'u',
-			p: this.credentials.username,
-			...(this.nicknameRank !== undefined ? { auto: this.nicknameRank } : {})
+		if (this.introduction) return;
+		// A single immutable E2EE name, including for clients joining much later.
+		this._sendPeerPayload(peerId, { a: 'u', p: this.credentials.username });
+	}
+
+	_finishIntroduction(expired = false) {
+		const pending = this.introduction;
+		if (!pending?.earlier || !this.credentials || !this.isOpen()) return;
+		const earlier = pending.earlier.map(id => this.channel[id]).filter(Boolean);
+		const incomplete = earlier.some(peer => !peer.username && !peer.decryptFailedNotified);
+		if (!expired && incomplete) return;
+		const occupied = earlier.map(peer => peer.username).filter(Boolean);
+		const previous = this.credentials.username;
+		const name = this.callbacks.chooseNickname(previous, occupied, {
+			generated: this.credentials.generated,
+			incomplete
 		});
+		this._clearIntroduction();
+		this.credentials.username = name;
+		const peers = Object.entries(this.channel);
+		// Publish the final name before callbacks can send chat, files or call signals.
+		for (const [id, peer] of peers) {
+			if (peer.state === 'established') this._introduce(id);
+		}
+		if (name !== previous) {
+			this.credentials.generated = true;
+			this.callbacks.onNicknameChanged?.(name, incomplete);
+		}
+		for (const [id, peer] of peers) {
+			if (peer.username) this._notifySecured(id, peer);
+		}
+	}
+
+	_notifySecured(peerId, peer) {
+		try {
+			this.callbacks.onClientSecured?.({
+				clientId: peerId,
+				username: peer.username,
+				safetyNumber: peer.safetyNumber,
+				cipherSuite: peer.cipherSuite
+			});
+		} catch (error) {
+			this.logEvent('onMessage-client-secured-callback', error, 'error');
+		}
 	}
 
 	// Process peer-to-peer handshake or AEAD-encrypted application frame
@@ -749,6 +808,7 @@ class NodeCrypt {
 		if (!decrypted || !this.isObject(decrypted.payload) || !this.isString(decrypted.payload.a)) {
 			if (!peer.username && !peer.decryptFailedNotified) {
 				peer.decryptFailedNotified = true;
+				this._finishIntroduction();
 				if (this.callbacks.onClientDecryptFailed) {
 					try {
 						this.callbacks.onClientDecryptFailed({
@@ -772,25 +832,12 @@ class NodeCrypt {
 			!peer.username
 		) {
 			peer.username = clientDecrypted.p.trim();
-			if (Number.isSafeInteger(clientDecrypted.auto) && clientDecrypted.auto >= 0) {
-				peer.nicknameRank = clientDecrypted.auto;
-			}
-			if (this.callbacks.onClientSecured) {
-				try {
-					this.callbacks.onClientSecured({
-						clientId: peerId,
-						username: peer.username,
-						safetyNumber: peer.safetyNumber,
-						cipherSuite: peer.cipherSuite
-					});
-				} catch (error) {
-					this.logEvent('onMessage-client-secured-callback', error, 'error');
-				}
-			}
+			if (this.introduction) this._finishIntroduction();
+			else this._notifySecured(peerId, peer);
 			return;
 		}
 
-		if (!peer.username) {
+		if (!peer.username || this.introduction) {
 			return;
 		}
 
@@ -925,7 +972,7 @@ class NodeCrypt {
 
 	// Check whether a peer has completed PQ handshake and authenticated username exchange
 	isPeerSecured(targetClientId) {
-		if (!this.isString(targetClientId)) {
+		if (this.introduction || !this.isString(targetClientId)) {
 			return false;
 		}
 		const peer = this.channel[targetClientId];
@@ -1123,6 +1170,7 @@ class NodeCrypt {
 	}
 
 	disconnect() {
+		this._clearIntroduction();
 		this.stopReconnect();
 		this.stopPing();
 		if (!this.isClosed()) {

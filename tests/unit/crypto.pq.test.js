@@ -36,6 +36,7 @@ import {
 	encryptRelayMessage,
 	decryptRelayMessage
 } from '../../shared/relay-crypto.js';
+import { claimNickname } from '../../client/js/nickname.js';
 import { NodeCrypt, buildShardWsUrl } from '../../client/js/NodeCrypt.js';
 import { ChatRoom } from '../../worker/index.js';
 
@@ -1295,6 +1296,47 @@ describe('NodeCrypt Full Post-Quantum (E2EE v2 + Relay PQ v3) protocol & reconne
 			mBob.client.getPeerSafetyNumber(mAlice.client.clientId)
 		);
 		expect(mAlice.client.isPeerSecured(mBob.client.clientId)).toBe(false);
+	});
+
+	it('publishes the final nickname once to current and later peers across roster churn', async () => {
+		const state = createMockDoState();
+		const room = new ChatRoom(state, {});
+		await Promise.all(state.barriers);
+		const bridges = [];
+		const clients = [];
+		const drain = async () => {
+			for (let round = 0; round < 8; round++) {
+				for (const bridge of bridges) await bridge.drain();
+			}
+		};
+		const join = async (name) => {
+			const client = new NodeCrypt({}, { chooseNickname: claimNickname });
+			client.setCredentials(name, 'stable-names', 'same-password');
+			clients.push(client);
+			bridges.push(createBridgedPair(room, client));
+			await client.onOpen();
+			await drain();
+			return client;
+		};
+		try {
+			const first = await join('云雀1234');
+			const second = await join('云雀5678');
+			const assigned = second.credentials.username;
+			expect(assigned).toMatch(/^[^0-9]+5678$/);
+			expect(assigned).not.toBe('云雀5678');
+			expect(first.channel[second.clientId].username).toBe(assigned);
+			expect(second.channel[first.clientId].username).toBe('云雀1234');
+			room.removeClient(first.clientId, { closeSocket: true });
+			await drain();
+			const replacement = await join('云雀7890');
+			expect(replacement.credentials.username).toBe('云雀7890');
+			expect(replacement.channel[second.clientId].username).toBe(assigned);
+			const late = await join(assigned);
+			expect(late.channel[second.clientId].username).toBe(assigned);
+			expect(second.channel[late.clientId].username).not.toBe(assigned);
+		} finally {
+			for (const client of clients) client.destruct();
+		}
 	});
 
 	it('scales cleanly to a 3-peer ChatRoom mesh with pairwise Safety Numbers, private isolation, and safe departure cleanup', async () => {

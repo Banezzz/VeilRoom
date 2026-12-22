@@ -185,55 +185,40 @@ const prefixKey = (name) =>
 	name
 		.normalize('NFKC')
 		.toLowerCase()
-		.replace(/[-_.]*[0-9]+$/, '');
-const pools = new Map([...zh.map((word) => [word, zh]), ...en.map((word) => [word, en])]);
+		.replace(/[-_.]*[0-9]+$/, '') || name;
 
-// Resolve from immutable, authenticated introductions, never from prior display
-// labels. Identical peer sets must agree regardless of language or handshake order.
-export function roomNicknames(members) {
-	const result = new Map();
-	const taken = new Set();
-	const generated = [];
-	for (const { id, name, rank } of members) {
-		if (typeof name !== 'string' || name.length > 32) continue;
-		const word = name.slice(0, -4);
-		const words = pools.get(word);
-		if (words && Number.isSafeInteger(rank) && rank >= 0 && /\d{4}$/.test(name)) {
-			generated.push({ id, name, rank, words });
-		} else {
-			taken.add(prefixKey(name));
+const pools = new Map([
+	...zh.map((word) => [word, zh]),
+	...en.map((word) => [prefixKey(word), en]),
+]);
+
+// The joining client keeps its last assigned name when available. Incumbents
+// never re-run this choice as a consequence of another member joining or leaving.
+export function claimNickname(preferred, occupied, { generated = false, incomplete = false } = {}) {
+	const key = prefixKey(preferred);
+	const taken = new Set(occupied.filter((name) => name.length <= 32).map(prefixKey));
+	const pool = pools.get(key);
+	if (!taken.has(key) && !(incomplete && pool)) return preferred;
+
+	const words = pool ?? (/^[a-z]/i.test(preferred) ? en : zh);
+	const suffix = preferred.match(/[-_.]*[0-9０-９]+$/)?.[0] || '';
+	const start = randomIndex(words.length);
+	// When a prior socket is silent we cannot know its single-word claim.
+	// Sample a separate two-word space instead of assuming the word is free.
+	const offset = incomplete ? (1 + randomIndex(words.length)) * words.length : 0;
+	for (let i = offset; ; i++) {
+		let prefix = words.at((start + i) % words.length);
+		for (
+			let group = Math.floor(i / words.length);
+			group > 0;
+			group = Math.floor((group - 1) / words.length)
+		) {
+			prefix = words.at((group - 1) % words.length) + '-' + prefix;
 		}
+		// Keep a custom name recognizable when another member already uses it.
+		const decorated = prefix + '-' + preferred;
+		const name =
+			!pool && !generated && decorated.length <= 32 ? decorated : (prefix + suffix).slice(0, 32);
+		if (prefixKey(name) !== key && !taken.has(prefixKey(name))) return name;
 	}
-	// Prefer smaller initial rosters, then use the same binary ID ordering as
-	// the peer handshake. Reserve everyone's first choices before using alternates.
-	generated.sort((a, b) => a.rank - b.rank || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-	const conflicts = [];
-	for (const member of generated) {
-		const key = prefixKey(member.name);
-		if (taken.has(key)) conflicts.push(member);
-		else taken.add(key);
-	}
-	for (const { id, name, words } of conflicts) {
-		const suffix = name.slice(-4);
-		// Spread simultaneous identical proposals across the pool, even when
-		// their numeric suffixes also match. Peer IDs are ephemeral hex strings.
-		const start = (Number(suffix) + (Number.parseInt(id.slice(0, 8), 16) || 0)) % words.length;
-		for (let i = 0; ; i++) {
-			const word = words.at((start + i) % words.length);
-			// A chat can outgrow the single-word pool. Continue with word pairs.
-			let prefix = word;
-			for (
-				let group = Math.floor(i / words.length);
-				group > 0;
-				group = Math.floor((group - 1) / words.length)
-			) {
-				prefix = words.at((group - 1) % words.length) + prefix;
-			}
-			if (taken.has(prefixKey(prefix))) continue;
-			taken.add(prefixKey(prefix));
-			result.set(id, prefix + suffix);
-			break;
-		}
-	}
-	return result;
 }

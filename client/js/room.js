@@ -1,4 +1,4 @@
-import { roomNicknames } from './nickname.js';
+import { claimNickname } from './nickname.js';
 import { stopSharing } from './online-invite.js';
 import { receiveReaction, storedNote, changeScope, restoreDraft, trackUnread, roomUnreadCount } from './chat-actions.js';
 import {
@@ -348,6 +348,21 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 			: 'Connected to the relay. Waiting for member authentication.');
 	}
 	const callbacks = {
+		chooseNickname: claimNickname,
+		onNicknameChanged: (name, incomplete) => {
+			newRd.myUserName = name;
+			if (roomsData.at(activeRoomIndex) === newRd) {
+				window.dispatchEvent(new Event('updateSidebarUsername'));
+				renderUserList(true);
+				newRd.call?.render();
+			}
+			const reason = incomplete
+				? ['部分成员暂未响应，', 'Some members have not responded. ']
+				: ['昵称前缀已有人使用，', 'That nickname prefix is taken. '];
+			appendRoomSystemMsg(newRd, getCurrentLanguage() === 'zh'
+				? reason[0] + '你在本房间的昵称为 ' + name
+				: reason[1] + 'Your name in this room is ' + name);
+		},
 		onServerClosed: (info) => {
 			if (staged) {
 				if (modal && previous) return rejectSwitch('timeout');
@@ -471,29 +486,6 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 	};
 }
 
-// Aliases are display-only. Keep credentials, peer identities and message history intact.
-function refreshNicknames(rd) {
-	const chat = rd.chat;
-	if (!chat?.clientId || !chat.credentials?.username) return;
-	const self = { id: chat.clientId, name: chat.credentials.username, rank: chat.nicknameRank };
-	const members = rd.userList.map(user => {
-		const peer = chat.channel?.[user.clientId];
-		return { id: user.clientId, name: peer?.username || user.username, rank: peer?.nicknameRank, user };
-	});
-	const aliases = roomNicknames([self, ...members]);
-	const own = aliases.get(self.id) || self.name;
-	if (own !== rd.myUserName) {
-		rd.myUserName = own;
-		if (roomsData.at(activeRoomIndex) === rd) {
-			window.dispatchEvent(new Event('updateSidebarUsername'));
-		}
-	}
-	for (const { id, name, user } of members) {
-		user.username = aliases.get(id) || name;
-		if (id === rd.privateChatTargetId) rd.privateChatTargetName = user.username;
-	}
-}
-
 // Handle the client list update
 // 处理客户端列表更新
 export function handleClientList(idx, list, selfId) {
@@ -528,7 +520,6 @@ export function handleClientList(idx, list, selfId) {
 	mergedList.forEach((u) => {
 		rd.userMap[u.clientId] = u;
 	});
-	refreshNicknames(rd);
 	if (selfId !== undefined) {
 		rd.myId = selfId;
 		rd.call?.render();
@@ -563,7 +554,6 @@ export function handleClientSecured(idx, user) {
 	rd.failedPeerIds.delete(user.clientId);
 	if (existingUserIndex === -1) rd.userList.push(mergedUser);
 	else rd.userList[existingUserIndex] = mergedUser;
-	refreshNicknames(rd);
 	rd.call?.render?.();
 	if (existingUserIndex === -1) {
 		rd._emptyRoomNoticeShown = false;
