@@ -107,6 +107,7 @@ export function createRoomCall(room, render, available) {
 						return {
 							id: p.id,
 							local: p === s.local,
+							generatedName: p === s.local && room.chat?.credentials?.generated,
 							name: p.name,
 							stream: p.stream,
 							screenStream: presenting && !sharePaused ? p.screenStream : null,
@@ -905,7 +906,9 @@ export function createRoomCall(room, render, available) {
 			...info,
 			localSession,
 			id,
-			name: room.userMap?.[id]?.username || '',
+			get name() {
+				return room.userMap?.[id]?.username || '';
+			},
 			stream: null,
 			screenStream: null,
 			connected: false,
@@ -1513,7 +1516,9 @@ export function createRoomCall(room, render, available) {
 			s.camera = stream.getVideoTracks()[0];
 			s.local = {
 				id: self(),
-				name: room.myUserName,
+				get name() {
+					return room.myUserName;
+				},
 				stream,
 				connected: true,
 				muted: !!listenOnly || !!(muted ?? m.policy.muted),

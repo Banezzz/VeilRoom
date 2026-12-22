@@ -1,4 +1,4 @@
-import { ensureNickname, randomNickname } from './nickname.js';
+import { isRandomNickname, randomNickname, setNickname } from './nickname.js';
 import { getCurrentLanguage, setLanguage } from './util.i18n.js';
 import { toggleColorMode, resetColorModeToSystem } from './util.colorMode.js';
 import { readPreference, writePreference } from './util.storage.js';
@@ -139,7 +139,7 @@ export function installEntryForm(form) {
 	name.parentElement.append(
 		btn(t('生成昵称', 'Generate nickname'), 'dice', () => {
 			form.cancelEntry?.();
-			name.value = randomNickname();
+			setNickname(name, randomNickname(), true);
 		})
 	);
 	const random = form.querySelector('#randomNodeBtn');
@@ -202,7 +202,7 @@ export function installEntryForm(form) {
 			form.removeAttribute('data-invite-pasted');
 			room.required = true;
 			problem.textContent = '';
-			receiveInvitation(value, name.value.trim(), short);
+			receiveInvitation(value, name.value.trim(), short, isRandomNickname(name));
 		} catch {
 			problem.textContent = t(
 				'邀请链接不完整或格式错误，请重新复制本站链接。',
@@ -231,7 +231,6 @@ export function installEntryForm(form) {
 export function prepareEntry(form) {
 	if (!form?.closest('.door-card')) return true;
 	if (form.dataset.mode === 'join' && form.onOpenInvitation?.()) return false;
-	ensureNickname(form.querySelector('#userName'));
 	return true;
 }
 export function setupEntry() {

@@ -158,6 +158,82 @@ export function randomNickname(language = getCurrentLanguage()) {
 }
 
 export function ensureNickname(input) {
-	if (!input.value.trim()) input.value = randomNickname();
+	if (!input.value.trim()) setNickname(input, randomNickname(), true);
 	return input.value.trim();
+}
+
+// Do not infer a random name from its spelling. A typed "Lark1234" is manual.
+const generatedNames = new WeakMap();
+
+export function setNickname(input, value, generated) {
+	input.value = value;
+	if (!generated) {
+		generatedNames.delete(input);
+		return;
+	}
+	if (!generatedNames.has(input)) {
+		input.addEventListener('input', () => generatedNames.delete(input), { once: true });
+	}
+	generatedNames.set(input, value);
+}
+
+export function isRandomNickname(input) {
+	return generatedNames.get(input) === input.value;
+}
+
+const prefixKey = (name) =>
+	name
+		.normalize('NFKC')
+		.toLowerCase()
+		.replace(/[-_.]*[0-9]+$/, '');
+const pools = new Map([...zh.map((word) => [word, zh]), ...en.map((word) => [word, en])]);
+
+// Resolve from immutable, authenticated introductions, never from prior display
+// labels. Identical peer sets must agree regardless of language or handshake order.
+export function roomNicknames(members) {
+	const result = new Map();
+	const taken = new Set();
+	const generated = [];
+	for (const { id, name, rank } of members) {
+		if (typeof name !== 'string' || name.length > 32) continue;
+		const word = name.slice(0, -4);
+		const words = pools.get(word);
+		if (words && Number.isSafeInteger(rank) && rank >= 0 && /\d{4}$/.test(name)) {
+			generated.push({ id, name, rank, words });
+		} else {
+			taken.add(prefixKey(name));
+		}
+	}
+	// Prefer smaller initial rosters, then use the same binary ID ordering as
+	// the peer handshake. Reserve everyone's first choices before using alternates.
+	generated.sort((a, b) => a.rank - b.rank || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+	const conflicts = [];
+	for (const member of generated) {
+		const key = prefixKey(member.name);
+		if (taken.has(key)) conflicts.push(member);
+		else taken.add(key);
+	}
+	for (const { id, name, words } of conflicts) {
+		const suffix = name.slice(-4);
+		// Spread simultaneous identical proposals across the pool, even when
+		// their numeric suffixes also match. Peer IDs are ephemeral hex strings.
+		const start = (Number(suffix) + (Number.parseInt(id.slice(0, 8), 16) || 0)) % words.length;
+		for (let i = 0; ; i++) {
+			const word = words.at((start + i) % words.length);
+			// A chat can outgrow the single-word pool. Continue with word pairs.
+			let prefix = word;
+			for (
+				let group = Math.floor(i / words.length);
+				group > 0;
+				group = Math.floor((group - 1) / words.length)
+			) {
+				prefix = words.at((group - 1) % words.length) + prefix;
+			}
+			if (taken.has(prefixKey(prefix))) continue;
+			taken.add(prefixKey(prefix));
+			result.set(id, prefix + suffix);
+			break;
+		}
+	}
+	return result;
 }

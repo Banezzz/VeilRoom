@@ -1,3 +1,4 @@
+import { roomNicknames } from './nickname.js';
 import { stopSharing } from './online-invite.js';
 import { receiveReaction, storedNote, changeScope, restoreDraft, trackUnread, roomUnreadCount } from './chat-actions.js';
 import {
@@ -270,7 +271,7 @@ export function renderRooms(activeId = 0) {
 
 // Join a room
 // 加入一个房间
-export function joinRoom(userName, roomName, password, modal = null, onResult, meetingPolicy, invitation = null) {
+export function joinRoom(userName, roomName, password, modal = null, onResult, meetingPolicy, invitation = null, generated = false) {
 	const previous = activeRoomIndex >= 0 ? roomsData.at(activeRoomIndex) : null;
 	const newRd = getNewRoomData();
 	newRd.roomName = roomName;
@@ -458,7 +459,7 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 		}
 	};
 	chatInst = new window.NodeCrypt({ ...window.config, meetingPolicy }, callbacks);
-	chatInst.setCredentials(userName, roomName, password);
+	chatInst.setCredentials(userName, roomName, password, generated);
 	newRd.chat = chatInst;
 	if (chatInst.connect() === false) callbacks.onServerClosed({ reconnecting: false });
 	return () => {
@@ -468,6 +469,29 @@ export function joinRoom(userName, roomName, password, modal = null, onResult, m
 		onResult = null;
 		exitRoom(false, previous);
 	};
+}
+
+// Aliases are display-only. Keep credentials, peer identities and message history intact.
+function refreshNicknames(rd) {
+	const chat = rd.chat;
+	if (!chat?.clientId || !chat.credentials?.username) return;
+	const self = { id: chat.clientId, name: chat.credentials.username, rank: chat.nicknameRank };
+	const members = rd.userList.map(user => {
+		const peer = chat.channel?.[user.clientId];
+		return { id: user.clientId, name: peer?.username || user.username, rank: peer?.nicknameRank, user };
+	});
+	const aliases = roomNicknames([self, ...members]);
+	const own = aliases.get(self.id) || self.name;
+	if (own !== rd.myUserName) {
+		rd.myUserName = own;
+		if (roomsData.at(activeRoomIndex) === rd) {
+			window.dispatchEvent(new Event('updateSidebarUsername'));
+		}
+	}
+	for (const { id, name, user } of members) {
+		user.username = aliases.get(id) || name;
+		if (id === rd.privateChatTargetId) rd.privateChatTargetName = user.username;
+	}
 }
 
 // Handle the client list update
@@ -504,6 +528,7 @@ export function handleClientList(idx, list, selfId) {
 	mergedList.forEach((u) => {
 		rd.userMap[u.clientId] = u;
 	});
+	refreshNicknames(rd);
 	if (selfId !== undefined) {
 		rd.myId = selfId;
 		rd.call?.render();
@@ -536,15 +561,16 @@ export function handleClientSecured(idx, user) {
 	rd.userMap[mergedUser.clientId] = mergedUser;
 	const existingUserIndex = rd.userList.findIndex(u => u.clientId === mergedUser.clientId);
 	rd.failedPeerIds.delete(user.clientId);
+	if (existingUserIndex === -1) rd.userList.push(mergedUser);
+	else rd.userList[existingUserIndex] = mergedUser;
+	refreshNicknames(rd);
+	rd.call?.render?.();
 	if (existingUserIndex === -1) {
-		rd.userList.push(mergedUser);
 		rd._emptyRoomNoticeShown = false;
-		const name = user.username || user.userName || user.name || t('ui.anonymous', 'Anonymous');
+		const name = mergedUser.username || mergedUser.userName || mergedUser.name || t('ui.anonymous', 'Anonymous');
 		appendRoomSystemMsg(rd, getCurrentLanguage() === 'zh'
 			? `已与 ${name} 建立端到端加密连接。`
 			: `End-to-end encryption established with ${name}.`);
-	} else {
-		rd.userList[existingUserIndex] = mergedUser;
 	}
 	if (activeRoomIndex === idx) {
 		updateChatInputStyle();
@@ -610,7 +636,7 @@ export function handleClientMessage(idx, msg) {
 			const fileId = msg.data?.fileId;
 			if (!fileId || window.fileTransfers?.has(fileId)) return;
 			const user = newRd.userMap?.[msg.clientId];
-			const realUserName = msg.userName || msg.username || msg.data.userName || user?.username || user?.userName || user?.name;
+			const realUserName = user?.username || user?.userName || user?.name || msg.userName || msg.username || msg.data.userName;
 			record = pushMessage(newRd, storedNote(newRd, {
 				type: 'other',
 				text: msg.data,
@@ -649,10 +675,8 @@ export function handleClientMessage(idx, msg) {
 			msgType = 'image';
 		}
 	}
-	let realUserName = msg.username || msg.userName;
-	if (!realUserName && msg.clientId && newRd.userMap[msg.clientId]) {
-		realUserName = newRd.userMap[msg.clientId].userName || newRd.userMap[msg.clientId].username || newRd.userMap[msg.clientId].name;
-	}
+	const sender = newRd.userMap?.[msg.clientId];
+	const realUserName = sender?.username || sender?.userName || sender?.name || msg.username || msg.userName;
 
 	// Add message to messages array for chat history
 	const record = pushMessage(newRd, storedNote(newRd, {

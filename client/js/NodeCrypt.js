@@ -239,7 +239,7 @@ class NodeCrypt {
 	}
 
 	// Set user credentials (username, channel, password)
-	setCredentials(username, channel, password) {
+	setCredentials(username, channel, password, generated = false) {
 		this.logEvent('setCredentials');
 		try {
 			const channelHash = sha256Hex(channel);
@@ -248,7 +248,8 @@ class NodeCrypt {
 			}
 			this.passwordKey = null;
 			this.credentials = {
-				username: username,
+				username,
+				generated,
 				channel: channelHash
 			};
 			const promise = deriveRoomPasswordKey(password || '', channelHash).then((key) => {
@@ -292,6 +293,7 @@ class NodeCrypt {
 		this.closeNotified = false;
 		this._messageQueue = Promise.resolve();
 		this._wipeAllPeers();
+		this.nicknameRank = undefined;
 		try {
 			const socket = new WebSocket(targetUrl);
 			this.connection = socket;
@@ -516,6 +518,8 @@ class NodeCrypt {
 				this.clientId = serverDecrypted.s;
 			}
 
+			// A room-local tie breaker only. No device time or nickname reaches the relay.
+			if (this.credentials?.generated) this.nicknameRank ??= serverDecrypted.p.length;
 			const activePeerSet = new Set(serverDecrypted.p);
 			for (const peerId of Object.keys(this.channel)) {
 				if (!activePeerSet.has(peerId)) {
@@ -593,6 +597,15 @@ class NodeCrypt {
 		}
 	}
 
+	_introduce(peerId) {
+		// Only the original authenticated introduction may declare a generated name.
+		this._sendPeerPayload(peerId, {
+			a: 'u',
+			p: this.credentials.username,
+			...(this.nicknameRank !== undefined ? { auto: this.nicknameRank } : {})
+		});
+	}
+
 	// Process peer-to-peer handshake or AEAD-encrypted application frame
 	async _handlePeerFrame(peerId, rawPayload, activeSocket = null) {
 		if (!this.isString(peerId) || peerId === this.clientId) {
@@ -665,10 +678,7 @@ class NodeCrypt {
 						c: peerId
 					});
 
-					this._sendPeerPayload(peerId, {
-						a: 'u',
-						p: this.credentials.username
-					});
+					this._introduce(peerId);
 					return;
 				}
 
@@ -710,10 +720,7 @@ class NodeCrypt {
 					peer.safetyNumber = session.safetyNumber;
 					peer.cipherSuite = session.cipherSuite;
 
-					this._sendPeerPayload(peerId, {
-						a: 'u',
-						p: this.credentials.username
-					});
+					this._introduce(peerId);
 					return;
 				}
 			} catch (error) {
@@ -765,6 +772,9 @@ class NodeCrypt {
 			!peer.username
 		) {
 			peer.username = clientDecrypted.p.trim();
+			if (Number.isSafeInteger(clientDecrypted.auto) && clientDecrypted.auto >= 0) {
+				peer.nicknameRank = clientDecrypted.auto;
+			}
 			if (this.callbacks.onClientSecured) {
 				try {
 					this.callbacks.onClientSecured({
