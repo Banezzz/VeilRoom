@@ -1,3 +1,4 @@
+import { ensureNickname } from './nickname.js';
 import {addCodeCheck, verifiedPeer} from './identity-check.js';
 import { installEntryForm, prepareEntry, useJoinMode } from './entry.js';
 import {enableInstall} from './install-app.js';
@@ -696,7 +697,7 @@ export function loginFormHandler(modal) {
 		}
 		let userName, roomName, password, btn, roomInput, warnTip;
 		if (modal) {
-			userName = document.getElementById('userName-modal').value.trim();
+			userName = ensureNickname(document.getElementById('userName-modal'));
 			roomName = document.getElementById('roomName-modal').value.trim();
 			password = document.getElementById('password-modal').value.trim();
 			btn = modal.querySelector('.login-btn');
@@ -775,8 +776,8 @@ export function generateLoginForm(isModal = false) {
 	const idPrefix = isModal ? '-modal' : '';
 	const showPwdLabel = escapeHTML(t('ui.show_password', 'Show password'));
 	return `		<div class="input-group">
-			<input id="userName${idPrefix}" type="text" autocomplete="username" required minlength="1" maxlength="32" placeholder="">
-			<label for="userName${idPrefix}" class="floating-label">${t('ui.username', 'Username')}</label>
+			<input id="userName${idPrefix}" type="text" autocomplete="off" minlength="1" maxlength="32" placeholder="">
+			<label for="userName${idPrefix}" class="floating-label">${t('ui.username', 'Username')}${isModal ? (getCurrentLanguage() === 'zh' ? '（留空随机）' : ' (random if empty)') : ''}</label>
 		</div>
 		<div class="input-group">
 			<input id="roomName${idPrefix}" type="text" required minlength="1" maxlength="32" placeholder="">

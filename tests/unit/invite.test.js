@@ -344,3 +344,29 @@ it('does not paint invitation credentials when screen capture is active or pendi
 		dialog.remove();
 	}
 });
+
+it('keeps a generated nickname through the separate password prompt', async () => {
+	const grant = { k: 'a'.repeat(64), i: 'b'.repeat(32) };
+	const fragment = await sealInvite(
+		{ room: 'Room', password: '', needsPassword: true, kind: 'chat', muted: false },
+		grant
+	);
+	const joinRoom = vi.fn();
+	vi.stubGlobal('NodeCrypt', { redeem: vi.fn(async () => grant.k) });
+	vi.stubGlobal('joinRoom', joinRoom);
+	try {
+		receiveInvitation(fragment);
+		const form = document.querySelector('.invite-sheet[open] form');
+		expect(form.checkValidity()).toBe(true);
+		await form.onsubmit({ preventDefault() {} });
+		const chosen = form.elements.nickname.value;
+		expect(chosen).toMatch(/\D\d{4}$/);
+		expect(joinRoom).not.toHaveBeenCalled();
+		form.elements.password.value = 'separate';
+		await form.onsubmit({ preventDefault() {} });
+		expect(joinRoom.mock.calls[0].slice(0, 3)).toEqual([chosen, 'Room', 'separate']);
+	} finally {
+		document.querySelectorAll('.invite-sheet').forEach((el) => el.remove());
+		vi.unstubAllGlobals();
+	}
+});
