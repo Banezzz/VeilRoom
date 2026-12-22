@@ -3,7 +3,7 @@ import {
 	ensureNickname,
 	isRandomNickname,
 	randomNickname,
-	roomNicknames,
+	claimNickname,
 } from '../../client/js/nickname.js';
 
 afterEach(() => vi.restoreAllMocks());
@@ -55,50 +55,42 @@ it('never treats a manual re-entry of a generated name as a dice roll', () => {
 	expect(isRandomNickname(input)).toBe(false);
 });
 
-it('resolves identical proposals independent of peer arrival order and protects manual names', () => {
-	const members = Array.from({ length: 16 }, (_, i) => ({
-		id: i.toString(16),
-		name: 'Lark0007',
-		rank: i === 0 ? 0 : 1,
-	}));
-	const aliases = roomNicknames(members);
-	expect(aliases.has('0')).toBe(false);
-	expect(aliases).toEqual(roomNicknames(members.toReversed()));
-	const manual = { id: 'manual', name: 'lARk-８８' };
-	const mixed = roomNicknames([...members, manual]);
-	expect(mixed.has('manual')).toBe(false);
-	expect(mixed.size).toBe(16);
-	expect(new Set([...mixed.values()].map((n) => n.slice(0, -4).toLowerCase())).size).toBe(16);
-	for (const name of mixed.values()) {
-		expect(name).toMatch(/^[A-Z][a-z]+0007$/);
-		expect(name).not.toBe('Lark0007');
-	}
+it('moves only a newcomer, even if they manually enter the occupied word', () => {
+	const incumbents = ['Lark0007', '云雀0059'];
+	const next = claimNickname('lARk-００８８', incumbents);
+	expect(next).toMatch(/^[A-Z][a-z]+-００８８$/);
+	expect(next.toLowerCase()).not.toContain('lark');
+	expect(claimNickname('云雀', incumbents)).toMatch(/^[\u4e00-\u9fff]{2,4}$/);
+	expect(claimNickname('云雀', incumbents)).not.toBe('云雀');
+	expect(claimNickname('UserDefined', incumbents)).toBe('UserDefined');
+	expect(incumbents).toEqual(['Lark0007', '云雀0059']);
 });
 
-it('reserves manual and legacy prefixes before alternatives and never crosses languages', () => {
-	const members = [
-		{ id: '1', name: '云雀0001' },
-		{ id: '2', name: '云雀4821', rank: 2 },
-		{ id: '3', name: '云雀0293', rank: 3 },
-		{ id: '4', name: 'Lark1000', rank: 0 },
-		{ id: '5', name: 'Lark' },
-	];
-	const aliases = roomNicknames(members);
-	expect(aliases.size).toBe(3);
-	expect(aliases.get('2')).toMatch(/^[\u4e00-\u9fff]+4821$/);
-	expect(aliases.get('3')).toMatch(/^[\u4e00-\u9fff]+0293$/);
-	expect(aliases.get('4')).toMatch(/^[A-Z][a-z]+1000$/);
-	expect(roomNicknames([members[1]]).size).toBe(0);
+it('retains a previously assigned name until another live member claims its prefix', () => {
+	const assigned = claimNickname('云雀0042', ['云雀3921'], { generated: true });
+	expect(assigned).not.toBe('云雀0042');
+	expect(claimNickname(assigned, [], { generated: true })).toBe(assigned);
+	const next = claimNickname(assigned, [assigned.slice(0, -4)], { generated: true });
+	expect(next).toMatch(/^[\u4e00-\u9fff]+0042$/);
+	expect(next).not.toBe(assigned);
 });
 
-it('still finds unique prefixes when the entire single-word pool is occupied', () => {
-	const members = Array.from({ length: 602 }, (_, i) => ({
-		id: i.toString(16),
-		name: '云雀0012',
-		rank: i,
-	}));
-	const aliases = roomNicknames(members);
-	const prefixes = members.map(({ id, name }) => (aliases.get(id) || name).slice(0, -4));
-	expect(new Set(prefixes).size).toBe(602);
-	expect(prefixes.every((p) => /^[\u4e00-\u9fff]{2,8}$/.test(p))).toBe(true);
+it('uses all 600 words before combining them, including when draws always collide', () => {
+	vi.spyOn(crypto, 'getRandomValues').mockImplementation((value) => value.fill(0));
+	const members = [];
+	for (let i = 0; i < 602; i++)
+		members.push(claimNickname('云雀0012', members, { generated: true }));
+	expect(new Set(members.map((name) => name.slice(0, -4))).size).toBe(602);
+	expect(
+		members.every((name) => /^[\u4e00-\u9fff]{2,4}(-[\u4e00-\u9fff]{2,4})?0012$/.test(name))
+	).toBe(true);
+	expect(claimNickname(members[600], members, { generated: true })).not.toBe(members[600]);
+});
+
+it('keeps custom names recognizable and does not reuse a single word on a partial roster', () => {
+	expect(claimNickname('Mina', ['Mina'])).toMatch(/^[A-Z][a-z]+-Mina$/);
+	expect(claimNickname('Lark0007', [], { incomplete: true })).toMatch(
+		/^[A-Z][a-z]+-[A-Z][a-z]+0007$/
+	);
+	expect(claimNickname('Lark0007', [], { incomplete: false })).toBe('Lark0007');
 });
