@@ -87,6 +87,14 @@
 	background: #15803d;
 	color: #fff;
 }
+.private-dialog .primary.danger {
+	background: #c8322b;
+	color: #fff;
+}
+.confirm-dialog footer {
+	justify-content: flex-end;
+	margin-top: 16px;
+}
 .private-dialog .success {
 	color: #15803d;
 	font-weight: 600;

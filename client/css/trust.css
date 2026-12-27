@@ -201,7 +201,8 @@
 		min-height: 44px;
 	}
 }
-dialog.safety-number-modal {
+dialog.safety-number-modal,
+dialog.security-info-modal {
 	background: transparent;
 	border: 0;
 	margin: 0;
@@ -212,7 +213,8 @@ dialog.safety-number-modal {
 	max-height: 100%;
 	color: var(--text-primary);
 }
-dialog.safety-number-modal::backdrop {
+dialog.safety-number-modal::backdrop,
+dialog.security-info-modal::backdrop {
 	background: transparent;
 }
 .privacy-center > header {
@@ -309,6 +311,72 @@ dialog.safety-number-modal::backdrop {
 .room-name-dialog .room-name-copy.copied {
 	background: #15803d;
 	color: #fff;
+}
+.room-secret-box {
+	margin-bottom: 16px;
+}
+.room-secret-label {
+	display: block;
+	font-size: 12px;
+	color: var(--text-secondary);
+	margin-bottom: 6px;
+}
+.room-secret-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.room-secret-row input {
+	flex: 1;
+	min-width: 0;
+	height: 36px;
+	padding: 0 10px;
+	border: 1px solid var(--border-primary);
+	border-radius: 8px;
+	background: var(--bg-primary);
+	color: var(--text-primary);
+	font: 13px var(--font-mono);
+}
+.room-secret-toggle {
+	min-width: 36px;
+	min-height: 36px !important;
+	padding: 0 !important;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+.room-secret-copy {
+	min-height: 36px !important;
+	padding: 0 10px !important;
+	font-size: 12px;
+	white-space: nowrap;
+}
+.room-secret-copy.copied {
+	background: #15803d;
+	color: #fff;
+	border-color: transparent;
+}
+#sidebar .room-close-btn {
+	margin-left: 6px;
+	flex-shrink: 0;
+	width: 24px;
+	height: 24px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--sidebar-text-secondary);
+	font-size: 16px;
+	line-height: 1;
+	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	opacity: 0.7;
+}
+#sidebar .room-close-btn:hover {
+	opacity: 1;
+	color: #fff;
+	background: rgba(255, 255, 255, 0.14);
 }
 #chat-container .drawer-close {
 	margin-left: auto;
