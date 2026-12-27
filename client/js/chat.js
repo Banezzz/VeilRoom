@@ -23,7 +23,7 @@ import {
 	removeClass
 } from './util.dom.js';
 import {
-	formatFileSize, updateFileProgress
+	cancelFileTransfer, formatFileSize, updateFileProgress
 } from './util.file.js';
 import {
 	getCurrentLanguage, t
@@ -333,6 +333,15 @@ export function setupMessageCopy() {
 			}
 			return;
 		}
+		const cancelBtn = e.target.closest('.file-cancel-btn');
+		if (cancelBtn) {
+			e.stopPropagation();
+			const cancelId =
+				cancelBtn.getAttribute('data-cancel-file-id') ||
+				cancelBtn.closest('.file-message')?.getAttribute('data-file-id');
+			if (cancelId) cancelFileTransfer(cancelId);
+			return;
+		}
 		const btn = e.target.closest('.bubble-copy-btn');
 		if (!btn) return;
 		e.stopPropagation();
@@ -586,6 +595,7 @@ export function renderFileMessage(fileData, isSender) {
 				</div>
 				<div class="${statusClass}">${safeStatusText}</div>
 			</div>` : ''}
+			${transferStatus === 'sending' || transferStatus === 'receiving' ? `<button class="file-cancel-btn" type="button" data-cancel-file-id="${safeFileId}">${escapeHTML(t('file.cancel', 'Cancel'))}</button>` : ''}
 		</div>
 	`;
 }

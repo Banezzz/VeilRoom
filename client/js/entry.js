@@ -23,6 +23,8 @@ const paths = {
 	tune: 'M3 7h4m5 0h9m-18 10h10m5 0h3M12 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
 	arrow: 'M4 12h16m-6-6 6 6-6 6',
 	link: 'M10 14l4-4M8 10l-3 3a4.2 4.2 0 0 0 6 6l3-3M10 8l3-3a4.2 4.2 0 0 1 6 6l-3 3',
+	eye: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6Z',
+	eyeOff: 'M9.88 9.88a3 3 0 1 0 4.24 4.24M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61M2 2l20 20',
 };
 function icon(name) {
 	const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -183,6 +185,12 @@ export function installEntryForm(form) {
 	const problem = document.createElement('small');
 	problem.className = 'invite-problem';
 	problem.setAttribute('role', 'alert');
+	const pastedHint = document.createElement('small');
+	pastedHint.className = 'invite-hint';
+	pastedHint.textContent = t(
+		'已粘贴邀请链接，点击“加入房间”或右侧箭头打开。',
+		'Invitation link pasted. Click Join room or the arrow to open.'
+	);
 	const open = () => {
 		if (!input.value.trim()) return false;
 		form.cancelEntry?.();
@@ -199,6 +207,8 @@ export function installEntryForm(form) {
 			)
 				throw Error();
 			input.value = '';
+			input.type = 'password';
+			syncReveal(false);
 			form.removeAttribute('data-invite-pasted');
 			room.required = true;
 			problem.textContent = '';
@@ -214,16 +224,30 @@ export function installEntryForm(form) {
 	const go = btn(t('打开邀请', 'Open invitation'), 'arrow', () => {
 		if (!open()) input.focus();
 	});
+	const revealBtn = btn(t('显示链接', 'Show link'), 'eye', () => {
+		syncReveal(input.type === 'password');
+	});
+	revealBtn.classList.add('invite-reveal-btn');
+	function syncReveal(visible) {
+		const label = visible ? t('隐藏链接', 'Hide link') : t('显示链接', 'Show link');
+		input.type = visible ? 'text' : 'password';
+		revealBtn.replaceChildren(icon(visible ? 'eyeOff' : 'eye'));
+		revealBtn.setAttribute('aria-pressed', String(visible));
+		revealBtn.setAttribute('aria-label', label);
+		revealBtn.title = label;
+	}
+	syncReveal(false);
 	input.oninput = () => {
 		problem.textContent = '';
 		room.required = !input.value.trim();
 		form.toggleAttribute('data-invite-pasted', !room.required);
 	};
-	link.append(icon('link'), input, go);
+	// Keep `go` as the first button inside `.door-invite` for automated click selectors.
+	link.append(icon('link'), input, go, revealBtn);
 	const divider = document.createElement('div');
 	divider.className = 'door-divider';
 	divider.textContent = t('或填写房间信息', 'Or enter room details');
-	form.prepend(link, problem, divider);
+	form.prepend(link, pastedHint, problem, divider);
 	form.onOpenInvitation = open;
 	form.oninput = () => form.cancelEntry?.();
 	setMode(form, form.dataset.mode || 'create');

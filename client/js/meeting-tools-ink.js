@@ -17,7 +17,8 @@ function control([tool, , , d]) {
 	const button = document.createElement('button');
 	button.id = 'call-mark-' + tool;
 	button.type = 'button';
-	button.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="2" aria-hidden="true"><path d="${d}"/></svg>`;
+	const caption = tool === 'laser' || tool === 'pen' ? '' : '<span class="call-mark-label"></span>';
+	button.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="2" aria-hidden="true"><path d="${d}"/></svg>${caption}`;
 	return button;
 }
 function paint(canvas, { tool, points, ink }) {
@@ -253,7 +254,17 @@ export function createInk(get, video) {
 		for (const [name, zh, en] of tools) {
 			const button = buttons.get(name);
 			const clearLocal = name === 'clear' && page?.selfId !== selected;
-			label(button, clearLocal ? t('仅清空我的视图', 'Clear my view') : t(zh, en));
+			const text = clearLocal ? t('仅清空我的视图', 'Clear my view') : t(zh, en);
+			label(button, text);
+			const span = button.querySelector('.call-mark-label');
+			if (span) {
+				span.textContent =
+					name === 'clear'
+						? t('清空', 'Clear')
+						: name === 'pan'
+							? t('结束', 'Done')
+							: t(zh, en);
+			}
 			button.disabled = !api?.screenId;
 		}
 		palette.forEach((el, i) =>

@@ -2,6 +2,7 @@ import { diagnosis } from './call-insights.js';
 import { tileGestures } from './meeting-view-gestures.js';
 import { createInk } from './meeting-tools-ink.js';
 import { getCurrentLanguage } from './util.i18n.js';
+import { bindBackdropClose } from './util.dialog.js';
 import '../css/meeting-tools.css';
 import { icon, label, setText, tr } from './meeting-view-ui.js';
 
@@ -151,6 +152,7 @@ export function createGallery(get, actions, onNetwork) {
 	const outputValue = network.querySelector('output');
 	const dismiss = network.querySelector('button');
 	dismiss.onclick = () => network.close();
+	bindBackdropClose(network);
 	let inspected;
 	function peerDetails(id, name, audio, details) {
 		if (inspected !== id) return;

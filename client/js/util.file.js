@@ -921,6 +921,22 @@ export function updateFileProgress(fileId) {
 
 	if (element) {
 		element.setAttribute('data-status', transfer.status);
+		const existingCancel = element.querySelector('.file-cancel-btn');
+		if (transfer.status === 'sending' || transfer.status === 'receiving') {
+			if (!existingCancel) {
+				const cancelBtn = document.createElement('button');
+				cancelBtn.type = 'button';
+				cancelBtn.className = 'file-cancel-btn';
+				cancelBtn.textContent = t('file.cancel', 'Cancel');
+				cancelBtn.onclick = (event) => {
+					event.stopPropagation();
+					cancelFileTransfer(fileId);
+				};
+				element.append(cancelBtn);
+			}
+		} else {
+			existingCancel?.remove();
+		}
 		if (transfer.retry && !element.querySelector('.file-retry')) {
 			const button = document.createElement('button');
 			button.type = 'button';
@@ -1249,7 +1265,8 @@ export async function downloadFile(fileId) {
 	} catch (error) {
 		if (!available()) return;
 		console.error('Download error:', error);
-		window.addSystemMsg(`Failed to download: ${error.message}`);
+		const prefix = getCurrentLanguage() === 'zh' ? '文件下载失败：' : 'Failed to download: ';
+		window.addSystemMsg(`${prefix}${error.message}`);
 	}
 }
 

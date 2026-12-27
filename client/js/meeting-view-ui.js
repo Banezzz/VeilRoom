@@ -63,6 +63,7 @@ const labels = new Map(
 			'入会和会中测速 · 候选节点可见你的 IP',
 			'Test on join and during calls · candidate servers see your IP',
 		],
+		networkAdvanced: ['高级网络选项', 'Advanced network options'],
 		listen: ['仅收听，不申请麦克风权限', 'Listen only · No microphone permission'],
 		listener: ['仅收听', 'Listening'],
 		listenerRoute: [

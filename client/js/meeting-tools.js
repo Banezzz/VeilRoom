@@ -1,4 +1,5 @@
 import { getCurrentLanguage } from './util.i18n.js';
+import { bindBackdropClose } from './util.dialog.js';
 import { icon, label, setText } from './meeting-view-ui.js';
 import { meetingPip } from './meeting-tools-pip.js';
 import '../css/meeting-tools.css';
@@ -38,6 +39,7 @@ export function createMeetingTools(get, actions, notify) {
 		pip.open();
 	};
 	get('tools-close').onclick = () => modal.close();
+	bindBackdropClose(modal);
 	modal.addEventListener('close', clear);
 	let state,
 		signature,

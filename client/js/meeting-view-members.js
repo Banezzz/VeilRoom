@@ -1,4 +1,5 @@
 import { button, localize, setText, tr } from './meeting-view-ui.js';
+import { confirmDialog } from './util.dialog.js';
 
 // Keep the existing member rows, private-message actions and safety-number controls.
 export function createMembers(actions, close, openChat) {
@@ -11,6 +12,7 @@ export function createMembers(actions, close, openChat) {
 	tools.innerHTML = `
 		<div class="call-actions">
 			<strong id="call-roster-title"></strong>
+			${button('roster-invite', null, 'invitePeople', true)}
 			${button('people-close', 'close', 'close')}
 		</div>
 		<div class="call-actions" id="call-host-actions">
@@ -21,13 +23,20 @@ export function createMembers(actions, close, openChat) {
 	const get = (id) => tools.querySelector('#call-' + id);
 	let state;
 	let lastRoleKey;
-	function confirm(op, key, user) {
-		if (window.confirm(tr(key) + (user ? ' · ' + user.name : '') + '?')) {
+	async function confirm(op, key, user) {
+		const confirmed = await confirmDialog({
+			title: tr(key),
+			message: tr(key) + (user ? ' · ' + user.name : '') + '?',
+			confirmLabel: tr(key),
+			danger: op === 'end' || op === 'kick',
+		});
+		if (confirmed && state?.isOwner) {
 			actions.control(op, user ? { target: user.id } : {});
 		}
 	}
 	get('lock').onclick = () => actions.control('lock', { locked: !state.meeting.locked });
 	get('end').onclick = () => confirm('end', 'end');
+	get('roster-invite').onclick = () => actions.invite?.();
 	get('people-close').onclick = close;
 
 	function decorate() {

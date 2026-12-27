@@ -10,7 +10,7 @@ import {
 } from './util.dom.js';
 import { formatFileSize, MAX_FILE_SIZE } from './util.file.js';
 import { escapeHTML } from './util.string.js';
-import { t } from './util.i18n.js';
+import { getCurrentLanguage, t } from './util.i18n.js';
 
 // File upload modal state
 // 文件上传模态框状态
@@ -84,6 +84,12 @@ function updateModalTexts() {
 		fileListTitle.textContent = t('file.selected_files', 'Selected Files');
 	}
 	
+	// Update add more button
+	const addMoreBtn = uploadModal.querySelector('.file-add-more-btn');
+	if (addMoreBtn) {
+		addMoreBtn.textContent = getCurrentLanguage() === 'zh' ? '+ 继续添加' : '+ Add more';
+	}
+
 	// Update clear all button
 	const clearAllBtn = uploadModal.querySelector('.file-clear-all-btn');
 	if (clearAllBtn) {
@@ -155,7 +161,10 @@ function createUploadModal() {
 				<div class="file-list-container" id="file-list-container" style="display: none;">
 					<div class="file-list-header">
 						<span class="file-list-title">${t('file.selected_files', 'Selected Files')}</span>
-						<button class="file-clear-all-btn" type="button">${t('file.clear_all', 'Clear All')}</button>
+						<div class="file-list-actions">
+							<button class="file-add-more-btn" type="button">${getCurrentLanguage() === 'zh' ? '+ 继续添加' : '+ Add more'}</button>
+							<button class="file-clear-all-btn" type="button">${t('file.clear_all', 'Clear All')}</button>
+						</div>
 					</div>
 					<div class="file-list" id="file-list"></div>
 					<div class="file-list-summary" id="file-list-summary"></div>
@@ -208,8 +217,10 @@ function setupModalEvents() {
 	const cancelBtn = $('.file-upload-cancel-btn', uploadModal);
 	const sendBtn = $('.file-upload-send-btn', uploadModal);
 	const browseBtn = $('.file-browse-btn', uploadModal);
+	const addMoreBtn = $('.file-add-more-btn', uploadModal);
 	const fileInput = $('#file-upload-input', uploadModal);
 	const dropZone = $('#file-drop-zone', uploadModal);
+	const fileListContainer = $('#file-list-container', uploadModal);
 	const clearAllBtn = $('.file-clear-all-btn', uploadModal);
 
 	// Close modal events
@@ -219,12 +230,15 @@ function setupModalEvents() {
 
 	// Browse files
 	on(browseBtn, 'click', handleBrowseClick);
+	on(addMoreBtn, 'click', handleBrowseClick);
 	on(fileInput, 'change', handleFileInputChange);
 
-	// Drag and drop
-	on(dropZone, 'dragover', handleDragOver);
-	on(dropZone, 'dragleave', handleDragLeave);
-	on(dropZone, 'drop', handleDrop);
+	// Drag and drop on both the initial drop zone and the selected-files view
+	for (const target of [dropZone, fileListContainer]) {
+		on(target, 'dragover', handleDragOver);
+		on(target, 'dragleave', handleDragLeave);
+		on(target, 'drop', handleDrop);
+	}
 
 	// Clear all files
 	on(clearAllBtn, 'click', clearAllFiles);

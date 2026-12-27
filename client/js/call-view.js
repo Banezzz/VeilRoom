@@ -5,6 +5,7 @@ import { privacyHotkey, shortcutFor, showPrivacy, updatePrivacy } from './privac
 import { createMeetingTools } from './meeting-tools.js';
 import '../css/calls.css';
 import { getCurrentLanguage } from './util.i18n.js';
+import { bindBackdropClose, confirmDialog } from './util.dialog.js';
 import { createDevices } from './meeting-view-devices.js';
 import { createGallery } from './meeting-view-gallery.js';
 import { createMembers } from './meeting-view-members.js';
@@ -145,6 +146,9 @@ export function createCallView(actions) {
 	}
 	for (const close of panel.querySelectorAll('dialog [data-close]')) {
 		close.onclick = () => close.closest('dialog').close();
+	}
+	for (const dialog of panel.querySelectorAll('dialog')) {
+		bindBackdropClose(dialog);
 	}
 
 	function control(id, pressed, key, disabled = false) {
@@ -390,6 +394,8 @@ export function createCallView(actions) {
 		get('measure-label').hidden = direct || !available || !current.available.probes;
 		get('standby-label').hidden =
 			get('measure-label').hidden || current.mode !== 'sfu' || !get('measure').checked;
+		const netAdv = get('network-advanced');
+		if (netAdv) netAdv.hidden = get('measure-label').hidden && get('standby-label').hidden;
 		get('video').closest('label').hidden = current.voiceOnly;
 		get('preblur').closest('label').hidden = current.voiceOnly || !current.blurSupported;
 		get('start-muted').disabled = get('listen').checked;
@@ -402,6 +408,25 @@ export function createCallView(actions) {
 			current.busy ||
 			(direct && !consent.checked) ||
 			(needCode && !code.value.trim());
+		const joinHint = get('join-hint');
+		if (joinHint) {
+			const zh = getCurrentLanguage() === 'zh';
+			let reason = '';
+			if (ready && supported && available && !current.busy) {
+				if (!current.connected)
+					reason = zh ? '等待连接中继后即可发起。' : 'Waiting for relay connection.';
+				else if (direct && !consent.checked)
+					reason = zh
+						? '请先勾选上方同意公开公网 IP 的选项。'
+						: 'Check the public IP consent box above to continue.';
+				else if (needCode && !code.value.trim())
+					reason = zh
+						? '请先填写上方站长提供的会议创建密码。'
+						: 'Enter the meeting creation password above to continue.';
+			}
+			setText(joinHint, reason);
+			joinHint.hidden = !reason;
+		}
 		setText(join, tr(full ? 'full' : ongoing ? 'join' : 'start'));
 	}
 
@@ -548,17 +573,18 @@ export function createCallView(actions) {
 	onclick('mute-accept', () => actions.respondMute(true));
 	onclick('mute-ignore', () => actions.respondMute(false));
 	onclick('camera', () => actions.camera());
-	onclick('blur', () => {
-		if (
-			!current.blur ||
-			!current.video ||
-			window.confirm(
-				getCurrentLanguage() === 'zh'
-					? '关闭虚化后，参会者将看到真实背景。继续吗？'
-					: 'Show your unblurred background to participants?'
-			)
-		)
-			actions.blur();
+	onclick('blur', async () => {
+		if (current.blur && current.video) {
+			const ok = await confirmDialog({
+				title: tr('blur'),
+				message:
+					getCurrentLanguage() === 'zh'
+						? '关闭虚化后，参会者将看到真实背景。继续吗？'
+						: 'Show your unblurred background to participants?',
+			});
+			if (!ok) return;
+		}
+		actions.blur();
 	});
 	get('quality').onchange = () => actions.quality(get('quality').value);
 	onclick('save-data', () => {
@@ -598,19 +624,19 @@ export function createCallView(actions) {
 	onclick('stop-share', () => actions.share());
 	onclick('share-options', sharingOptions);
 	onclick('replace', sharingOptions);
-	onclick('share-source', () => {
+	onclick('share-source', async () => {
 		const audio = get('share-audio').checked;
 		const mask = get('share-mask').checked;
-		if (
-			current.mask &&
-			!mask &&
-			!window.confirm(
-				getCurrentLanguage() === 'zh'
-					? '新来源将不带遮罩。确认分享吗？'
-					: 'Share the new source without redaction?'
-			)
-		)
-			return;
+		if (current.mask && !mask) {
+			const ok = await confirmDialog({
+				title: tr('shareSource'),
+				message:
+					getCurrentLanguage() === 'zh'
+						? '新来源将不带遮罩。确认分享吗？'
+						: 'Share the new source without redaction?',
+			});
+			if (!ok) return;
+		}
 		get('share-audio').checked = false;
 		get('sharing-dialog').close();
 		actions.share({ audio, mask, preset: get('preset').value, replace: !!current.screen });

@@ -20,6 +20,7 @@ import { getCurrentColorMode, applyColorMode } from './util.colorMode.js';
 // 导入国际化工具函数
 import { readPreference, writePreference, isMemoryOnly } from './util.storage.js';
 import { t, setLanguage, getCurrentLanguage, initI18n } from './util.i18n.js';
+import { alertDialog } from './util.dialog.js';
 
 // ============================================================================
 // Constants / 常量定义
@@ -165,6 +166,7 @@ function setupSettingsPanel() {
 			<div class="settings-item">
 				<div class="settings-item-label">
 					<label for="settings-sound">${t('settings.sound_notifications', 'Sound Notifications')}</label>
+					<div class="settings-item-description">${getCurrentLanguage() === 'zh' ? '与桌面通知互斥，开启后将自动关闭桌面通知。' : 'Mutually exclusive with desktop notifications.'}</div>
 				</div>
 				<label class="switch">
 					<input type="checkbox" id="settings-sound" ${settings.sound ? 'checked' : ''}>
@@ -204,10 +206,17 @@ function setupSettingsPanel() {
 		<div class="settings-section">
 			<div class="settings-section-title">${t('settings.background_theme', 'Background Theme')}</div>
 			<div class="theme-selector" id="theme-selector">
-				${THEMES.map(theme => `
-					<div class="theme-item ${settings.theme === theme.id ? 'active' : ''}" role="button" tabindex="0" aria-pressed="${settings.theme === theme.id ? 'true' : 'false'}" data-theme-id="${theme.id}" style="background: ${theme.background}; background-size: cover; background-position: center;">
-					</div>
-				`).join('')}
+				${THEMES.map((theme, idx) => {
+					const themeLabel =
+						theme.id === 'linen'
+							? getCurrentLanguage() === 'zh'
+								? '默认亚麻'
+								: 'Warm linen'
+							: (getCurrentLanguage() === 'zh' ? '纹理主题 ' : 'Pattern theme ') + idx;
+					return `
+					<div class="theme-item ${settings.theme === theme.id ? 'active' : ''}" role="button" tabindex="0" aria-pressed="${settings.theme === theme.id ? 'true' : 'false'}" aria-label="${themeLabel}" title="${themeLabel}" data-theme-id="${theme.id}" style="background: ${theme.background}; background-size: cover; background-position: center;">
+					</div>`;
+				}).join('')}
 			</div>
 		</div>
 	`;
@@ -259,14 +268,20 @@ function setupSettingsPanel() {
 		if (!notifyCheckbox.checked) return disableDesktop();
 		if (!window.Notification) {
 			disableDesktop();
-			alert(t('notification.not_supported'));
+			void alertDialog({
+				title: t('settings.desktop_notifications', 'Desktop Notifications'),
+				message: t('notification.not_supported'),
+			});
 			return;
 		}
 		askNotificationPermission(permission => {
 			if (!notifyCheckbox.isConnected || !notifyCheckbox.checked) return;
 			if (permission !== 'granted') {
 				disableDesktop();
-				alert(t('notification.allow_browser'));
+				void alertDialog({
+					title: t('settings.desktop_notifications', 'Desktop Notifications'),
+					message: t('notification.allow_browser'),
+				});
 				return;
 			}
 			soundCheckbox.checked = false;

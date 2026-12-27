@@ -5,6 +5,7 @@ import {enableInstall} from './install-app.js';
 import {showPrivacy} from './privacy-center.js';
 import { receiveInvitation, showInvitations } from './invitations.js';
 import { installRoomPolicy, roomPolicy } from './meeting-policy.js';
+import { bindBackdropClose, confirmDialog } from './util.dialog.js';
 // UI logic for VeilRoom web client
 // VeilRoom 网页客户端的 UI 逻辑
 
@@ -194,10 +195,10 @@ async function executeMenuAction(action) {
 				showPrivacy();
 				break;
 			case 'clear':
-				handleClearChatAction();
+				await handleClearChatAction();
 				break;
 			case 'exit':
-				handleExitAction();
+				await handleExitAction();
 				break;
 			default:
 				console.warn('Unknown menu action:', action);
@@ -216,10 +217,25 @@ function handleShareAction() {
 }
 
 // Clear current room's chat history, DOM bubbles, and cached file transfers
-// 一键清空当前房间的聊天记录与文件传输缓存
-function handleClearChatAction() {
+async function handleClearChatAction() {
 	const rd = roomsData[activeRoomIndex];
 	if (!rd) return;
+
+	const zh = getCurrentLanguage() === 'zh';
+	const hasContent =
+		(rd.messages && rd.messages.length > 0) ||
+		Array.from(window.fileTransfers?.values?.() || []).some((item) => item.roomId === rd.roomId);
+	if (hasContent) {
+		const confirmed = await confirmDialog({
+			title: t('action.clear_chat', 'Clear Chat & Cache'),
+			message: zh
+				? '确认清空当前房间的本地聊天记录和已缓存的文件传输吗？此操作无法撤销。'
+				: 'Clear local chat history and cached file transfers for this room? This cannot be undone.',
+			confirmLabel: zh ? '清空' : 'Clear',
+			danger: true,
+		});
+		if (!confirmed || roomsData[activeRoomIndex] !== rd) return;
+	}
 
 	clearRoomHistory(rd);
 	rd._emptyRoomNoticeShown = false;
@@ -230,9 +246,21 @@ function handleClearChatAction() {
 }
 
 // Handle exit action
-// 处理退出操作
-function handleExitAction() {
+async function handleExitAction() {
 	try {
+		const rd = roomsData[activeRoomIndex];
+		if (rd?.call?.state?.()?.phase === 'active') {
+			const zh = getCurrentLanguage() === 'zh';
+			const confirmed = await confirmDialog({
+				title: t('action.exit', 'Exit'),
+				message: zh
+					? '当前仍在通话中，退出房间会立即挂断通话并清除本房间记录。确认退出吗？'
+					: 'You are currently in a call. Exiting ends the call and clears this room’s history. Exit anyway?',
+				confirmLabel: t('action.exit', 'Exit'),
+				danger: true,
+			});
+			if (!confirmed || roomsData[activeRoomIndex] !== rd) return;
+		}
 		const result = exitRoom();
 		if (!result) {
 			location.reload();
@@ -266,29 +294,65 @@ export function setupMobileUIHandlers() {
 	bindDrawers();
 }
 
-function closeOnBackdrop(dialog) {
-	dialog.addEventListener('click', (event) => {
-		if (event.target !== dialog) return;
-		const rect = dialog.getBoundingClientRect();
-		if (
-			event.clientX < rect.left ||
-			event.clientX > rect.right ||
-			event.clientY < rect.top ||
-			event.clientY > rect.bottom
-		) {
-			dialog.close();
-		}
-	});
-}
-
 function showRoomName(name) {
 	const zh = getCurrentLanguage() === 'zh';
+	const rd = roomsData[activeRoomIndex];
+	const roomPassword = rd?.roomName === name ? (rd.password || '') : '';
 	const dialog = document.createElement('dialog');
 	dialog.className = 'room-name-dialog';
 	dialog.setAttribute('aria-label', t('ui.node_name', 'Room Name'));
 	const title = document.createElement('strong');
 	title.textContent = name;
 	title.dir = 'auto';
+	dialog.append(title);
+
+	let pwdResetTimer = null;
+	let pwdInput = null;
+	if (roomPassword) {
+		const pwdBox = document.createElement('div');
+		pwdBox.className = 'room-secret-box';
+		const pwdLabel = document.createElement('span');
+		pwdLabel.className = 'room-secret-label';
+		pwdLabel.textContent = t('ui.node_password', 'Room Password');
+		const pwdRow = document.createElement('div');
+		pwdRow.className = 'room-secret-row';
+		pwdInput = document.createElement('input');
+		pwdInput.type = 'password';
+		pwdInput.readOnly = true;
+		pwdInput.value = roomPassword;
+		pwdInput.setAttribute('aria-label', t('ui.node_password', 'Room Password'));
+		const toggleBtn = document.createElement('button');
+		toggleBtn.type = 'button';
+		toggleBtn.className = 'room-secret-toggle';
+		setPasswordVisibility(pwdInput, toggleBtn, false);
+		toggleBtn.onclick = () =>
+			setPasswordVisibility(pwdInput, toggleBtn, pwdInput.type === 'password');
+		const copyPwdLabel = zh ? '复制密码' : 'Copy password';
+		const copyPwdBtn = document.createElement('button');
+		copyPwdBtn.type = 'button';
+		copyPwdBtn.className = 'room-secret-copy';
+		copyPwdBtn.textContent = copyPwdLabel;
+		copyPwdBtn.onclick = () => {
+			copyToClipboard(
+				roomPassword,
+				t('action.copied', 'Copied to clipboard!'),
+				t('action.copy_failed', 'Copy failed, text:'),
+				() => {
+					clearTimeout(pwdResetTimer);
+					copyPwdBtn.textContent = zh ? '✓ 已复制' : '✓ Copied';
+					copyPwdBtn.classList.add('copied');
+					pwdResetTimer = setTimeout(() => {
+						copyPwdBtn.textContent = copyPwdLabel;
+						copyPwdBtn.classList.remove('copied');
+					}, 1800);
+				}
+			);
+		};
+		pwdRow.append(pwdInput, toggleBtn, copyPwdBtn);
+		pwdBox.append(pwdLabel, pwdRow);
+		dialog.append(pwdBox);
+	}
+
 	const actions = document.createElement('div');
 	actions.className = 'room-name-actions';
 	const copyLabel = zh ? '复制房间名' : 'Copy room name';
@@ -318,12 +382,14 @@ function showRoomName(name) {
 	close.textContent = t('security.close', 'Close');
 	close.onclick = () => dialog.close();
 	actions.append(copyBtn, close);
-	dialog.append(title, actions);
-	closeOnBackdrop(dialog);
+	dialog.append(actions);
+	bindBackdropClose(dialog);
 	dialog.addEventListener(
 		'close',
 		() => {
 			clearTimeout(resetTimer);
+			clearTimeout(pwdResetTimer);
+			if (pwdInput) pwdInput.value = '';
 			dialog.remove();
 		},
 		{ once: true }
@@ -1152,7 +1218,7 @@ export function initFlipCard() {
 	if (!guide) return;
 	document.getElementById('help-btn').onclick = () => guide.showModal();
 	document.getElementById('back-btn').onclick = () => guide.close();
-	closeOnBackdrop(guide);
+	bindBackdropClose(guide);
 }
 
 // Show peer Safety Number verification modal
@@ -1282,20 +1348,17 @@ export function showSafetyNumberModal({ room, peerId, userName = '', safetyNumbe
 	return modal;
 }
 
-// 显示安全信息模态框
 // Show security info modal
 export function showSecurityInfoModal() {
-	// Remove existing modal and its document listeners if present
+	// Remove existing modal if present
 	const existing = document.querySelector('.security-info-modal');
 	if (existing) {
 		existing._cleanup?.();
 		existing.remove();
 	}
 
-	const modal = document.createElement('div');
+	const modal = document.createElement('dialog');
 	modal.className = 'security-info-modal';
-	modal.setAttribute('role', 'dialog');
-	modal.setAttribute('aria-modal', 'true');
 	modal.setAttribute('aria-labelledby', 'security-modal-title');
 
 	modal.innerHTML = `
@@ -1337,49 +1400,24 @@ export function showSecurityInfoModal() {
 		</div>
 	`;
 
-	let isClosing = false;
-	let closeTimer = null;
-
-	// ESC listener (define before closeModal)
-	const handleEsc = (e) => {
-		if (e.key === 'Escape') closeModal();
-	};
-
-	const cleanup = () => {
-		document.removeEventListener('keydown', handleEsc);
-		if (closeTimer !== null) {
-			clearTimeout(closeTimer);
-			closeTimer = null;
-		}
-	};
-
-	// Close function (unified cleanup for ESC listener)
 	const closeModal = () => {
-		if (isClosing) return;
-		isClosing = true;
-		cleanup();
-		modal.classList.add('closing');
-		closeTimer = setTimeout(() => {
-			closeTimer = null;
-			modal.remove();
-		}, 300);
+		modal.close?.();
+		modal.remove();
 	};
+	modal._cleanup = closeModal;
+	modal.addEventListener('close', () => modal.remove(), { once: true });
 
-	modal._cleanup = cleanup;
-	document.addEventListener('keydown', handleEsc);
-
-	// Event bindings
 	modal.querySelector('.security-info-bg')?.addEventListener('click', closeModal);
 	modal.querySelector('.security-info-close')?.addEventListener('click', closeModal);
 
 	document.body.appendChild(modal);
+	modal.showModal?.();
 	if (typeof requestAnimationFrame === 'function') {
 		requestAnimationFrame(() => modal.classList.add('show'));
 	} else {
 		modal.classList.add('show');
 	}
 
-	// Focus management
 	modal.querySelector('.security-info-close')?.focus();
 	return modal;
 }

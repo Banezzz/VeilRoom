@@ -1,4 +1,5 @@
 import { getCurrentLanguage } from './util.i18n.js';
+import { alertDialog } from './util.dialog.js';
 
 // Install the web app without a service worker, offline content or URL fragments.
 let offer;
@@ -27,10 +28,12 @@ export function enableInstall() {
 			await prompt.prompt();
 			return;
 		}
-		window.alert(
-			getCurrentLanguage() === 'zh'
-				? '在 Safari 的共享菜单选择“添加到主屏幕”或“添加到程序坞”。在 Chrome 或 Edge 的菜单中选择安装应用。安装后仍需联网。'
-				: 'In Safari, choose Share → Add to Home Screen or Add to Dock. In Chrome or Edge, use Install app in the browser menu. A network connection is still required.'
-		);
+		await alertDialog({
+			title: getCurrentLanguage() === 'zh' ? '安装 VeilRoom' : 'Install VeilRoom',
+			message:
+				getCurrentLanguage() === 'zh'
+					? '在 Safari 的共享菜单选择“添加到主屏幕”或“添加到程序坞”。在 Chrome 或 Edge 的菜单中选择安装应用。安装后仍需联网。'
+					: 'In Safari, choose Share → Add to Home Screen or Add to Dock. In Chrome or Edge, use Install app in the browser menu. A network connection is still required.',
+		});
 	};
 }

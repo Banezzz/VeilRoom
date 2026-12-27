@@ -1850,15 +1850,46 @@ dialog.file-upload-modal::backdrop {
 
 .file-list-container {
 	animation: fadeInUp var(--duration-normal) var(--ease-out);
+	border-radius: 10px;
+	transition: outline-color var(--duration-fast) var(--ease-out);
+}
+
+.file-list-container.drag-over {
+	outline: 2px dashed var(--accent-500);
+	outline-offset: 4px;
 }
 
 .file-list-header {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
+	gap: 8px;
 	margin-bottom: 14px;
 	padding-bottom: 10px;
 	border-bottom: 1px solid var(--border-primary);
+}
+
+.file-list-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.file-add-more-btn {
+	background: none;
+	border: 1px solid var(--border-secondary);
+	color: var(--text-primary);
+	padding: 6px 12px;
+	border-radius: 6px;
+	cursor: pointer;
+	font-size: 12px;
+	font-weight: 500;
+	transition: all var(--duration-fast) var(--ease-out);
+}
+
+.file-add-more-btn:hover {
+	border-color: var(--accent-500);
+	color: var(--accent-500);
 }
 
 .file-list-title {

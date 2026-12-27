@@ -389,6 +389,7 @@ function startRoom() {
 		if (anySent) {
 			// Clear input only when message actually sent
 			input.innerHTML = '';
+			window.dispatchEvent(new Event('veilroom:close-emoji'));
 			if (imagePasteHandler && typeof imagePasteHandler.refreshPlaceholder === 'function') {
 				imagePasteHandler.refreshPlaceholder();
 			}
