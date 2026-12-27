@@ -2,6 +2,7 @@ import { liveSummary } from './call-insights.js';
 import { button, label, tr, setText } from './meeting-view-ui.js';
 
 import { getCurrentLanguage } from './util.i18n.js';
+import { confirmDialog } from './util.dialog.js';
 import { blurredCamera, validBackground } from './local-effects.js';
 import { canDenoise, createLocalAudio } from './local-audio.js';
 
@@ -201,8 +202,14 @@ export function createDevices(get, actions, setOutput, notify) {
 		background = selected;
 		changeVideo();
 	};
-	get('bg-clear').onclick = () => {
-		if (state?.video && !state.blur && !window.confirm(displayLabel('clean'))) return;
+	get('bg-clear').onclick = async () => {
+		if (state?.video && !state.blur) {
+			const confirmed = await confirmDialog({
+				title: displayLabel('clear'),
+				message: displayLabel('clean'),
+			});
+			if (!confirmed) return;
+		}
 		background = null;
 		changeVideo();
 	};

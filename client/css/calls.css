@@ -1772,3 +1772,43 @@
 		padding-top: max(6px, env(safe-area-inset-top));
 	}
 }
+
+#call-network-advanced {
+	border: 1px solid var(--border-primary);
+	border-radius: 10px;
+	padding: 8px 10px;
+	background: var(--bg-primary);
+}
+#call-network-advanced summary {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	cursor: pointer;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--text-secondary);
+	list-style: none;
+}
+#call-network-advanced summary::-webkit-details-marker {
+	display: none;
+}
+#call-network-advanced[open] summary svg {
+	transform: rotate(180deg);
+}
+#call-network-advanced[open] > :not(summary) {
+	margin-top: 8px;
+}
+#call-join-hint {
+	display: block;
+	font-size: 12px;
+	color: var(--accent-600);
+	margin: 4px 0 6px;
+}
+[data-theme='dark'] #call-join-hint {
+	color: var(--accent-400);
+}
+#call-roster-invite {
+	margin-left: auto;
+	font-size: 12px;
+}

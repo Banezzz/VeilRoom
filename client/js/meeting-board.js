@@ -1,4 +1,5 @@
 import { getCurrentLanguage } from './util.i18n.js';
+import { confirmDialog } from './util.dialog.js';
 import '../css/meeting-board.css';
 
 const palette = ['#263448', '#e45423', '#087f73', '#4454ce', '#b03388', '#ffffff'];
@@ -120,9 +121,17 @@ export function meetingBoard({ send, isHost, onChange }) {
 		});
 		if (isHost()) {
 			const clear = document.createElement('button');
+			clear.type = 'button';
 			clear.textContent = t('清空', 'Clear');
-			clear.onclick = () => {
-				if (isHost()) {
+			clear.onclick = async () => {
+				if (!isHost()) return;
+				const ok = await confirmDialog({
+					title: t('清空白板', 'Clear whiteboard'),
+					message: t('确认清空当前会议中所有人的白板画面吗？', 'Clear the whiteboard for everyone in this meeting?'),
+					confirmLabel: t('清空', 'Clear'),
+					danger: true,
+				});
+				if (ok && isHost()) {
 					finish();
 					reset();
 					send({ clear: true });

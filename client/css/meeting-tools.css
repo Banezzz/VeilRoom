@@ -35,6 +35,13 @@
 	min-height: 32px;
 	border-radius: 9px;
 }
+#call-panel #call-draw-tools button:not(.call-swatch) {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding-inline: 9px;
+	font-size: 12px;
+}
 #call-panel
 	:is(#call-sources, #call-draw-tools, #call-presentation-tools)
 	button[aria-pressed='true'] {

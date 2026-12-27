@@ -65,8 +65,11 @@ const setup = `
 					<input type="password" id="call-access" autocomplete="off" spellcheck="false" aria-describedby="call-hint">
 					<small id="call-hint" data-call-label="hint"></small>
 				</label>
-				<label class="call-check" id="call-measure-label"><input type="checkbox" id="call-measure" checked autocomplete="off"><span data-call-label="measure"></span></label>
-				<label class="call-check" id="call-standby-label"><input type="checkbox" id="call-standby" checked autocomplete="off"><span data-call-label="standby"></span></label>
+				<details id="call-network-advanced">
+					<summary><span data-call-label="networkAdvanced"></span>${icon('expand')}</summary>
+					<label class="call-check" id="call-measure-label"><input type="checkbox" id="call-measure" checked autocomplete="off"><span data-call-label="measure"></span></label>
+					<label class="call-check" id="call-standby-label"><input type="checkbox" id="call-standby" checked autocomplete="off"><span data-call-label="standby"></span></label>
+				</details>
 				<strong class="call-preflight-title" data-call-label="test"></strong>
 				<div class="call-input-switches">
 					<label class="call-check"><input type="checkbox" id="call-start-muted" autocomplete="off">${icon('mic')}<span></span></label>
@@ -84,6 +87,7 @@ const setup = `
 			<input type="checkbox" id="call-consent" autocomplete="off">
 			<span data-call-label="consent"></span>
 		</label>
+		<small id="call-join-hint" role="status" hidden></small>
 		<div class="call-actions call-start">
 			${button('setup-devices', 'gear', 'devices', true)}
 			<button type="button" id="call-join" disabled></button>
