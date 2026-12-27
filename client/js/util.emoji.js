@@ -86,6 +86,9 @@ export function setupEmojiPicker({
 				btn.focus({ preventScroll: true });
 			}
 		});
+		for (const eventName of ['nodecrypt:discard-draft', 'veilroom:close-emoji']) {
+			window.addEventListener(eventName, hidePickerWithAnimation);
+		}
 	} catch (error) {
 		console.error('Failed to initialize emoji picker:', error)
 	}

@@ -294,9 +294,12 @@ function openLibrary() {
 	input.autofocus = true;
 	const tabs = document.createElement('div');
 	tabs.className = 'note-tabs';
+	const countEl = document.createElement('div');
+	countEl.className = 'note-search-count';
+	countEl.setAttribute('role', 'status');
 	const list = document.createElement('div');
 	list.className = 'note-list';
-	d.append(input, tabs, list);
+	d.append(input, tabs, countEl, list);
 	let filter = 0;
 	function render() {
 		list.replaceChildren();
@@ -304,6 +307,7 @@ function openLibrary() {
 		Array.from(tabs.children).forEach((b, i) =>
 			b.setAttribute('aria-pressed', String(i === filter))
 		);
+		let matches = 0;
 		for (const m of [...(room.messages || [])].reverse()) {
 			if (m.type === 'system' || m.waitForRead) continue;
 			if (
@@ -322,6 +326,7 @@ function openLibrary() {
 				continue;
 			const urls = filter === 3 ? linksIn(m) : [];
 			if (filter === 3 && !urls.length) continue;
+			matches++;
 			const row = document.createElement('div');
 			const label = (privateMsg(m) ? tr('私聊 · ', 'Private · ') : '') + summary(m);
 			row.append(
@@ -344,6 +349,9 @@ function openLibrary() {
 			}
 			list.append(row);
 		}
+		countEl.textContent = matches
+			? tr(`共 ${matches} 条结果`, `${matches} ${matches === 1 ? 'result' : 'results'}`)
+			: '';
 		if (!list.children.length)
 			list.textContent = tr('暂无匹配的已读消息', 'No matching messages in view');
 	}
@@ -394,7 +402,9 @@ function refreshBar() {
 			: peer ? tr('私信给 ', 'Send privately to ') + room.privateChatTargetName
 			: tr('发送给全房间', 'Send to everyone');
 		send.setAttribute('aria-label', action);
-		send.title = action;
+		send.title = room.privateChatPaused
+			? action
+			: action + tr('（Enter 发送，Shift+Enter 换行）', ' (Enter to send, Shift+Enter for new line)');
 	}
 	bar.append(audience, search);
 	const pending = ctx.unread.size;
