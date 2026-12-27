@@ -83,6 +83,56 @@
 	color: #fff;
 	border-color: transparent;
 }
+.private-dialog .primary.copied {
+	background: #15803d;
+	color: #fff;
+}
+.private-dialog .success {
+	color: #15803d;
+	font-weight: 600;
+}
+[data-theme='dark'] .private-dialog .success {
+	color: #4ade80;
+}
+.private-dialog .invite-input-wrap {
+	position: relative;
+	display: flex;
+	align-items: center;
+	margin: 5px 0;
+}
+.private-dialog .invite-input-wrap input {
+	margin: 0;
+	padding-right: 44px;
+}
+.private-dialog .invite-field-btn {
+	position: absolute;
+	right: 6px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 34px;
+	height: 34px;
+	min-height: 34px;
+	padding: 0;
+	border: 0;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--text-secondary);
+}
+.private-dialog .invite-field-btn:hover:not(:disabled) {
+	color: var(--text-primary);
+	background: var(--hover-bg);
+}
+.private-dialog .invite-field-btn svg {
+	width: 18px;
+	height: 18px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.8;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	pointer-events: none;
+}
 .private-dialog [hidden] {
 	display: none !important;
 }

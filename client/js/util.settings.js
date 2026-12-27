@@ -33,7 +33,7 @@ const MOUSE_DRAG_THRESHOLD = 5;             // Pixels moved to consider drag (px
 const TOUCH_SCROLL_SENSITIVITY = 1.5;       // Touch scroll speed
 const TOUCH_SWIPE_THRESHOLD = 10;           // Pixels moved to consider swipe (px)
 const TOUCH_TAP_MAX_DURATION = 300;         // Max ms for touch tap
-const CLICK_MAX_DURATION = 200;             // Max ms for click
+let themeDragAbort = null;
 
 // Notification settings
 // 通知设置
@@ -205,7 +205,7 @@ function setupSettingsPanel() {
 			<div class="settings-section-title">${t('settings.background_theme', 'Background Theme')}</div>
 			<div class="theme-selector" id="theme-selector">
 				${THEMES.map(theme => `
-					<div class="theme-item ${settings.theme === theme.id ? 'active' : ''}" data-theme-id="${theme.id}" style="background: ${theme.background}; background-size: cover; background-position: center;">
+					<div class="theme-item ${settings.theme === theme.id ? 'active' : ''}" role="button" tabindex="0" aria-pressed="${settings.theme === theme.id ? 'true' : 'false'}" data-theme-id="${theme.id}" style="background: ${theme.background}; background-size: cover; background-position: center;">
 					</div>
 				`).join('')}
 			</div>
@@ -302,8 +302,10 @@ function setupSettingsPanel() {
 					// Update active state
 					$$('.theme-item', themeSelector).forEach(item => {
 						item.classList.remove('active');
+						item.setAttribute('aria-pressed', 'false');
 					});
 					themeItem.classList.add('active');
+					themeItem.setAttribute('aria-pressed', 'true');
 
 					// Apply theme and save settings
 					settings.theme = themeId;
@@ -313,34 +315,34 @@ function setupSettingsPanel() {
 			}
 		};
 
+		// Clean up any document drag listeners from an earlier settings render
+		themeDragAbort?.abort();
+		themeDragAbort = new AbortController();
+		const dragSignal = themeDragAbort.signal;
+
 		// Custom scrolling functionality
-		// 自定义滚动功能
 		let isDragging = false;
 		let startX = 0;
 		let scrollLeft = 0;
 
 		// Mouse wheel scrolling (vertical -> horizontal)
-		// 鼠标滚轮滚动（垂直转水平）
 		on(themeSelector, 'wheel', e => {
 			e.preventDefault();
 			const scrollAmount = e.deltaY * WHEEL_SCROLL_SENSITIVITY;
 			themeSelector.scrollLeft += scrollAmount;
 		});
 		// Mouse drag scrolling
-		// 鼠标拖拽滚动
-		let dragStartTime = 0;
 		let hasDragged = false;
 
 		on(themeSelector, 'mousedown', e => {
 			isDragging = true;
 			hasDragged = false;
-			dragStartTime = Date.now();
 			startX = e.pageX - themeSelector.offsetLeft;
 			scrollLeft = themeSelector.scrollLeft;
 			themeSelector.classList.add('dragging');
 			e.preventDefault(); // Prevent text selection
 		});
-		on(document, 'mousemove', e => {
+		document.addEventListener('mousemove', e => {
 			if (!isDragging) return;
 			e.preventDefault();
 			const x = e.pageX - themeSelector.offsetLeft;
@@ -353,16 +355,15 @@ function setupSettingsPanel() {
 			}
 
 			themeSelector.scrollLeft = scrollLeft - walk;
-		});
+		}, { signal: dragSignal });
 
-		on(document, 'mouseup', () => {
+		document.addEventListener('mouseup', () => {
 			if (isDragging) {
 				isDragging = false;
 				themeSelector.classList.remove('dragging');
 			}
-		});
+		}, { signal: dragSignal });
 		// Touch support for mobile
-		// 移动端触摸支持
 		let touchStartX = 0;
 		let touchScrollLeft = 0;
 		let touchStartTime = 0;
@@ -389,17 +390,12 @@ function setupSettingsPanel() {
 		});
 
 		// Handle touch end for theme selection
-		// 处理触摸结束的主题选择
 		on(themeSelector, 'touchend', e => {
-			// If user swiped, don't trigger theme selection
-			// 如果用户滑动过，不触发主题选择
 			if (touchHasMoved) {
 				touchHasMoved = false;
 				return;
 			}
 
-			// Check if it was a quick tap
-			// 检查是否是快速点击
 			const tapDuration = Date.now() - touchStartTime;
 			if (tapDuration > TOUCH_TAP_MAX_DURATION) {
 				return;
@@ -407,24 +403,20 @@ function setupSettingsPanel() {
 
 			selectThemeItem(e);
 		});
-		// Theme selection click handler
-		// 主题选择点击处理器
+		// Theme selection click and keyboard handlers
 		on(themeSelector, 'click', e => {
-			// If user just dragged, don't trigger theme selection
-			// 如果用户刚刚拖拽过，不触发主题选择
 			if (hasDragged) {
 				hasDragged = false;
 				return;
 			}
 
-			// Also check if it was a quick click
-			// 同时检查是否是快速点击
-			const clickDuration = Date.now() - dragStartTime;
-			if (clickDuration > CLICK_MAX_DURATION) {
-				return;
-			}
-
 			selectThemeItem(e);
+		});
+		on(themeSelector, 'keydown', e => {
+			if (e.key === 'Enter' || e.key === ' ') {
+				e.preventDefault();
+				selectThemeItem(e);
+			}
 		});
 	}
 }
@@ -484,6 +476,8 @@ function closeSettingsPanel() {
 
 	if (!settingsSidebar) return;
 
+	themeDragAbort?.abort();
+	themeDragAbort = null;
 	pendingHide?.();
 	settingsSidebar.classList.remove('mobile-open', 'open');
 	sidebarMask?.classList.remove('active');
