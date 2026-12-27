@@ -65,6 +65,7 @@ dialog.img-modal-bg::backdrop {
 	padding-inline: 8px;
 	background: #e0f4ec;
 	color: #125843;
+	border-color: transparent;
 	font-weight: 650;
 }
 .audience-avatar {

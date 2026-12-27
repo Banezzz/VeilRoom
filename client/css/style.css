@@ -2839,6 +2839,12 @@ h2 {
 	transform: translateY(0);
 }
 
+.safety-number-copy-btn.copied,
+.safety-number-copy-btn.copied:hover {
+	background: #15803d;
+	box-shadow: none;
+}
+
 @media (max-width: 480px) {
 	.safety-number-card {
 		padding: 18px;
@@ -2976,7 +2982,8 @@ h2 {
 	box-sizing: border-box;
 }
 
-.input-group.password-input-group input {
+.input-group.password-input-group input,
+.input-group.nickname-input-group input {
 	padding-right: 44px;
 }
 

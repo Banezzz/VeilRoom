@@ -1,4 +1,4 @@
-import { ensureNickname, isRandomNickname, setNickname } from './nickname.js';
+import { ensureNickname, isRandomNickname, randomNickname, setNickname } from './nickname.js';
 import {addCodeCheck, verifiedPeer} from './identity-check.js';
 import { installEntryForm, prepareEntry, useJoinMode } from './entry.js';
 import {enableInstall} from './install-app.js';
@@ -42,6 +42,7 @@ let moreMenuGlobalListenerBound = false;
 let moreMenuAnimating = false;
 
 const DEFAULT_CIPHER_SUITE = 'X25519 + ML-KEM-768 · AES-256-GCM';
+const DICE_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12q3 0 3 3v12q0 3-3 3H6q-3 0-3-3V6q0-3 3-3ZM8 8h.2M16 8h.2M12 12h.2M8 16h.2M16 16h.2"/></svg>';
 const PASSWORD_EYE_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
 const PASSWORD_EYE_OFF_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
 
@@ -115,23 +116,58 @@ function validateRoomData(roomData) {
 	return { valid: true };
 }
 
-// Copy text to clipboard with fallback
-// 复制文本到剪贴板（含降级处理）
-function copyToClipboard(text, successMessage = t('action.copied', 'Copied to clipboard!'), errorPrefix = t('action.copy_failed', 'Copy failed, url:')) {
+function execCommandCopy(text) {
+	const ta = document.createElement('textarea');
+	ta.value = text;
+	ta.setAttribute('readonly', '');
+	ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+	document.body.appendChild(ta);
+	ta.select();
+	let ok = false;
+	try {
+		ok = typeof document.execCommand === 'function' && document.execCommand('copy');
+	} catch {
+		ok = false;
+	}
+	ta.remove();
+	return ok;
+}
+
+// Copy text to clipboard with fallback and optional inline confirmation callback
+function copyToClipboard(
+	text,
+	successMessage = t('action.copied', 'Copied to clipboard!'),
+	errorPrefix = t('action.copy_failed', 'Copy failed, url:'),
+	onSuccess = null
+) {
 	if (!text) {
 		window.addSystemMsg && window.addSystemMsg(t('action.nothing_to_copy', 'Nothing to copy'));
 		return;
 	}
 
-	if (navigator.clipboard && navigator.clipboard.writeText) {
-		navigator.clipboard.writeText(text).then(() => {
+	const handleSuccess = () => {
+		if (typeof onSuccess === 'function') {
+			onSuccess();
+		} else {
 			window.addSystemMsg && window.addSystemMsg(successMessage);
-		}).catch((error) => {
-			console.error('Clipboard write failed:', error);
+		}
+	};
+
+	const tryFallback = () => {
+		if (execCommandCopy(text)) {
+			handleSuccess();
+		} else {
 			showFallbackCopy(text, errorPrefix);
+		}
+	};
+
+	if (navigator.clipboard && navigator.clipboard.writeText) {
+		navigator.clipboard.writeText(text).then(handleSuccess).catch((error) => {
+			console.error('Clipboard write failed:', error);
+			tryFallback();
 		});
 	} else {
-		showFallbackCopy(text, errorPrefix);
+		tryFallback();
 	}
 }
 
@@ -230,18 +266,68 @@ export function setupMobileUIHandlers() {
 	bindDrawers();
 }
 
+function closeOnBackdrop(dialog) {
+	dialog.addEventListener('click', (event) => {
+		if (event.target !== dialog) return;
+		const rect = dialog.getBoundingClientRect();
+		if (
+			event.clientX < rect.left ||
+			event.clientX > rect.right ||
+			event.clientY < rect.top ||
+			event.clientY > rect.bottom
+		) {
+			dialog.close();
+		}
+	});
+}
+
 function showRoomName(name) {
+	const zh = getCurrentLanguage() === 'zh';
 	const dialog = document.createElement('dialog');
 	dialog.className = 'room-name-dialog';
 	dialog.setAttribute('aria-label', t('ui.node_name', 'Room Name'));
 	const title = document.createElement('strong');
 	title.textContent = name;
 	title.dir = 'auto';
+	const actions = document.createElement('div');
+	actions.className = 'room-name-actions';
+	const copyLabel = zh ? '复制房间名' : 'Copy room name';
+	const copyBtn = document.createElement('button');
+	copyBtn.type = 'button';
+	copyBtn.className = 'room-name-copy';
+	copyBtn.textContent = copyLabel;
+	let resetTimer = null;
+	copyBtn.onclick = () => {
+		copyToClipboard(
+			name,
+			t('action.copied', 'Copied to clipboard!'),
+			t('action.copy_failed', 'Copy failed, text:'),
+			() => {
+				clearTimeout(resetTimer);
+				copyBtn.textContent = zh ? '✓ 已复制' : '✓ Copied';
+				copyBtn.classList.add('copied');
+				resetTimer = setTimeout(() => {
+					copyBtn.textContent = copyLabel;
+					copyBtn.classList.remove('copied');
+				}, 1800);
+			}
+		);
+	};
 	const close = document.createElement('button');
+	close.type = 'button';
 	close.textContent = t('security.close', 'Close');
 	close.onclick = () => dialog.close();
-	dialog.append(title, close);
-	dialog.addEventListener('close', () => dialog.remove(), { once: true });
+	actions.append(copyBtn, close);
+	dialog.append(title, actions);
+	closeOnBackdrop(dialog);
+	dialog.addEventListener(
+		'close',
+		() => {
+			clearTimeout(resetTimer);
+			dialog.remove();
+		},
+		{ once: true }
+	);
 	document.body.append(dialog);
 	dialog.showModal();
 }
@@ -668,6 +754,15 @@ function setupLoginFormControls(container, idPrefix = '') {
 		};
 	}
 
+	const randomNameBtn = container.querySelector('#randomNicknameBtn' + idPrefix);
+	const userInput = container.querySelector('#userName' + idPrefix);
+	if (randomNameBtn && userInput) {
+		randomNameBtn.onclick = () => {
+			userInput.form?.cancelEntry?.();
+			setNickname(userInput, randomNickname(), true);
+		};
+	}
+
 	installRoomPolicy(container.closest('form') || container.querySelector('form'), container.querySelector('.room-policy-open'));
 	const randomBtn = container.querySelector('#randomNodeBtn' + idPrefix);
 	if (randomBtn) {
@@ -720,10 +815,10 @@ export function loginFormHandler(modal) {
 		}
 		if (exists) {
 			if (roomInput) {
-				roomInput.style.border = '1.5px solid #e74c3c';
-				roomInput.style.background = '#fff6f6';
+				roomInput.style.border = '1.5px solid var(--error, #ef4444)';
+				roomInput.style.background = 'rgba(239, 68, 68, 0.12)';
 				warnTip = document.createElement('div');
-				warnTip.style.color = '#e74c3c';
+				warnTip.style.color = 'var(--error, #ef4444)';
 				warnTip.style.fontSize = '13px';
 				warnTip.style.marginTop = '4px';
 				warnTip.textContent = t('ui.node_exists', 'Room already exists');
@@ -775,9 +870,14 @@ export function loginFormHandler(modal) {
 export function generateLoginForm(isModal = false) {
 	const idPrefix = isModal ? '-modal' : '';
 	const showPwdLabel = escapeHTML(t('ui.show_password', 'Show password'));
-	return `		<div class="input-group">
+	const randomNameLabel = escapeHTML(getCurrentLanguage() === 'zh' ? '生成昵称' : 'Generate nickname');
+	const randomNameBtn = isModal
+		? `<button type="button" class="password-toggle-btn nickname-random-btn" id="randomNicknameBtn${idPrefix}" aria-label="${randomNameLabel}" title="${randomNameLabel}">${DICE_ICON}</button>`
+		: '';
+	return `		<div class="input-group${isModal ? ' nickname-input-group' : ''}">
 			<input id="userName${idPrefix}" type="text" autocomplete="off" minlength="1" maxlength="32" placeholder="">
 			<label for="userName${idPrefix}" class="floating-label">${t('ui.username', 'Username')}${isModal ? (getCurrentLanguage() === 'zh' ? '（留空随机）' : ' (random if empty)') : ''}</label>
+			${randomNameBtn}
 		</div>
 		<div class="input-group">
 			<input id="roomName${idPrefix}" type="text" required minlength="1" maxlength="32" placeholder="">
@@ -907,11 +1007,12 @@ export async function autofillRoomPwd(formPrefix = '') {
 	// Fill in the form fields (IDs are roomName / roomName-modal, password / password-modal)
 	if (roomValue) {
 		if (!formPrefix) useJoinMode(document.getElementById('login-form'));
+		const lockedBg = isPlaintext ? 'rgba(234, 179, 8, 0.14)' : 'var(--bg-tertiary)';
 		const roomInput = document.getElementById('roomName' + formPrefix);
 		if (roomInput) {
 			roomInput.value = roomValue;
 			roomInput.readOnly = true;
-			roomInput.style.background = isPlaintext ? '#fff9e6' : '#f5f5f5';
+			roomInput.style.background = lockedBg;
 		}
 
 		// Always lock password field when coming from a share link
@@ -920,7 +1021,7 @@ export async function autofillRoomPwd(formPrefix = '') {
 		if (pwdInput) {
 			pwdInput.value = pwdValue;
 			pwdInput.readOnly = true;
-			pwdInput.style.background = isPlaintext ? '#fff9e6' : '#f5f5f5';
+			pwdInput.style.background = lockedBg;
 			setPasswordVisibility(pwdInput, toggleBtn, false);
 			if (toggleBtn) {
 				toggleBtn.style.display = 'none';
@@ -1051,6 +1152,7 @@ export function initFlipCard() {
 	if (!guide) return;
 	document.getElementById('help-btn').onclick = () => guide.showModal();
 	document.getElementById('back-btn').onclick = () => guide.close();
+	closeOnBackdrop(guide);
 }
 
 // Show peer Safety Number verification modal
@@ -1127,12 +1229,21 @@ export function showSafetyNumberModal({ room, peerId, userName = '', safetyNumbe
 	`;
 
 	addCodeCheck(modal,room,peerId,normalizedSafetyNumber);
+	let copyResetTimer = null;
 	const closeModal = () => {
+		clearTimeout(copyResetTimer);
 		modal.close?.();
 		modal.remove();
 	};
 	modal._cleanup = closeModal;
-	modal.addEventListener('close', () => modal.remove(), { once:true });
+	modal.addEventListener(
+		'close',
+		() => {
+			clearTimeout(copyResetTimer);
+			modal.remove();
+		},
+		{ once: true }
+	);
 
 	const bgEl = modal.querySelector('.safety-number-bg');
 	const closeBtn = modal.querySelector('.safety-number-close');
@@ -1141,10 +1252,21 @@ export function showSafetyNumberModal({ room, peerId, userName = '', safetyNumbe
 	bgEl?.addEventListener('click', closeModal);
 	closeBtn?.addEventListener('click', closeModal);
 	copyBtn?.addEventListener('click', () => {
+		const zh = getCurrentLanguage() === 'zh';
+		const defaultLabel = t('security.copy_fingerprint', 'Copy Fingerprint');
 		copyToClipboard(
 			normalizedSafetyNumber,
 			t('security.fingerprint_copied', 'Safety Number copied to clipboard!'),
-			t('security.copy_fingerprint_failed', 'Copy failed, safety number:')
+			t('security.copy_fingerprint_failed', 'Copy failed, safety number:'),
+			() => {
+				clearTimeout(copyResetTimer);
+				copyBtn.textContent = zh ? '✓ 已复制指纹' : '✓ Fingerprint copied';
+				copyBtn.classList.add('copied');
+				copyResetTimer = setTimeout(() => {
+					copyBtn.textContent = defaultLabel;
+					copyBtn.classList.remove('copied');
+				}, 1800);
+			}
 		);
 	});
 

@@ -7,12 +7,11 @@ import {
 import Picker from 'emoji-picker-element/picker.js';
 import { emojiCatalog } from './emoji-catalog.js';
 // Add emoji picker styles to document
-// 向文档添加 emoji 选择器样式
 const addEmojiPickerStyles = () => {
 	if (document.querySelector('#emoji-picker-styles')) return;
 	const style = document.createElement('style');
 	style.id = 'emoji-picker-styles';
-	style.textContent = `emoji-picker{--background:#fff;--border-color:rgba(0,0,0,0.1);--border-radius:10px;--emoji-padding:0.4rem;--category-emoji-size:1.2rem;--font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;position:absolute;bottom:60px;left:22px;z-index:5;box-shadow:0 3px 12px rgba(0,0,0,0.15);display:none;opacity:0;transform:translateY(-10px) scale(0.95);transition:opacity 0.3s ease,transform 0.3s ease}emoji-picker.show{opacity:1;transform:translateY(0) scale(1)}`;
+	style.textContent = `emoji-picker{--background:var(--bg-elevated,#fff);--border-color:var(--border-primary,rgba(0,0,0,0.1));--input-border-color:var(--border-primary,rgba(0,0,0,0.15));--input-font-color:var(--text-primary,#18181b);--button-hover-background:var(--hover-bg,rgba(0,0,0,0.06));--indicator-color:var(--accent-500,#ff6b35);--category-font-color:var(--text-secondary,#52525b);--border-radius:10px;--emoji-padding:0.4rem;--category-emoji-size:1.2rem;--font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;position:absolute;bottom:60px;left:22px;max-width:calc(100vw - 24px);max-height:min(400px,55dvh);z-index:5;box-shadow:var(--shadow-lg,0 3px 12px rgba(0,0,0,0.15));display:none;opacity:0;transform:translateY(-10px) scale(0.95);transition:opacity 0.3s ease,transform 0.3s ease}emoji-picker.show{opacity:1;transform:translateY(0) scale(1)}@media (max-width:768px){emoji-picker{left:0}}`;
 	document.head.appendChild(style)
 };
 // Setup emoji picker for chat input
@@ -75,11 +74,16 @@ export function setupEmojiPicker({
 				hidePickerWithAnimation();
 			}
 		});
-		// Hide picker when clicking outside
-		// 点击外部隐藏选择器
+		// Hide picker when clicking outside or pressing Escape
 		on(document, 'click', (ev) => {
 			if (picker && !picker.contains(ev.target) && !btn.contains(ev.target)) {
 				hidePickerWithAnimation();
+			}
+		});
+		on(document, 'keydown', (ev) => {
+			if (ev.key === 'Escape' && picker?.classList.contains('show')) {
+				hidePickerWithAnimation();
+				btn.focus({ preventScroll: true });
 			}
 		});
 	} catch (error) {

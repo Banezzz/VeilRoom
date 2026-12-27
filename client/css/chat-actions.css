@@ -126,7 +126,7 @@
 .chat-sheet button {
 	transition: background 0.12s;
 }
-.note-bar button:hover,
+.note-bar button:not(:disabled):hover,
 .chat-sheet button:hover,
 .note-tabs [aria-pressed='true'] {
 	background: var(--bg-secondary);
@@ -134,7 +134,7 @@
 .note-bar button {
 	font-size: 12px;
 	font-weight: 550;
-	color: var(--text-secondary);
+	color: var(--text-primary);
 	white-space: nowrap;
 	max-width: 45%;
 	overflow: hidden;
@@ -143,13 +143,32 @@
 .note-bar .note-audience {
 	margin-right: auto;
 	cursor: default;
-	padding-inline: 3px;
+	padding-inline: 10px;
+	font-weight: 600;
+	opacity: 1;
+	-webkit-text-fill-color: currentColor;
+	color: var(--text-primary);
+	background: var(--bg-elevated);
+	border: 1px solid var(--border-secondary);
+	box-shadow: var(--shadow-sm);
+}
+.note-bar .note-search {
+	padding-inline: 10px;
+	color: var(--text-primary);
+	background: var(--bg-elevated);
+	border: 1px solid var(--border-primary);
+	box-shadow: var(--shadow-sm);
+}
+.note-bar .note-search:hover {
+	background: var(--hover-bg);
+	border-color: var(--border-secondary);
 }
 .note-bar .note-audience:enabled,
 .note-bar .note-unread {
 	cursor: pointer;
 	color: var(--accent-600);
 	background: color-mix(in srgb, var(--accent-500) 12%, transparent);
+	border-color: transparent;
 }
 .note-bar .note-search:before {
 	content: '';
@@ -332,11 +351,11 @@
 		max-width: 88%;
 	}
 	.note-bar {
-		gap: 2px;
+		gap: 6px;
 	}
 	.note-bar button {
 		min-height: 34px;
-		padding-inline: 5px;
+		padding-inline: 10px;
 	}
 }
 @media (pointer: coarse) {

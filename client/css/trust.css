@@ -295,6 +295,21 @@ dialog.safety-number-modal::backdrop {
 	margin-bottom: 18px;
 	user-select: text;
 }
+.room-name-actions {
+	display: flex;
+	gap: 8px;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+}
+.room-name-dialog .room-name-copy {
+	background: var(--accent-600);
+	color: #fff;
+	border-color: transparent;
+}
+.room-name-dialog .room-name-copy.copied {
+	background: #15803d;
+	color: #fff;
+}
 #chat-container .drawer-close {
 	margin-left: auto;
 	min-width: 40px;
