@@ -100,7 +100,6 @@ async function share(page, { visitor = false, once = false } = {}) {
 	if (visitor) {
 		assert(await page.isHidden(sheet + ' [name=include]'), 'Visitor can include a password');
 	} else {
-		await page.selectOption(sheet + ' [name=kind]', 'chat');
 		await page.setChecked(sheet + ' [name=once]', once);
 		assert(await page.isChecked(sheet + ' [name=include]'), 'Missing encrypted credentials');
 	}

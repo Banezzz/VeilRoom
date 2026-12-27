@@ -251,7 +251,7 @@ it('retries a failed join without spending a one-use grant again', async () => {
 		form.elements.nickname.value = 'Second';
 		form.elements.nickname.dispatchEvent(new Event('input', { bubbles: true }));
 		expect(cancel).toHaveBeenCalledOnce();
-		expect(form.querySelector('button').disabled).toBe(false);
+		expect(form.querySelector('button[type="submit"]').disabled).toBe(false);
 		expect(dialog.open).toBe(true);
 		await submit();
 		expect(cancel).toHaveBeenCalledTimes(1);
@@ -365,6 +365,99 @@ it('keeps a generated nickname through the separate password prompt', async () =
 		form.elements.password.value = 'separate';
 		await form.onsubmit({ preventDefault() {} });
 		expect(joinRoom.mock.calls[0].slice(0, 3)).toEqual([chosen, 'Room', 'separate']);
+	} finally {
+		document.querySelectorAll('.invite-sheet').forEach((el) => el.remove());
+		vi.unstubAllGlobals();
+	}
+});
+
+it('omits the destination selector, seals room invites as chat, and reports copy feedback visibly', async () => {
+	vi.useFakeTimers();
+	const grant = { i: 'b'.repeat(32), k: 'a'.repeat(64), e: Date.now() + 60_000 };
+	const writeText = vi.fn(async () => {});
+	const origClipboard = navigator.clipboard;
+	Object.defineProperty(navigator, 'clipboard', {
+		value: { writeText },
+		configurable: true,
+	});
+	const room = {
+		roomName: 'Lab',
+		password: 'secret',
+		call: {
+			state: () => ({ isOwner: true, meeting: { policy: {}, inviteUntil: grant.e } }),
+			invite: async () => ({ grant }),
+		},
+	};
+	showInvitations(room);
+	const dialog = document.querySelector('.invite-sheet[open]');
+	try {
+		const form = dialog.querySelector('form');
+		expect(form.querySelector('[name=kind]')).toBeNull();
+		expect(form.querySelector('[name=muted]')).toBeNull();
+		await form.onsubmit({ preventDefault() {} });
+		const url = dialog.querySelector('#invite-url').value;
+		const fragment = url.split('#invite=')[1];
+		expect(await openInvite(fragment, async () => grant.k)).toMatchObject({
+			room: 'Lab',
+			password: 'secret',
+			kind: 'chat',
+			muted: false,
+		});
+		const sharingNotice = dialog.querySelector('#invite-sharing');
+		const originalSharingText = sharingNotice.textContent;
+		expect(sharingNotice.hidden).toBe(true);
+		const copyBtn = dialog.querySelector('#copy-invite');
+		const status = dialog.querySelector('#invite-status');
+		await copyBtn.onclick();
+		expect(writeText).toHaveBeenCalledWith(url);
+		expect(copyBtn.classList.contains('copied')).toBe(true);
+		expect(status.hidden).toBe(false);
+		expect(status.textContent).toMatch(/copied|已复制/i);
+		expect(sharingNotice.textContent).toBe(originalSharingText);
+		vi.advanceTimersByTime(2000);
+		expect(copyBtn.classList.contains('copied')).toBe(false);
+	} finally {
+		Object.defineProperty(navigator, 'clipboard', {
+			value: origClipboard,
+			configurable: true,
+		});
+		dialog.close();
+		dialog.remove();
+		vi.useRealTimers();
+	}
+});
+
+it('lets invitees roll a random nickname and toggle password visibility in the join dialog', async () => {
+	const grant = { k: 'a'.repeat(64), i: 'b'.repeat(32) };
+	const fragment = await sealInvite(
+		{ room: 'Room', password: '', needsPassword: true, kind: 'chat', muted: false },
+		grant
+	);
+	const joinRoom = vi.fn();
+	vi.stubGlobal('NodeCrypt', { redeem: vi.fn(async () => grant.k) });
+	vi.stubGlobal('joinRoom', joinRoom);
+	try {
+		receiveInvitation(fragment);
+		const dialog = document.querySelector('.invite-sheet[open]');
+		const form = dialog.querySelector('form');
+		const dice = form.querySelector('#invite-random-nickname');
+		expect(dice).toBeTruthy();
+		dice.click();
+		const rolled = form.elements.nickname.value;
+		expect(rolled).toMatch(/\D\d{4}$/);
+		await form.onsubmit({ preventDefault() {} });
+		const pwdInput = form.elements.password;
+		const pwdToggle = pwdInput.parentElement.querySelector('.invite-field-btn');
+		expect(pwdInput.type).toBe('password');
+		pwdToggle.click();
+		expect(pwdInput.type).toBe('text');
+		pwdToggle.click();
+		expect(pwdInput.type).toBe('password');
+		pwdInput.value = 'separate';
+		await form.onsubmit({ preventDefault() {} });
+		expect(joinRoom).toHaveBeenCalledOnce();
+		expect(joinRoom.mock.calls[0][0]).toBe(rolled);
+		expect(joinRoom.mock.calls[0][7]).toBe(true);
 	} finally {
 		document.querySelectorAll('.invite-sheet').forEach((el) => el.remove());
 		vi.unstubAllGlobals();
