@@ -1,5 +1,6 @@
 import { bindActions, afterMessage, storedNote, updateComposer } from './chat-actions.js';
 import { bindBubble, bindPreview, detachChat } from './chat-expiry.js';
+import { showInvitations } from './invitations.js';
 // Import necessary modules
 // 导入必要的模块
 import {
@@ -36,8 +37,50 @@ const COPY_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="13" height
 // 复制成功反馈图标
 const CHECK_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
 
+// Keep a lightweight invite callout visible right below #chat-area while the room
+// has no other authenticated members and no user messages yet (helpful on mobile
+// where the right-hand member drawer is collapsed). Keeping it outside #chat-area
+// preserves the invariant that #chat-area children match room.messages.
+function syncEmptyRoomInvite() {
+	const chatArea = $id('chat-area');
+	if (!chatArea?.parentElement) return;
+	const rd = activeRoomIndex >= 0 ? roomsData[activeRoomIndex] : null;
+	const selfId = rd?.myId || rd?.chat?.clientId;
+	const hasOthers = Boolean(rd?.userList?.some((u) => u.clientId !== selfId));
+	const hasUserMessages = Boolean(rd?.messages?.some((m) => m.type !== 'system'));
+	const existing = $id('chat-empty-invite');
+	if (!rd || hasOthers || hasUserMessages) {
+		existing?.remove();
+		return;
+	}
+	const zh = getCurrentLanguage() === 'zh';
+	const text = zh
+		? '房间已就绪，邀请成员加入以开始端到端加密聊天或通话。'
+		: 'Room is ready. Invite people to start end-to-end encrypted chat or a call.';
+	const btnLabel = t('action.share', 'Invite people');
+	if (existing) {
+		existing.querySelector('p').textContent = text;
+		const btn = existing.querySelector('button');
+		btn.textContent = btnLabel;
+		btn.onclick = () => showInvitations(rd);
+		return;
+	}
+	const card = createElement('div', {
+		class: 'chat-empty-invite',
+		id: 'chat-empty-invite',
+	});
+	const copy = document.createElement('p');
+	copy.textContent = text;
+	const btn = document.createElement('button');
+	btn.type = 'button';
+	btn.className = 'chat-empty-invite-btn';
+	btn.textContent = btnLabel;
+	btn.onclick = () => showInvitations(rd);
+	card.append(copy, btn);
+	chatArea.after(card);
+}
+
 // Render the chat area
-// 渲染聊天区域
 export function renderChatArea() {
 	detachChat();
 	const chatArea = $id('chat-area');
@@ -52,6 +95,7 @@ export function renderChatArea() {
 		else if (m.type === 'system') addSystemMsg(m.text, true, m.timestamp, m);
 		else addOtherMsg(m.text, m.userName, m.avatar, true, m.msgType || 'text', m.timestamp, m)
 	});
+	syncEmptyRoomInvite();
 	chatArea.scrollTop = chatArea.scrollHeight;
 	updateComposer();
 }
@@ -129,6 +173,7 @@ export function addMsg(text, isHistory = false, msgType = 'text', timestamp = nu
 		class: className
 	}, `<span class="bubble-content">${contentHtml}</span><span class="bubble-meta">${time}</span><button class="bubble-copy-btn" title="${copyBtnLabel}" aria-label="${copyBtnLabel}">${COPY_ICON_SVG}</button>`);
 	chatArea.appendChild(div);
+	syncEmptyRoomInvite();
 	prepareImages(div);
 	bindBubble(record, div);
 	if (className.includes('file-bubble') && window.fileTransfers?.get(text.fileId)?.retry) updateFileProgress(text.fileId);
@@ -226,6 +271,7 @@ export function addOtherMsg(msg, userName = '', _avatar = '', isHistory = false,
 	}
 	const follow = !isHistory && nearBottom(chatArea);
 	chatArea.appendChild(bubbleWrap);
+	syncEmptyRoomInvite();
 	prepareImages(bubbleWrap);
 	bindBubble(record, bubbleWrap);
 	bindActions(roomsData.at(activeRoomIndex), record, bubbleWrap);
@@ -252,13 +298,14 @@ export function addSystemMsg(text, isHistory = false, timestamp = null, record =
 	const follow = nearBottom(chatArea);
 	chatArea.appendChild(div);
 	bindBubble(record, div);
+	syncEmptyRoomInvite();
 	if (follow) chatArea.scrollTop = chatArea.scrollHeight;
 }
 
 // Update the style of the chat input area
-// 更新聊天输入区域的样式
 export function updateChatInputStyle() {
 	updateComposer();
+	syncEmptyRoomInvite();
 	const rd = roomsData[activeRoomIndex];
 	const chatInputArea = $('.chat-input-area');
 	const placeholder = $('.input-field-placeholder');
@@ -317,13 +364,10 @@ function fallbackCopy(text) {
 	ta.remove();
 }
 
-// Setup message copy functionality (button click + double-click shortcut)
-// 设置消息复制功能（按钮点击 + 双击快捷键）
+// Setup message copy and file action delegation (explicit copy button only so double-click text selection works naturally)
 export function setupMessageCopy() {
 	const chatArea = $id('chat-area');
 	if (!chatArea) return;
-	// Click on copy or file-download button
-	// 点击复制按钮或文件下载按钮
 	on(chatArea, 'click', function(e) {
 		const downloadBtn = e.target.closest('.file-download-btn');
 		if (downloadBtn) {
@@ -346,14 +390,6 @@ export function setupMessageCopy() {
 		if (!btn) return;
 		e.stopPropagation();
 		copyBubbleText(btn.closest('.bubble'), btn);
-	});
-	// Double-click on bubble as keyboard-free shortcut
-	// 双击气泡作为快捷操作
-	on(chatArea, 'dblclick', function(e) {
-		if (e.target.tagName === 'IMG' || e.target.tagName === 'BUTTON' || e.target.tagName === 'A') return;
-		const bubble = e.target.closest('.bubble');
-		if (!bubble || bubble.classList.contains('system')) return;
-		copyBubbleText(bubble, null);
 	});
 }
 

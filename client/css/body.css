@@ -205,34 +205,6 @@ body {
 	box-shadow: var(--shadow-sm);
 }
 
-/* === Preferences Button / 偏好设置按钮 === */
-.preferences-btn {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	gap: 6px;
-	margin-top: 16px;
-	padding: 8px 16px;
-	background: transparent;
-	border: none;
-	color: var(--text-muted);
-	font-size: 0.85rem;
-	cursor: pointer;
-	transition: all var(--duration-fast) var(--ease-out);
-	border-radius: 6px;
-}
-
-.preferences-btn:hover {
-	color: var(--accent-500);
-	background: var(--hover-bg);
-}
-
-.preferences-btn svg {
-	width: 16px;
-	height: 16px;
-	stroke: currentColor;
-}
-
 /* === Login Modal / 登录模态框 === */
 .login-modal:not([open]) {
 	display: none;
@@ -378,10 +350,6 @@ dialog.login-modal {
 	align-items: center;
 	justify-content: center;
 	background: rgba(0, 0, 0, 0.92);
-}
-
-.img-modal-blur {
-	display: none;
 }
 
 .img-modal-content {
@@ -560,52 +528,6 @@ dialog.login-modal {
 	max-height: 90vh;
 	cursor: grab;
 	user-select: none;
-}
-
-/* Note: .send-message-btn styles consolidated in style.css */
-
-/* === Geek Badge / 极客徽章 === */
-.geek-badge {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	padding: 3px 8px;
-	background: var(--accent-50);
-	border: 1px solid var(--accent-200);
-	border-radius: 6px;
-	font-size: 11px;
-	font-family: var(--font-mono);
-	color: var(--accent-600);
-	font-weight: 500;
-}
-
-[data-theme="dark"] .geek-badge {
-	background: rgba(249, 115, 22, 0.1);
-	border-color: rgba(249, 115, 22, 0.3);
-	color: var(--accent-400);
-}
-
-/* === Security Indicator / 安全指示器 === */
-.security-indicator {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	font-size: 11px;
-	color: var(--success);
-	font-family: var(--font-mono);
-	padding: 4px 10px;
-	background: rgba(34, 197, 94, 0.1);
-	border-radius: 6px;
-	border: 1px solid rgba(34, 197, 94, 0.2);
-}
-
-.security-indicator::before {
-	content: '';
-	width: 6px;
-	height: 6px;
-	background: var(--success);
-	border-radius: 50%;
-	animation: status-online 2s ease-in-out infinite;
 }
 
 /* === Security Framework in Help / 帮助页安全框架 === */
