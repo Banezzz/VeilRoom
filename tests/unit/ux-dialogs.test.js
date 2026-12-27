@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { alertDialog, bindBackdropClose, confirmDialog } from '../../client/js/util.dialog.js';
 import { showInvitations } from '../../client/js/invitations.js';
 import { createCallView } from '../../client/js/call-view.js';
+import { addMsg, renderChatArea, setupMessageCopy, updateChatInputStyle } from '../../client/js/chat.js';
+import * as room from '../../client/js/room.js';
 
 afterEach(() => {
 	document.querySelectorAll('dialog').forEach((d) => {
@@ -123,5 +125,70 @@ describe('invitation and meeting UX enhancements', () => {
 		expect(document.getElementById('call-network-advanced').hidden).toBe(true);
 		document.getElementById('call-roster-invite').click();
 		expect(invite).toHaveBeenCalledOnce();
+	});
+
+	it('shows the empty-room invite card only while alone with no user messages and ignores bubble dblclick copy', () => {
+		const writeText = vi.fn(async () => {});
+		const origClipboard = navigator.clipboard;
+		Object.defineProperty(navigator, 'clipboard', {
+			value: { writeText },
+			configurable: true,
+		});
+		window.config = { wsAddress: 'ws://localhost', debug: false };
+		window.NodeCrypt = class {
+			constructor() {
+				this.destruct = vi.fn();
+				this.disconnect = vi.fn();
+				this.connect = vi.fn(() => true);
+			}
+			setCredentials() {
+				return true;
+			}
+		};
+		document.body.innerHTML = `
+			<div id="room-list"></div>
+			<div id="sidebar-username"></div>
+			<div id="chat-area"></div>
+			<div class="chat-input-area">
+				<div class="input-message-input"></div>
+				<span class="input-field-placeholder"></span>
+			</div>
+		`;
+		try {
+			room.joinRoom('Solo', 'empty-room', 'pw');
+			renderChatArea();
+			expect(document.getElementById('chat-empty-invite')).toBeTruthy();
+
+			// Sending a message removes the empty-room invite card.
+			addMsg('hello world', false, 'text');
+			expect(document.getElementById('chat-empty-invite')).toBeNull();
+
+			// Double-clicking a bubble must NOT overwrite clipboard; clicking the copy button DOES.
+			setupMessageCopy();
+			const bubble = document.querySelector('#chat-area .bubble.me');
+			bubble.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+			expect(writeText).not.toHaveBeenCalled();
+
+			bubble.querySelector('.bubble-copy-btn').click();
+			expect(writeText).toHaveBeenCalledWith('hello world');
+
+			// Clearing messages while alone restores the invite card; a peer joining hides it again.
+			const rd = room.roomsData[room.activeRoomIndex];
+			rd.messages.length = 0;
+			renderChatArea();
+			expect(document.getElementById('chat-empty-invite')).toBeTruthy();
+
+			rd.myId = 'self';
+			rd.userList.push({ clientId: 'peer-1', userName: 'Bob' });
+			updateChatInputStyle();
+			expect(document.getElementById('chat-empty-invite')).toBeNull();
+		} finally {
+			while (room.roomsData.length) room.exitRoom(true);
+			Object.defineProperty(navigator, 'clipboard', {
+				value: origClipboard,
+				configurable: true,
+			});
+			delete window.NodeCrypt;
+		}
 	});
 });
