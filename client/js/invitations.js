@@ -197,6 +197,7 @@ export function showInvitations(rd) {
 	const update = () => {
 		clear();
 		setStatus('');
+		ttl.parentElement.hidden = !canLimit;
 		once.parentElement.hidden = !canLimit;
 		include.parentElement.hidden = !canLimit || !rd.password;
 		revoke.hidden = !canLimit || !(call.state().meeting?.inviteUntil > Date.now());

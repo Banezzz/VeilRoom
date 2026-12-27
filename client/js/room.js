@@ -1,5 +1,6 @@
 import { claimNickname } from './nickname.js';
 import { stopSharing } from './online-invite.js';
+import { confirmDialog } from './util.dialog.js';
 import { receiveReaction, storedNote, changeScope, restoreDraft, trackUnread, roomUnreadCount } from './chat-actions.js';
 import {
 	trackMessage,
@@ -239,12 +240,61 @@ export function setSidebarAvatar(userName) {
 	}
 }
 
+// Close a specific room by index (used by sidebar quick-close buttons)
+async function closeRoomByIndex(index) {
+	const target = roomsData[index];
+	if (!target) return;
+	if (index === activeRoomIndex) {
+		if (target.call?.state?.()?.phase === 'active') {
+			const zh = getCurrentLanguage() === 'zh';
+			const ok = await confirmDialog({
+				title: t('action.exit', 'Exit'),
+				message: zh
+					? '当前仍在通话中，退出房间会立即挂断通话并清除本房间记录。确认退出吗？'
+					: 'You are currently in a call. Exiting ends the call and clears this room’s history. Exit anyway?',
+				confirmLabel: t('action.exit', 'Exit'),
+				danger: true,
+			});
+			if (!ok || roomsData[activeRoomIndex] !== target) return;
+		}
+		if (!exitRoom()) location.reload();
+		return;
+	}
+	stopSharing(target);
+	target.call?.depart();
+	if (target.chat?.destruct) target.chat.destruct();
+	else if (target.chat?.disconnect) target.chat.disconnect();
+	clearRoomHistory(target);
+	target.chat = null;
+	target.call = null;
+	target.password = target.myUserName = target.roomName = '';
+	if (target.messages) {
+		target.messages.length = 0;
+		target.messages = null;
+	}
+	if (target.userList) {
+		target.userList.length = 0;
+		target.userList = null;
+	}
+	target.userMap = null;
+	target.prevUserList = null;
+	target.knownUserIds?.clear();
+	target.knownUserIds = null;
+	target.privateChatTargetId = null;
+	target.privateChatTargetName = null;
+	target.failedPeerIds?.clear();
+	roomsData.splice(index, 1);
+	if (activeRoomIndex > index) activeRoomIndex -= 1;
+	renderRooms(activeRoomIndex);
+}
+
 // Render the room list
-// 渲染房间列表
 export function renderRooms(activeId = 0) {
 	const roomList = $id('room-list');
 	if (!roomList) return;
 	roomList.innerHTML = '';
+	const zh = getCurrentLanguage() === 'zh';
+	const showClose = roomsData.length > 1;
 	roomsData.forEach((rd, i) => {
 		const div = createElement('div', {
 			class: 'room' + (i === activeId ? ' active' : ''),
@@ -252,8 +302,9 @@ export function renderRooms(activeId = 0) {
 		});
 		div.setAttribute('role', 'button');
 		div.tabIndex = 0;
-		div.setAttribute('aria-current',String(i===activeId));
+		div.setAttribute('aria-current', String(i === activeId));
 		div.onkeydown = (event) => {
+			if (event.target !== div) return;
 			if (event.key === 'Enter' || event.key === ' ') {
 				event.preventDefault();
 				div.click();
@@ -262,11 +313,25 @@ export function renderRooms(activeId = 0) {
 		const safeRoomName = escapeHTML(rd.roomName);
 		let unreadHtml = '';
 		if (rd.unreadCount && i !== activeId) {
-			unreadHtml = `<span class="room-unread-badge">${rd.unreadCount>99?'99+':rd.unreadCount}</span>`
+			unreadHtml = `<span class="room-unread-badge">${rd.unreadCount > 99 ? '99+' : rd.unreadCount}</span>`;
 		}
 		div.innerHTML = `<div class="info"><div class="title">#${safeRoomName}</div></div>${unreadHtml}`;
-		roomList.appendChild(div)
-	})
+		if (showClose) {
+			const closeBtn = document.createElement('button');
+			closeBtn.type = 'button';
+			closeBtn.className = 'room-close-btn';
+			const closeLabel = (zh ? '退出房间 ' : 'Leave room ') + rd.roomName;
+			closeBtn.setAttribute('aria-label', closeLabel);
+			closeBtn.title = closeLabel;
+			closeBtn.textContent = '×';
+			closeBtn.onclick = (event) => {
+				event.stopPropagation();
+				void closeRoomByIndex(i);
+			};
+			div.appendChild(closeBtn);
+		}
+		roomList.appendChild(div);
+	});
 }
 
 // Join a room

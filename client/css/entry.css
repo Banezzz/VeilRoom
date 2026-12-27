@@ -371,6 +371,20 @@ button {
 }
 #login-form .invite-paste {
 	padding-left: 42px;
+	padding-right: 84px;
+}
+#login-form .invite-reveal-btn {
+	right: 44px;
+}
+.invite-hint {
+	color: var(--vr-muted);
+	font-size: 12px;
+	line-height: 1.45;
+	margin-top: -8px;
+}
+#login-form:not([data-invite-pasted]) .invite-hint,
+#login-form[data-mode='create'] .invite-hint {
+	display: none !important;
 }
 .door-invite {
 	position: relative;
